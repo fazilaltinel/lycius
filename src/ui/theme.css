@@ -298,3 +298,5 @@ html, body {
   border-right: var(--hair); background: var(--void);
 }
 .brand-cell img { width: 22px; height: 22px; display: block; }
+
+.stat.capped .num { color: var(--warn); }

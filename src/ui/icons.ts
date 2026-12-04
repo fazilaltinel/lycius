@@ -42,6 +42,7 @@ export const ICONS = {
   stable: wrap(`<path d="M2 20h20"/><path d="M4 20V11l6-4 6 4v9"/><path d="M8 20v-5h4v5"/><path d="M16 15h6M16 18h6"/>`),
   siege: wrap(`<path d="M2 20h20"/><path d="M4 20V10h10v10"/><path d="M14 12l7-8"/><path d="M3 10l6-4 6 4z" fill="currentColor"/>`),
   sword: wrap(`<path d="M5 19L18 6V3h3v3L8 19"/><path d="M4 16l4 4"/><path d="M3 21l2-2"/>`),
+  age: wrap(`<path d="M4 20h16"/><path d="M6 20V9M10 20V9M14 20V9M18 20V9"/><path d="M3 9l9-6 9 6z" fill="currentColor"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

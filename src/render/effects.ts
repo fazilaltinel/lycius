@@ -30,6 +30,8 @@ export class Effects {
   private stoneGeo = new THREE.DodecahedronGeometry(0.13, 0);
   private arrowMat = new THREE.MeshBasicMaterial({ color: '#3b2f24' });
   private stoneMat = new THREE.MeshLambertMaterial({ color: '#8d8578', flatShading: true });
+  private shotGeo = new THREE.SphereGeometry(0.04, 6, 4);
+  private shotMat = new THREE.MeshBasicMaterial({ color: '#f3e2a8' });
   private puffGeo = new THREE.SphereGeometry(1, 10, 8);
   private ringGeo = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
 
@@ -39,10 +41,13 @@ export class Effects {
     return sampleHeight(this.map, x, z);
   }
 
-  shot(missile: 'arrow' | 'stone', x: number, z: number, target: number, ticks: number, tickMs: number) {
+  shot(missile: 'arrow' | 'stone' | 'shot', x: number, z: number, target: number, ticks: number, tickMs: number) {
     const t = this.ents.ents.get(target);
     if (!t) return;
-    const mesh = new THREE.Mesh(missile === 'arrow' ? this.arrowGeo : this.stoneGeo, missile === 'arrow' ? this.arrowMat : this.stoneMat);
+    const mesh = missile === 'shot'
+      ? new THREE.Mesh(this.shotGeo, this.shotMat)
+      : new THREE.Mesh(missile === 'arrow' ? this.arrowGeo : this.stoneGeo, missile === 'arrow' ? this.arrowMat : this.stoneMat);
+    if (missile === 'shot') this.smoke(x, z);
     const from = new THREE.Vector3(x, this.ground(x, z) + 0.7, z);
     mesh.position.copy(from);
     this.group.add(mesh);
@@ -50,8 +55,18 @@ export class Effects {
     this.missiles.push({
       mesh, from, target, t: 0, dur: (ticks * tickMs) / 1000,
       last: new THREE.Vector3(t.rx, this.ground(t.rx, t.rz) + 0.5, t.rz),
-      arc: missile === 'stone' ? 0.35 * dist : 0.12 * dist,
+      arc: missile === 'stone' ? 0.35 * dist : missile === 'shot' ? 0.02 * dist : 0.12 * dist,
     });
+  }
+
+  /** Small powder-smoke puff at a musket or cannon. */
+  smoke(x: number, z: number) {
+    const mat = new THREE.MeshLambertMaterial({ color: '#d8d2c4', transparent: true, opacity: 0.6, depthWrite: false });
+    const mesh = new THREE.Mesh(this.puffGeo, mat);
+    mesh.position.set(x, this.ground(x, z) + 0.6, z);
+    mesh.scale.setScalar(0.01);
+    this.group.add(mesh);
+    this.puffs.push({ mesh, t: 0, dur: 0.9, grow: 0.35 });
   }
 
   /** Dust puff; buildings get a bigger, slower cloud. */

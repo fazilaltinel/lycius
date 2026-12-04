@@ -15,7 +15,24 @@ export const enum EntityKind {
   Bowman = 11,
   Rider = 12,
   Catapult = 13,
+  Library = 14,
+  Market = 15,
+  // Upgrade tiers (Classical → Gunpowder)
+  Hoplite = 20,
+  Pikeman = 21,
+  Halberdier = 22,
+  CompositeBowman = 23,
+  Crossbowman = 24,
+  Musketeer = 25,
+  Horseman = 26,
+  Knight = 27,
+  Cuirassier = 28,
+  Trebuchet = 29,
+  Bombard = 30,
 }
+
+/** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
+export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege';
 
 /** Combat classes for the counter table. */
 export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'citizen' | 'building';
@@ -30,7 +47,7 @@ export interface AttackDef {
   /** Projectile flight speed in tiles/second; omitted = melee (instant). */
   projectile?: number;
   /** Projectile look on the client. */
-  missile?: 'arrow' | 'stone';
+  missile?: 'arrow' | 'stone' | 'shot';
 }
 
 /**
@@ -91,6 +108,13 @@ export interface EntityDef {
   builder?: boolean;
   armor: ArmorClass;
   attack?: AttackDef;
+  /** Earliest age (0 = Ancient) to build or train this. */
+  minAge?: number;
+  /** Upgrade line and tier (0 = base unit). */
+  line?: UnitLine;
+  tier?: number;
+  /** Look variant for the renderer (higher tiers add armor, longer weapons…). */
+  look?: number;
   desc: string;
 }
 
@@ -149,41 +173,102 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
   },
   [EntityKind.SiegeWorks]: {
     kind: EntityKind.SiegeWorks, name: 'Siege works', building: true, footprint: 3, hp: 1000, speed: 0, sight: 5, radius: 0,
-    cost: { timber: 150, metal: 50 }, time: 30, placement: 'territory', armor: 'building',
+    cost: { timber: 150, metal: 50 }, time: 30, placement: 'territory', armor: 'building', minAge: 1,
     trains: [EntityKind.Catapult],
     desc: 'Builds siege engines that tear down buildings.',
   },
   // ---------------------------------------------------------------- military units
   [EntityKind.Spearman]: {
-    kind: EntityKind.Spearman, name: 'Spearman', building: false, footprint: 0, hp: 100, speed: 2.6, sight: 7, radius: 0.3,
+    kind: EntityKind.Spearman, line: 'heavy', tier: 0, name: 'Spearman', building: false, footprint: 0, hp: 100, speed: 2.6, sight: 7, radius: 0.3,
     cost: { food: 40, metal: 20 }, time: 8, armor: 'infantry',
     attack: { damage: 10, range: 0.6, cooldown: 1.5 },
     desc: 'Heavy infantry. Strong against cavalry and siege.',
   },
   [EntityKind.Bowman]: {
-    kind: EntityKind.Bowman, name: 'Bowman', building: false, footprint: 0, hp: 70, speed: 2.6, sight: 8, radius: 0.28,
+    kind: EntityKind.Bowman, line: 'ranged', tier: 0, name: 'Bowman', building: false, footprint: 0, hp: 70, speed: 2.6, sight: 8, radius: 0.28,
     cost: { food: 25, timber: 35 }, time: 8, armor: 'ranged',
     attack: { damage: 8, range: 6, cooldown: 1.8, projectile: 12, missile: 'arrow' },
     desc: 'Ranged foot soldier. Strong against infantry, weak against cavalry.',
   },
   [EntityKind.Rider]: {
-    kind: EntityKind.Rider, name: 'Rider', building: false, footprint: 0, hp: 140, speed: 4, sight: 8, radius: 0.38,
+    kind: EntityKind.Rider, line: 'cavalry', tier: 0, name: 'Rider', building: false, footprint: 0, hp: 140, speed: 4, sight: 8, radius: 0.38,
     cost: { food: 60, metal: 40 }, time: 10, armor: 'cavalry',
     attack: { damage: 11, range: 0.7, cooldown: 1.6 },
     desc: 'Fast cavalry. Runs down archers, siege and citizens; fears spearmen.',
   },
   [EntityKind.Catapult]: {
-    kind: EntityKind.Catapult, name: 'Catapult', building: false, footprint: 0, hp: 120, speed: 1.6, sight: 9, radius: 0.45,
+    kind: EntityKind.Catapult, line: 'siege', tier: 0, minAge: 1, name: 'Catapult', building: false, footprint: 0, hp: 120, speed: 1.6, sight: 9, radius: 0.45,
     cost: { timber: 120, metal: 60 }, time: 15, armor: 'siege',
     attack: { damage: 40, range: 8, cooldown: 4, projectile: 7, missile: 'stone' },
     desc: 'Siege engine. Wrecks buildings from range; weak against units.',
   },
+  // ---------------------------------------------------------------- knowledge and wealth
+  [EntityKind.Library]: {
+    kind: EntityKind.Library, name: 'Library', building: true, footprint: 3, hp: 900, speed: 0, sight: 5, radius: 0,
+    cost: { timber: 150 }, time: 25, placement: 'territory', armor: 'building',
+    gather: { resource: 'knowledge', rate: 24, slots: 5 },
+    desc: 'Research the four lines and advance through the ages. Scholars working here produce knowledge.',
+  },
+  [EntityKind.Market]: {
+    kind: EntityKind.Market, name: 'Market', building: true, footprint: 3, hp: 900, speed: 0, sight: 5, radius: 0,
+    cost: { timber: 150 }, time: 25, placement: 'territory', armor: 'building',
+    gather: { resource: 'wealth', rate: 24, slots: 5 },
+    desc: 'Traders working here produce wealth.',
+  },
 };
+Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
+
+/**
+ * Upgrade tiers, built from each line's base unit: +22% HP and damage per tier,
+ * slightly higher cost. Ages: tier n needs age n (Classical = 1).
+ */
+function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, EntityDef> {
+  const tiers: [EntityKind, EntityKind, string, string][] = [
+    [EntityKind.Spearman, EntityKind.Hoplite, 'Hoplite', 'Disciplined spear infantry in close order.'],
+    [EntityKind.Spearman, EntityKind.Pikeman, 'Pikeman', 'Long pikes that stop any cavalry charge.'],
+    [EntityKind.Spearman, EntityKind.Halberdier, 'Halberdier', 'Pole-arm infantry of the gunpowder era.'],
+    [EntityKind.Bowman, EntityKind.CompositeBowman, 'Composite bowman', 'Recurved bows with longer reach.'],
+    [EntityKind.Bowman, EntityKind.Crossbowman, 'Crossbowman', 'Heavy bolts that punch through armor.'],
+    [EntityKind.Bowman, EntityKind.Musketeer, 'Musketeer', 'Massed musket fire.'],
+    [EntityKind.Rider, EntityKind.Horseman, 'Horseman', 'Armored cavalry raiders.'],
+    [EntityKind.Rider, EntityKind.Knight, 'Knight', 'Heavy shock cavalry.'],
+    [EntityKind.Rider, EntityKind.Cuirassier, 'Cuirassier', 'Breastplated cavalry with sabres and pistols.'],
+    [EntityKind.Catapult, EntityKind.Trebuchet, 'Trebuchet', 'Counterweight siege engine with long reach.'],
+    [EntityKind.Catapult, EntityKind.Bombard, 'Bombard', 'Early cannon that shatters walls.'],
+  ];
+  const out: Record<number, EntityDef> = {};
+  const count: Record<string, number> = {};
+  for (const [baseKind, kind, name, blurb] of tiers) {
+    const base = BASE_UNITS[baseKind];
+    count[base.line!] = (count[base.line!] ?? 0) + 1;
+    const tier = count[base.line!];
+    const k = 1 + 0.22 * tier;
+    const cost: Cost = {};
+    for (const [r, v] of Object.entries(base.cost)) (cost as Record<string, number>)[r] = Math.round((v as number) * (1 + 0.15 * tier));
+    out[kind] = {
+      ...base,
+      kind, name, tier, look: tier,
+      hp: Math.round(base.hp * k),
+      cost,
+      minAge: (base.minAge ?? 0) + tier,
+      attack: base.attack && {
+        ...base.attack,
+        damage: Math.round(base.attack.damage * k),
+        range: base.attack.range >= 1 ? base.attack.range + tier * 0.5 : base.attack.range,
+        missile: kind === EntityKind.Musketeer || kind === EntityKind.Bombard ? 'shot' : base.attack.missile,
+        projectile: kind === EntityKind.Musketeer ? 30 : kind === EntityKind.Bombard ? 12 : base.attack.projectile,
+      },
+      desc: `${blurb} ${base.desc.split('. ').slice(1).join('. ')}`.trim(),
+    };
+  }
+  return out;
+}
 
 /** Buildings a citizen can construct, in command-grid order. */
 export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,
   EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
+  EntityKind.Library, EntityKind.Market,
 ];
 
 /** Damage after the counter table, at least 1. */
@@ -191,9 +276,6 @@ export function counterDamage(attacker: EntityDef, target: EntityDef): number {
   const pct = COUNTERS[attacker.armor]?.[target.armor] ?? 100;
   return Math.max(1, Math.floor((attacker.attack!.damage * pct) / 100));
 }
-
-/** Gather rate caps per minute by age (raised by Commerce research in milestone 5). */
-export const BASE_GATHER_CAP: Record<'food' | 'timber' | 'metal', number> = { food: 240, timber: 240, metal: 180 };
 
 export const CITY_LIMIT_START = 2;
 

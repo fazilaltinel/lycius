@@ -37,7 +37,7 @@ function snapshot() {
     buf[o + 4] = e.y[i];
     buf[o + 5] = e.hp[i];
     const def = ENTITY_DEFS[e.kind[i]];
-    buf[o + 6] = e.built[i] ? 1000 : Math.floor((e.progress[i] * 1000) / (def.time * TICK_HZ));
+    buf[o + 6] = e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
     buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3);
     buf[o + 8] = def.building ? e.workers[i] : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
@@ -64,7 +64,7 @@ function snapshot() {
     queues.push({
       building: i,
       kinds: [...q],
-      progress: q.length ? Math.floor((e.trainProgress[i] * 1000) / (ENTITY_DEFS[q[0]].time * TICK_HZ)) : 0,
+      progress: q.length ? Math.floor((e.trainProgress[i] * 1000) / (w.itemTime(q[0]) * TICK_HZ)) : 0,
       rally: e.hasRally[i] ? [e.rallyX[i], e.rallyY[i]] : null,
     });
   }
@@ -86,6 +86,12 @@ function snapshot() {
         caps: { ...p.caps },
         cityLimit: p.cityLimit,
         age: p.age,
+        techs: [...p.techs],
+        levels: { ...p.levels },
+        tiers: { ...p.tiers },
+        researching: [...w.researching(p.id)],
+        pop: w.population(p.id),
+        popCap: w.popCap(p.id),
       })),
     },
     transfer,

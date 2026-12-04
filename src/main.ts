@@ -9,6 +9,8 @@ import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
 import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind } from './data/entities';
+import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
+import { AGES } from './data/ages';
 import { RESOURCE_LABEL, ResourceId } from './data/resources';
 import { FromWorker, PlayerSnap, QueueSnap, ToWorker } from './protocol';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './sim/placement';
@@ -16,7 +18,7 @@ import { PLAYER_COLORS } from './data/players';
 import { GameScene } from './render/scene';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
-import { CommandButton, Hud, KIND_ICON } from './ui/hud';
+import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { RenderEnt } from './render/entities';
 
@@ -145,6 +147,13 @@ function handleEvent(ev: SimEvent) {
       alertOnce(key, 15000, building ? `${ENTITY_DEFS[t!.kind].name} under attack` : 'Your units are under attack', 'danger', x, z);
       break;
     }
+    case 'tech': {
+      if (ev.owner !== LOCAL) break;
+      const t = TECHS[ev.tech];
+      if (t.type === 'age') hud!.feed(`Welcome to the ${AGES[t.age + 1].name}`, 'info');
+      else hud!.feed(`Research complete: ${t.name}`, 'info');
+      break;
+    }
     case 'attrition':
       if (ev.owner === LOCAL) alertOnce('attrition', 20000, 'Attrition: your units are losing health in enemy territory', 'warn', ev.x / FP, ev.y / FP);
       break;
@@ -192,10 +201,15 @@ function refreshCommands() {
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
   if (units.length && menu === 'build') {
-    const keys = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D'];
+    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
-      buttons.push({ id: `place:${k}`, key: keys[i], icon: KIND_ICON[k], title: d.name, desc: d.desc, enabled: true, cost: d.cost, time: d.time });
+      const locked = (d.minAge ?? 0) > (me?.age ?? 0);
+      buttons.push({
+        id: `place:${k}`, key: keys[i], icon: KIND_ICON[k], title: d.name,
+        desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : d.desc,
+        enabled: !locked, cost: d.cost, time: d.time,
+      });
     });
     buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
   } else if (units.length) {
@@ -212,15 +226,35 @@ function refreshCommands() {
   } else if (sel.length === 1 && sel[0].owner === LOCAL && ENTITY_DEFS[sel[0].kind].building) {
     const b = sel[0];
     const def = ENTITY_DEFS[b.kind];
-    if (b.build >= 1000 && def.trains) {
-      const q = queues.find((x) => x.building === b.id);
+    const q = queues.find((x) => x.building === b.id);
+    if (b.build >= 1000 && def.trains && me) {
       const keys = ['Q', 'W', 'E', 'R'];
-      def.trains.forEach((k, i) => {
+      const upKeys = ['A', 'S', 'D', 'F'];
+      def.trains.forEach((base, i) => {
+        // Train the line's current tier; offer the next upgrade beside it.
+        const line = ENTITY_DEFS[base].line;
+        const k = line ? me!.tiers[line] : base;
         const d = ENTITY_DEFS[k];
         const n = q ? q.kinds.filter((x) => x === k).length : 0;
-        buttons.push({ id: `train:${k}`, key: keys[i], icon: KIND_ICON[k], title: `Train ${d.name.toLowerCase()}`, desc: `${d.desc} Shift+click queues 5.`, enabled: true, cost: d.cost, time: d.time, badge: n || undefined });
+        const locked = (d.minAge ?? 0) > me!.age;
+        buttons.push({
+          id: `train:${base}`, key: keys[i], icon: iconFor(k), title: `Train ${d.name.toLowerCase()}`,
+          desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : `${d.desc} Shift+click queues 5.`,
+          enabled: !locked, cost: d.cost, time: d.time, badge: n || undefined,
+        });
+        if (line) {
+          const next = Object.values(ENTITY_DEFS).find((x) => x.line === line && x.tier === (d.tier ?? 0) + 1);
+          if (next) buttons.push(techButton(3000 + next.kind, upKeys[i]));
+        }
       });
       buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
+    }
+    if (b.build >= 1000 && b.kind === EntityKind.Library && me) {
+      if (me.age < AGES.length - 1) buttons.push(techButton(TECH_BASE + me.age + 1, 'Q'));
+      LIBRARY_LINES.forEach((line, i) => {
+        const lvl = me!.levels[line];
+        if (lvl < MAX_LINE_LEVEL) buttons.push(techButton(lineTechId(line, lvl + 1), ['A', 'S', 'D', 'F'][i]));
+      });
     }
   }
   hud!.setCommands(buttons, armed ?? (placing ? `place:${placing}` : undefined));
@@ -253,16 +287,41 @@ function runCommand(id: string, shift = false) {
     canvas.style.cursor = '';
     refreshCommands();
     updateGhost();
+  } else if (id.startsWith('tech:')) {
+    const tech = Number(id.slice(5));
+    const b = selectedEnts()[0];
+    if (!b || !me) return;
+    const cost = techCost(TECHS[tech], me.levels.science);
+    if (!canAfford(me.res, cost)) { hud!.feed(`Not enough ${missing(cost)}`, 'warn'); return; }
+    send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind: tech, count: 1 } });
   } else if (id.startsWith('train:')) {
-    const kind = Number(id.slice(6));
+    const base = Number(id.slice(6));
     const b = selectedEnts()[0];
     if (!b) return;
+    const line = ENTITY_DEFS[base].line;
+    const kind = line && me ? me.tiers[line] : base;
     if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
       hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
       return;
     }
-    send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind, count: shift ? 5 : 1 } });
+    send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind: base, count: shift ? 5 : 1 } });
   }
+}
+
+/** Command button for a research item, with its gate shown in the tooltip. */
+function techButton(tech: number, key: string): CommandButton {
+  const t = TECHS[tech];
+  const p = me!;
+  const busy = p.researching.includes(tech);
+  const ageLocked = p.age < t.age;
+  const prereq = t.type === 'line' ? p.levels[t.line!] === t.level! - 1 : t.type === 'upgrade' ? p.tiers[t.unitLine!] === t.from : p.age === t.age;
+  let desc = t.desc;
+  if (busy) desc = `In progress. ${desc}`;
+  else if (ageLocked) desc = `Requires the ${AGES[t.age].name}. ${desc}`;
+  return {
+    id: `tech:${tech}`, key, icon: iconFor(tech), title: t.name, desc,
+    enabled: !busy && !ageLocked && prereq, cost: techCost(t, p.levels.science), time: t.time,
+  };
 }
 
 function missing(cost: Partial<Record<ResourceId, number>>): string {
@@ -608,7 +667,7 @@ function frame(now: number) {
   else s.showRally(null);
   let pop = 0;
   for (const e of s.entities.ents.values()) if (e.owner === LOCAL && !ENTITY_DEFS[e.kind].building) pop++;
-  hud!.setPopulation(pop);
+  hud!.setPopulation(me ? me.pop : pop, me?.popCap);
 
   // Camera footprint on the minimap (area above the bottom HUD).
   const hudH = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bottom-h")) || 164;

@@ -2,6 +2,7 @@ import { AGES } from '../data/ages';
 import { canAfford, Cost, ENTITY_DEFS, EntityKind } from '../data/entities';
 import { RESOURCE_LABEL, RESOURCES, ResourceBag, ResourceId } from '../data/resources';
 import { QueueSnap } from '../protocol';
+import { isTech, TECHS } from '../data/tech';
 import { RenderEnt } from '../render/entities';
 import { ICONS, IconName } from './icons';
 
@@ -44,13 +45,30 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Bowman]: 'bowman',
   [EntityKind.Rider]: 'rider',
   [EntityKind.Catapult]: 'catapult',
+  [EntityKind.Library]: 'knowledge',
+  [EntityKind.Market]: 'wealth',
 };
+
+const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult' };
+const RESEARCH_ICON: Record<string, IconName> = { military: 'sword', civic: 'city', commerce: 'wealth', science: 'knowledge' };
+
+/** Icon for an entity kind or a research id. */
+export function iconFor(id: number): IconName {
+  if (isTech(id)) {
+    const t = TECHS[id];
+    if (t.type === 'age') return 'age';
+    if (t.type === 'line') return RESEARCH_ICON[t.line!];
+    return LINE_ICON[t.unitLine!];
+  }
+  const d = ENTITY_DEFS[id];
+  return KIND_ICON[id] ?? (d?.line ? LINE_ICON[d.line] : 'alert');
+}
 
 export interface EconomyView {
   res: ResourceBag;
   rates: ResourceBag;
   rawRates: ResourceBag;
-  caps: Record<'food' | 'timber' | 'metal', number>;
+  caps: Partial<Record<ResourceId, number>>;
 }
 
 const costHtml = (cost: Cost, res?: ResourceBag) =>
@@ -189,8 +207,9 @@ export class Hud {
     if (this.clock.textContent !== txt) this.clock.textContent = txt;
   }
 
-  setPopulation(n: number) {
-    const t = String(n);
+  setPopulation(n: number, cap?: number) {
+    const t = cap ? `${n} / ${cap}` : String(n);
+    this.popEl.parentElement!.classList.toggle('capped', cap !== undefined && n >= cap);
     if (this.popEl.textContent !== t) this.popEl.textContent = t;
   }
 
@@ -210,7 +229,7 @@ export class Hud {
     const def = ENTITY_DEFS[first.kind];
     const counts = new Map<number, number>();
     ents.forEach((e) => counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1));
-    const box = el('div', 'icon-box', ICONS[KIND_ICON[first.kind]]);
+    const box = el('div', 'icon-box', ICONS[iconFor(first.kind)]);
     const title = el('div');
     const sub = ents.length === 1
       ? def.building ? (first.build < 1000 ? 'Under construction' : 'Building') : 'Unit'
@@ -222,7 +241,7 @@ export class Hud {
       const grid = el('div', 'sel-grid');
       for (const e of ents.slice(0, 36)) {
         const d = ENTITY_DEFS[e.kind];
-        grid.appendChild(el('div', 'sel-unit', `${ICONS[KIND_ICON[e.kind]]}<span class="hp"><i style="width:${(e.hp / d.hp) * 100}%"></i></span>`));
+        grid.appendChild(el('div', 'sel-unit', `${ICONS[iconFor(e.kind)]}<span class="hp"><i style="width:${(e.hp / d.hp) * 100}%"></i></span>`));
       }
       this.selBody.appendChild(grid);
       return;
@@ -261,9 +280,9 @@ export class Hud {
     if (queue && queue.kinds.length) {
       const row = el('div', 'queue');
       queue.kinds.forEach((k, i) => {
-        const item = el('button', 'q-item', `${ICONS[KIND_ICON[k]]}${i === 0 ? `<span class="q-bar"><i style="width:${queue.progress / 10}%"></i></span>` : ''}`);
+        const item = el('button', 'q-item', `${ICONS[iconFor(k)]}${i === 0 ? `<span class="q-bar"><i style="width:${queue.progress / 10}%"></i></span>` : ''}`);
         item.addEventListener('click', () => this.onCancelTrain(queue.building, i));
-        this.attachTooltip(item, () => ({ title: `${ENTITY_DEFS[k].name}`, key: '', desc: 'Click to cancel and refund.' }));
+        this.attachTooltip(item, () => ({ title: isTech(k) ? TECHS[k].name : ENTITY_DEFS[k].name, key: '', desc: 'Click to cancel and refund.' }));
         row.appendChild(item);
       });
       this.selBody.appendChild(row);

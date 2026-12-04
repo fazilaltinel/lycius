@@ -1,4 +1,8 @@
-import { BASE_GATHER_CAP, canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE } from '../data/entities';
+import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE, UnitLine } from '../data/entities';
+import {
+  BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, POP_BASE, POP_PER_MILITARY,
+  SCIENCE_BUILD_PCT, techCost, TECHS,
+} from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
 import { StampedCommand } from './commands';
@@ -45,10 +49,17 @@ export interface PlayerState {
   rates: ResourceBag;
   /** Uncapped gather rate per minute. */
   rawRates: ResourceBag;
-  caps: Record<'food' | 'timber' | 'metal', number>;
+  caps: Record<CappedResource, number>;
   cityLimit: number;
   age: number;
+  /** Completed research ids, ascending. */
+  techs: number[];
+  levels: Record<LibraryLine, number>;
+  /** Current unit kind for each upgrade line. */
+  tiers: Record<UnitLine, EntityKind>;
 }
+
+export type CappedResource = keyof typeof BASE_CAPS;
 
 export const enum Task {
   None = 0,
@@ -65,11 +76,12 @@ export const enum Order {
 
 /** Things the client should hear about (shots, deaths, captures, hits). */
 export type SimEvent =
-  | { t: 'shot'; missile: 'arrow' | 'stone'; owner: number; x: number; y: number; target: number; ticks: number }
+  | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot'; owner: number; x: number; y: number; target: number; ticks: number }
   | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number }
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
-  | { t: 'attrition'; owner: number; x: number; y: number };
+  | { t: 'attrition'; owner: number; x: number; y: number }
+  | { t: 'tech'; owner: number; tech: number };
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
@@ -245,9 +257,12 @@ export class World {
       resAcc: zeroBag(),
       rates: zeroBag(),
       rawRates: zeroBag(),
-      caps: { ...BASE_GATHER_CAP },
+      caps: { ...BASE_CAPS },
       cityLimit: CITY_LIMIT_START,
       age: 0,
+      techs: [],
+      levels: { military: 0, civic: 0, commerce: 0, science: 0 },
+      tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult },
     }));
     this.map.starts.forEach((s, pid) => {
       // Even footprint: anchor on a tile corner so the model centers on its footprint.
@@ -306,7 +321,8 @@ export class World {
       if (!e.alive[i] || !e.built[i]) continue;
       const def = ENTITY_DEFS[e.kind[i]];
       if (!def.border) continue;
-      cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border });
+      const civic = this.players[e.owner[i]].levels.civic;
+      cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border + civic });
     }
     this.territory.recompute(cities);
   }
@@ -418,6 +434,7 @@ export class World {
       case 'build': {
         const def = ENTITY_DEFS[cmd.kind];
         if (!def || !def.building || !def.placement) return;
+        if ((def.minAge ?? 0) > this.players[c.player].age) return;
         const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
         if (!ids.length) return;
         const [x, y] = snapBuilding(cmd.kind, cmd.x, cmd.y);
@@ -439,12 +456,24 @@ export class World {
         const b = cmd.building;
         if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.built[b])) return;
         const def = ENTITY_DEFS[e.kind[b]];
-        if (!def.trains?.includes(cmd.kind)) return;
+        const pl = this.players[c.player];
         const q = this.trainQueues.get(b) ?? [];
+        if (isTech(cmd.kind)) {
+          if (!this.canResearch(c.player, e.kind[b], cmd.kind) || q.length >= 15) return;
+          if (!this.pay(c.player, this.itemCost(c.player, cmd.kind))) return;
+          q.push(cmd.kind);
+          this.trainQueues.set(b, q);
+          break;
+        }
+        if (!def.trains?.includes(cmd.kind)) return;
+        // Train the line's current tier.
+        const base = ENTITY_DEFS[cmd.kind];
+        const kind = base.line ? pl.tiers[base.line] : cmd.kind;
+        if ((ENTITY_DEFS[kind].minAge ?? 0) > pl.age) return;
         const n = Math.max(1, Math.min(10, cmd.count | 0));
         for (let k = 0; k < n && q.length < 15; k++) {
-          if (!this.pay(c.player, ENTITY_DEFS[cmd.kind].cost)) break;
-          q.push(cmd.kind);
+          if (!this.pay(c.player, ENTITY_DEFS[kind].cost)) break;
+          q.push(kind);
         }
         if (q.length) this.trainQueues.set(b, q);
         break;
@@ -455,7 +484,7 @@ export class World {
         if (!q || !q.length || e.owner[b] !== c.player) return;
         const idx = cmd.index >= 0 && cmd.index < q.length ? cmd.index : q.length - 1;
         const [k] = q.splice(idx, 1);
-        this.refund(c.player, ENTITY_DEFS[k].cost);
+        this.refund(c.player, this.itemCost(c.player, k));
         if (idx === 0) e.trainProgress[b] = 0;
         if (!q.length) this.trainQueues.delete(b);
         break;
@@ -860,8 +889,8 @@ export class World {
         e.hp[b] = Math.min(def.hp, e.hp[b] + Math.max(1, Math.floor(def.hp / (def.time * TICK_HZ))));
       } else if (e.task[id] === Task.Build && !e.built[b]) {
         const def = ENTITY_DEFS[e.kind[b]];
-        const need = def.time * TICK_HZ;
-        e.progress[b]++;
+        const need = this.buildNeed(e.kind[b]);
+        e.progress[b] += 100 + this.players[e.owner[id]].levels.science * SCIENCE_BUILD_PCT;
         const hp = Math.floor(def.hp / 10) + Math.floor(((def.hp - Math.floor(def.hp / 10)) * Math.min(need, e.progress[b])) / need);
         if (hp > e.hp[b]) e.hp[b] = hp;
         if (e.progress[b] >= need && !completed.includes(b)) completed.push(b);
@@ -939,10 +968,17 @@ export class World {
       if (!e.alive[b]) { this.trainQueues.delete(b); continue; }
       if (!e.built[b] || !q.length) continue;
       const kind = q[0];
-      if (++e.trainProgress[b] < ENTITY_DEFS[kind].time * TICK_HZ) continue;
+      const owner = e.owner[b];
+      // Units wait while you are at the population cap.
+      if (!isTech(kind) && this.population(owner) >= this.popCap(owner)) continue;
+      if (++e.trainProgress[b] < this.itemTime(kind) * TICK_HZ) continue;
       e.trainProgress[b] = 0;
       q.shift();
       if (!q.length) this.trainQueues.delete(b);
+      if (isTech(kind)) {
+        this.applyTech(owner, kind);
+        continue;
+      }
       // Exit on the side facing the rally point (south by default).
       const [x0, y0, x1, y1] = this.footRectFp(b);
       let ex = (x0 + x1) >> 1, ey = y1 + (FP >> 1);
@@ -969,6 +1005,91 @@ export class World {
       if (x >= x0 && x < x1 && y >= y0 && y < y1) return i;
     }
     return -1;
+  }
+
+  // ------------------------------------------------------------------ research
+
+  buildNeed(kind: number): number {
+    return ENTITY_DEFS[kind].time * TICK_HZ * 100;
+  }
+
+  itemTime(kind: number): number {
+    return isTech(kind) ? TECHS[kind].time : ENTITY_DEFS[kind].time;
+  }
+
+  itemCost(player: number, kind: number): Cost {
+    return isTech(kind) ? techCost(TECHS[kind], this.players[player].levels.science) : ENTITY_DEFS[kind].cost;
+  }
+
+  population(player: number): number {
+    const e = this.ents;
+    let n = 0;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && e.radius[i] > 0) n++;
+    return n;
+  }
+
+  popCap(player: number): number {
+    return POP_BASE + this.players[player].levels.military * POP_PER_MILITARY;
+  }
+
+  /** Research queued anywhere by this player. */
+  researching(player: number): Set<number> {
+    const out = new Set<number>();
+    for (const [b, q] of this.trainQueues) {
+      if (this.ents.owner[b] !== player) continue;
+      for (const k of q) if (isTech(k)) out.add(k);
+    }
+    return out;
+  }
+
+  /** Whether `tech` can be queued now at a building of kind `at`. */
+  canResearch(player: number, at: number, tech: number): boolean {
+    const t = TECHS[tech];
+    const pl = this.players[player];
+    if (!t || t.at !== at || pl.age < t.age) return false;
+    if (pl.techs.includes(tech) || this.researching(player).has(tech)) return false;
+    if (t.type === 'age') return pl.age === t.age;
+    if (t.type === 'line') return pl.levels[t.line!] === t.level! - 1;
+    if (t.type === 'upgrade') return pl.tiers[t.unitLine!] === t.from;
+    return false;
+  }
+
+  private applyTech(player: number, tech: number): void {
+    const t = TECHS[tech];
+    const pl = this.players[player];
+    const at = pl.techs.findIndex((x) => x > tech);
+    if (at < 0) pl.techs.push(tech);
+    else pl.techs.splice(at, 0, tech);
+    if (t.type === 'age') {
+      pl.age = t.age + 1;
+    } else if (t.type === 'line') {
+      const line = t.line!;
+      pl.levels[line] = t.level!;
+      if (line === 'civic') {
+        pl.cityLimit = CITY_LIMIT_START + pl.levels.civic;
+        this.recomputeTerritory();
+      } else if (line === 'commerce') {
+        for (const r of Object.keys(BASE_CAPS) as CappedResource[]) pl.caps[r] = BASE_CAPS[r] + CAP_STEP[r] * pl.levels.commerce;
+      }
+    } else if (t.type === 'upgrade') {
+      pl.tiers[t.unitLine!] = t.to!;
+      // Every existing unit of the line upgrades in place, keeping its health share.
+      const e = this.ents;
+      const to = ENTITY_DEFS[t.to!];
+      for (let i = 0; i < e.count; i++) {
+        if (!e.alive[i] || e.owner[i] !== player || ENTITY_DEFS[e.kind[i]].line !== t.unitLine) continue;
+        const from = ENTITY_DEFS[e.kind[i]];
+        if ((from.tier ?? 0) >= (to.tier ?? 0)) continue;
+        e.hp[i] = Math.max(1, Math.floor((e.hp[i] * to.hp) / from.hp));
+        e.kind[i] = to.kind;
+        e.speed[i] = Math.round((to.speed * FP) / TICK_HZ);
+        e.radius[i] = Math.round(to.radius * FP);
+      }
+      for (const q of this.trainQueues.values()) {
+        for (let k = 0; k < q.length; k++) if (!isTech(q[k]) && ENTITY_DEFS[q[k]].line === t.unitLine) q[k] = t.to!;
+      }
+    }
+    this.events.push({ t: 'tech', owner: player, tech });
   }
 
   // ------------------------------------------------------------------ combat
@@ -1230,7 +1351,8 @@ export class World {
       if (!e.alive[id] || e.radius[id] === 0) continue;
       const o = this.territory.ownerAt(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP));
       if (!this.isEnemy(e.owner[id], o)) continue;
-      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * ATTRITION_PCT) / 100));
+      const pct = ATTRITION_PCT + this.players[o].levels.civic;
+      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * pct) / 100));
       e.hp[id] -= loss;
       this.events.push({ t: 'attrition', owner: e.owner[id], x: e.x[id], y: e.y[id] });
       if (e.hp[id] <= 0) this.kill(id);
@@ -1282,6 +1404,8 @@ export class World {
     }
     for (const p of this.players) {
       mix(p.age);
+      for (const t of p.techs) mix(t);
+      for (const l of LIBRARY_LINES) mix(p.levels[l]);
       for (const r of RESOURCES) { mix(p.res[r]); mix(p.resAcc[r]); }
     }
     return h >>> 0;

@@ -1,6 +1,8 @@
 import { Command } from './sim/commands';
 import { MapData } from './sim/mapgen';
-import { GameSetup, SimEvent } from './sim/world';
+import { CappedResource, GameSetup, SimEvent } from './sim/world';
+import { LibraryLine } from './data/tech';
+import { UnitLine } from './data/entities';
 import { ResourceBag } from './data/resources';
 
 /**
@@ -28,9 +30,15 @@ export interface PlayerSnap {
   res: ResourceBag;
   rates: ResourceBag;
   rawRates: ResourceBag;
-  caps: Record<'food' | 'timber' | 'metal', number>;
+  caps: Record<CappedResource, number>;
   cityLimit: number;
   age: number;
+  techs: number[];
+  levels: Record<LibraryLine, number>;
+  tiers: Record<UnitLine, number>;
+  researching: number[];
+  pop: number;
+  popCap: number;
 }
 
 export type FromWorker =

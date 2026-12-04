@@ -178,34 +178,55 @@ const nonIdx = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
 const model = (neutral: THREE.BufferGeometry[], team: THREE.BufferGeometry[], parent: THREE.Object3D) =>
   new InstancedModel(mergeGeometries(neutral)!, mergeGeometries(team.map(nonIdx))!, parent);
 
-function footSoldier(parent: THREE.Object3D, weapon: 'spear' | 'bow') {
+function footSoldier(parent: THREE.Object3D, weapon: 'spear' | 'bow', look = 0) {
   const n: THREE.BufferGeometry[] = [];
   n.push(part(new THREE.CylinderGeometry(0.09, 0.1, 0.28, 6).translate(0, 0.14, 0), '#4d3f33'));
   n.push(part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 0.68, 0), SKIN));
+  const helm = (c: string) => part(new THREE.SphereGeometry(0.115, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.7, 0), c);
   if (weapon === 'spear') {
-    n.push(part(new THREE.SphereGeometry(0.115, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.7, 0), BRONZE)); // helmet
-    n.push(part(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 10).rotateX(Math.PI / 2).translate(-0.17, 0.44, 0.06), BRONZE)); // shield
-    n.push(part(new THREE.CylinderGeometry(0.015, 0.015, 1.15, 4).translate(0.17, 0.62, 0.02), WOOD));
-    n.push(part(new THREE.ConeGeometry(0.035, 0.12, 4).translate(0.17, 1.25, 0.02), IRON));
+    n.push(helm(look >= 2 ? IRON : BRONZE));
+    if (look === 1) n.push(part(new THREE.BoxGeometry(0.03, 0.1, 0.2).translate(0, 0.84, 0), '#8c2f25')); // crest
+    // shield: small round → big hoplon → none (two-handed pike / halberd)
+    if (look <= 1) n.push(part(new THREE.CylinderGeometry(look ? 0.22 : 0.17, look ? 0.22 : 0.17, 0.04, 12).rotateX(Math.PI / 2).translate(-0.18, 0.44, 0.06), BRONZE));
+    if (look >= 2) n.push(part(new THREE.CylinderGeometry(0.15, 0.15, 0.22, 6).translate(0, 0.47, 0), IRON)); // breastplate
+    const len = look === 2 ? 2.0 : 1.15 + look * 0.1;
+    n.push(part(new THREE.CylinderGeometry(0.015, 0.015, len, 4).translate(0.17, 0.05 + len / 2, 0.02), WOOD));
+    if (look === 3) n.push(part(new THREE.BoxGeometry(0.03, 0.16, 0.14).translate(0.17, 0.05 + len - 0.1, 0.07), IRON)); // halberd blade
+    else n.push(part(new THREE.ConeGeometry(0.035, 0.14, 4).translate(0.17, 0.12 + len, 0.02), IRON));
+  } else if (look === 3) {
+    // Musketeer: broad hat and a musket held across the body.
+    n.push(part(new THREE.CylinderGeometry(0.2, 0.2, 0.03, 10).translate(0, 0.77, 0), '#2b2622'));
+    n.push(part(new THREE.CylinderGeometry(0.08, 0.1, 0.12, 8).translate(0, 0.83, 0), '#2b2622'));
+    n.push(part(new THREE.CylinderGeometry(0.018, 0.018, 0.9, 5).rotateX(Math.PI / 2 - 0.5).translate(0.1, 0.55, 0.12), '#3a2e25'));
+  } else if (look === 2) {
+    // Crossbowman: iron helm and a crossbow.
+    n.push(helm(IRON));
+    n.push(part(new THREE.BoxGeometry(0.05, 0.05, 0.42).translate(0.12, 0.5, 0.12), WOOD));
+    n.push(part(new THREE.BoxGeometry(0.42, 0.03, 0.03).translate(0.12, 0.5, 0.3), DARK_WOOD));
   } else {
-    n.push(part(new THREE.TorusGeometry(0.22, 0.015, 4, 10, Math.PI).rotateZ(-Math.PI / 2).translate(0.16, 0.5, 0.06), WOOD));
+    if (look === 1) n.push(helm(BRONZE));
+    n.push(part(new THREE.TorusGeometry(0.22 + look * 0.04, 0.015, 4, 10, Math.PI).rotateZ(-Math.PI / 2).translate(0.16, 0.5, 0.06), WOOD));
     n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 6).rotateX(0.3).translate(-0.06, 0.52, -0.13), DARK_WOOD));
   }
   const body = new THREE.CylinderGeometry(0.115, 0.145, 0.34, 6).translate(0, 0.45, 0);
   return model(n, [body], parent);
 }
 
-function riderModel(parent: THREE.Object3D) {
+function riderModel(parent: THREE.Object3D, look = 0) {
   const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(0.26, 0.28, 0.78).translate(0, 0.42, 0), '#5e4431'));
-  n.push(part(new THREE.BoxGeometry(0.16, 0.36, 0.16).rotateX(-0.5).translate(0, 0.66, -0.36), '#5e4431'));
-  n.push(part(new THREE.BoxGeometry(0.24, 0.3, 0.66).translate(0, 0.15, 0), '#3f2d21'));
+  const coat = look >= 2 ? '#e2d6c0' : '#5e4431';
+  n.push(part(new THREE.BoxGeometry(0.26, 0.28, 0.78).translate(0, 0.42, 0), coat));
+  n.push(part(new THREE.BoxGeometry(0.16, 0.36, 0.16).rotateX(-0.5).translate(0, 0.66, -0.36), coat));
+  n.push(part(new THREE.BoxGeometry(0.24, 0.3, 0.66).translate(0, 0.15, 0), look >= 2 ? '#c9bca4' : '#3f2d21'));
   n.push(part(new THREE.SphereGeometry(0.085, 8, 6).translate(0, 1.07, 0.02), SKIN));
-  n.push(part(new THREE.SphereGeometry(0.095, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.09, 0.02), IRON));
-  n.push(part(new THREE.CylinderGeometry(0.014, 0.014, 1.3, 4).rotateX(Math.PI / 2 - 0.25).translate(0.16, 0.95, -0.2), WOOD));
+  n.push(part(new THREE.SphereGeometry(0.095, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.09, 0.02), look ? IRON : BRONZE));
+  if (look >= 2) n.push(part(new THREE.CylinderGeometry(0.11, 0.13, 0.2, 6).translate(0, 0.86, 0.04), IRON)); // breastplate
+  if (look === 3) n.push(part(new THREE.BoxGeometry(0.02, 0.5, 0.04).rotateX(-0.6).translate(0.17, 0.95, -0.12), IRON)); // sabre
+  else n.push(part(new THREE.CylinderGeometry(0.014, 0.014, 1.3 + (look === 2 ? 0.5 : 0), 4).rotateX(Math.PI / 2 - 0.25).translate(0.16, 0.95, -0.2), WOOD));
   const team = [
     new THREE.CylinderGeometry(0.1, 0.13, 0.36, 6).translate(0, 0.8, 0.04),
-    new THREE.BoxGeometry(0.32, 0.06, 0.4).translate(0, 0.58, 0.05), // saddle cloth
+    // Knights get a full caparison in team colors; others a saddle cloth.
+    look === 2 ? new THREE.BoxGeometry(0.3, 0.26, 0.8).translate(0, 0.38, 0) : new THREE.BoxGeometry(0.32, 0.06, 0.4).translate(0, 0.58, 0.05),
   ];
   return model(n, team, parent);
 }
@@ -221,6 +242,51 @@ function catapultModel(parent: THREE.Object3D) {
   n.push(part(new THREE.BoxGeometry(0.06, 0.06, 0.95).rotateX(0.55).translate(0, 0.52, -0.15), DARK_WOOD));
   n.push(part(new THREE.SphereGeometry(0.1, 6, 4).translate(0, 0.78, -0.55), STONE));
   const team = [new THREE.BoxGeometry(0.5, 0.18, 0.02).translate(0, 0.52, 0.1)];
+  return model(n, team, parent);
+}
+
+function trebuchetModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  for (const x of [-0.3, 0.3]) {
+    n.push(part(new THREE.BoxGeometry(0.08, 0.1, 1.1).translate(x, 0.1, 0), DARK_WOOD));
+    n.push(part(new THREE.BoxGeometry(0.07, 1.2, 0.07).rotateX(0.25).translate(x, 0.6, 0.12), WOOD));
+    n.push(part(new THREE.BoxGeometry(0.07, 1.2, 0.07).rotateX(-0.25).translate(x, 0.6, -0.12), WOOD));
+  }
+  n.push(part(new THREE.BoxGeometry(0.7, 0.06, 0.06).translate(0, 1.15, 0), WOOD));
+  n.push(part(new THREE.BoxGeometry(0.06, 0.06, 1.7).rotateX(0.7).translate(0, 1.2, -0.1), DARK_WOOD));
+  n.push(part(new THREE.BoxGeometry(0.3, 0.3, 0.3).translate(0, 0.75, 0.55), STONE));
+  return model(n, [new THREE.BoxGeometry(0.62, 0.16, 0.02).translate(0, 0.35, 0.3)], parent);
+}
+
+function bombardModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  for (const x of [-0.26, 0.26]) n.push(part(new THREE.CylinderGeometry(0.2, 0.2, 0.06, 12).rotateZ(Math.PI / 2).translate(x, 0.2, 0.05), DARK_WOOD));
+  n.push(part(new THREE.BoxGeometry(0.4, 0.14, 0.8).translate(0, 0.22, 0.1), WOOD));
+  n.push(part(new THREE.CylinderGeometry(0.13, 0.16, 0.95, 10).rotateX(Math.PI / 2 - 0.15).translate(0, 0.38, -0.25), '#4a4d50'));
+  return model(n, [new THREE.BoxGeometry(0.42, 0.05, 0.3).translate(0, 0.31, 0.32)], parent);
+}
+
+/** Library: a small colonnaded temple of learning. */
+function libraryModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.4, 0.18, 1.8).translate(0, 0.09, 0), '#cfc4ad'));
+  n.push(part(new THREE.BoxGeometry(1.7, 0.85, 1.1).translate(0, 0.6, -0.15), '#e4d3b2'));
+  for (let i = 0; i < 6; i++) n.push(part(new THREE.CylinderGeometry(0.07, 0.08, 0.85, 8).translate(-1.0 + i * 0.4, 0.6, 0.6), '#efe3c8'));
+  n.push(part(new THREE.BoxGeometry(2.3, 0.1, 1.7).translate(0, 1.07, 0), '#cfc4ad'));
+  return model(n, [roof(2.3, 0.45, 1.7, 0, 1.12, 0)], parent);
+}
+
+/** Market: open stalls under team-colored awnings. */
+function marketModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.6, 0.06, 2.6).translate(0, 0.03, 0), '#bfae8c'));
+  for (const [x, z] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) {
+    for (const [px, pz] of [[-0.3, -0.25], [0.3, -0.25], [-0.3, 0.25], [0.3, 0.25]]) n.push(part(new THREE.BoxGeometry(0.04, 0.55, 0.04).translate(x + px, 0.3, z + pz), WOOD));
+    n.push(part(new THREE.BoxGeometry(0.6, 0.2, 0.4).translate(x, 0.2, z), '#9b7a58'));
+    n.push(part(new THREE.SphereGeometry(0.07, 6, 4).translate(x - 0.1, 0.35, z), ['#c98b55', '#9cba6a', '#e0b866', '#b4a6d2'][(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)]));
+    team.push(new THREE.BoxGeometry(0.72, 0.04, 0.62).rotateX(0.2).translate(x, 0.6, z));
+  }
   return model(n, team, parent);
 }
 
@@ -292,9 +358,22 @@ export class EntityRenderer {
       [EntityKind.Stable]: stableModel(this.group),
       [EntityKind.SiegeWorks]: siegeWorksModel(this.group),
       [EntityKind.Spearman]: footSoldier(this.group, 'spear'),
+      [EntityKind.Hoplite]: footSoldier(this.group, 'spear', 1),
+      [EntityKind.Pikeman]: footSoldier(this.group, 'spear', 2),
+      [EntityKind.Halberdier]: footSoldier(this.group, 'spear', 3),
       [EntityKind.Bowman]: footSoldier(this.group, 'bow'),
+      [EntityKind.CompositeBowman]: footSoldier(this.group, 'bow', 1),
+      [EntityKind.Crossbowman]: footSoldier(this.group, 'bow', 2),
+      [EntityKind.Musketeer]: footSoldier(this.group, 'bow', 3),
       [EntityKind.Rider]: riderModel(this.group),
+      [EntityKind.Horseman]: riderModel(this.group, 1),
+      [EntityKind.Knight]: riderModel(this.group, 2),
+      [EntityKind.Cuirassier]: riderModel(this.group, 3),
       [EntityKind.Catapult]: catapultModel(this.group),
+      [EntityKind.Trebuchet]: trebuchetModel(this.group),
+      [EntityKind.Bombard]: bombardModel(this.group),
+      [EntityKind.Library]: libraryModel(this.group),
+      [EntityKind.Market]: marketModel(this.group),
     };
     // Health bars: camera-facing quads, shown for damaged or selected entities.
     const quad = new THREE.PlaneGeometry(1, 1);
