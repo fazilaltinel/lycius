@@ -2,7 +2,8 @@
 import { LocalCommandQueue } from './net/commandQueue';
 import { ENTITY_DEFS, EntityKind } from './data/entities';
 import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
-import { SimEvent, TICK_HZ, World } from './sim/world';
+import { GameSetup, SimEvent, TICK_HZ, World } from './sim/world';
+import { StampedCommand } from './sim/commands';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -16,6 +17,9 @@ let acc = 0;
 let fogDirty = true;
 let territoryVersion = -1;
 let pendingEvents: SimEvent[] = [];
+/** Every command applied, for saving (replayed on load). */
+let log: StampedCommand[] = [];
+let setupUsed: GameSetup | null = null;
 let last = 0;
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
@@ -114,6 +118,7 @@ function loop() {
   let steps = 0;
   while (acc >= dt && steps < 5) {
     const cmds = queue.take(world!.tick + 1) ?? [];
+    for (const c of cmds) log.push({ tick: world!.tick + 1, player: c.player, cmd: c.cmd });
     world!.step(cmds);
     for (const ev of world!.events) pendingEvents.push(ev);
     world!.events = [];
@@ -127,8 +132,40 @@ function loop() {
 self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
   switch (msg.t) {
+    case 'save': {
+      if (!world || !setupUsed) break;
+      post({ t: 'saved', data: { version: 1, setup: setupUsed, localPlayer, tick: world.tick, hash: world.hash(), log: [...log] } });
+      break;
+    }
+    case 'load': {
+      // Replay the recorded commands as fast as possible, then carry on live.
+      const d = msg.data;
+      world = new World(d.setup);
+      setupUsed = d.setup;
+      localPlayer = d.localPlayer;
+      log = [...d.log];
+      let k = 0;
+      while (world.tick < d.tick) {
+        const now: StampedCommand[] = [];
+        while (k < d.log.length && d.log[k].tick === world.tick + 1) now.push(d.log[k++]);
+        world.step(now);
+        world.events = [];
+        if (world.tick % 1500 === 0) post({ t: 'loading', done: world.tick, total: d.tick });
+      }
+      if (world.hash() !== d.hash) post({ t: 'replayMismatch' });
+      territoryVersion = -1;
+      pendingEvents = [];
+      post({ t: 'ready', map: world.map, players: d.setup.players });
+      snapshot();
+      last = performance.now();
+      if (timer) clearInterval(timer);
+      timer = setInterval(loop, 1000 / (TICK_HZ * 2));
+      break;
+    }
     case 'init': {
       world = new World(msg.setup);
+      setupUsed = msg.setup;
+      log = [];
       territoryVersion = -1;
       localPlayer = msg.localPlayer;
       const m = world.map;

@@ -415,3 +415,25 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .stat.doom { color: var(--danger); }
 .stat.doom .num { color: var(--danger); }
 .nation-note { font-size: 12px; color: var(--text-1); display: flex; gap: 10px; align-items: baseline; }
+
+/* ---------- settings ---------- */
+.settings-dialog { width: 400px; }
+.set-section { margin-top: 10px; padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.set-row { display: grid; grid-template-columns: 1fr 160px 48px; gap: 12px; align-items: center; padding: 4px 0; cursor: pointer; }
+.set-name { color: var(--text-1); font-size: var(--fs-sm); }
+.set-val { text-align: right; color: var(--text); }
+.range { appearance: none; height: 4px; background: var(--line-strong); border-radius: 2px; outline: none; }
+.range::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 2px; background: var(--bronze); border: 0; cursor: pointer; }
+.range::-moz-range-thumb { width: 14px; height: 14px; border-radius: 2px; background: var(--bronze); border: 0; }
+.check { appearance: none; width: 34px; height: 18px; border-radius: 9px; background: var(--line-strong); position: relative; cursor: pointer; transition: background var(--t-fast) var(--ease); justify-self: start; }
+.check::after { content: ''; position: absolute; top: 3px; left: 3px; width: 12px; height: 12px; border-radius: 6px; background: var(--text-2); transition: transform var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.check:checked { background: var(--teal); }
+.check:checked::after { transform: translateX(16px); background: var(--limestone); }
+
+.saves { display: flex; flex-direction: column; }
+.save-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.save-name { font-family: var(--font-ui); font-size: var(--fs-md); font-weight: 600; }
+.save-sub { font-size: 12px; color: var(--text-2); margin-top: 2px; }
+.save-actions { display: flex; gap: 8px; align-items: center; }
+.dialog.loading { width: 360px; }
+.dialog.loading .progress { max-width: none; height: 6px; }

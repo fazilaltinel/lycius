@@ -32,7 +32,7 @@ describe('nations', () => {
     const w = new World(setup(['ironmark', 'elyria', 'thessara', 'aurelia']));
     const cityOf = (p: number) => [...Array(w.ents.count).keys()].find((i) => w.ents.owner[i] === p && w.ents.kind[i] === EntityKind.City)!;
     for (const p of [0, 3]) w.step([{ tick: w.tick + 1, player: p, cmd: { type: 'train', building: cityOf(p), kind: EntityKind.Citizen, count: 1 } }]);
-    const t = Math.ceil(ENTITY_DEFS[EntityKind.Citizen].time * TICK_HZ * 0.8) + 2;
+    const t = Math.ceil(ENTITY_DEFS[EntityKind.Citizen].time * TICK_HZ * 0.94) + 1;
     for (let i = 0; i < t; i++) w.step([]);
     expect(w.trainQueues.get(cityOf(0))).toBeUndefined();
     expect(w.trainQueues.get(cityOf(3))?.length).toBe(1);

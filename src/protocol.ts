@@ -1,4 +1,5 @@
 import { Command } from './sim/commands';
+import { SaveData } from './net/saves';
 import { MapData } from './sim/mapgen';
 import { CappedResource, GameSetup, PlayerStats, SimEvent } from './sim/world';
 import { LibraryLine } from './data/tech';
@@ -24,7 +25,9 @@ export type ToWorker =
   | { t: 'init'; setup: GameSetup; localPlayer: number }
   | { t: 'cmd'; cmd: Command }
   | { t: 'speed'; mult: number }
-  | { t: 'pause'; paused: boolean };
+  | { t: 'pause'; paused: boolean }
+  | { t: 'save' }
+  | { t: 'load'; data: SaveData };
 
 export interface PlayerSnap {
   res: ResourceBag;
@@ -46,6 +49,9 @@ export interface PlayerSnap {
 
 export type FromWorker =
   | { t: 'ready'; map: MapData; players: GameSetup['players'] }
+  | { t: 'saved'; data: SaveData }
+  | { t: 'loading'; done: number; total: number }
+  | { t: 'replayMismatch' }
   | {
       t: 'snap';
       tick: number; hash: number; ents: Int32Array; count: number; players: PlayerSnap[];

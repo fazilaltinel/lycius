@@ -28,10 +28,10 @@ export const baseMods = (): Mods => ({
 /** Nation bonuses (also shown in the lobby). */
 export const NATION_BONUS: Record<string, { text: string; apply: (m: Mods) => void }> = {
   aurelia: { text: 'Gather caps +20%.', apply: (m) => { m.capPct += 20; } },
-  ironmark: { text: 'Units train 20% faster; heavy infantry 10% cheaper.', apply: (m) => { m.trainPct -= 20; m.lineCostPct.heavy = 90; } },
+  ironmark: { text: 'Units train 6% faster; heavy infantry 15% cheaper.', apply: (m) => { m.trainPct -= 6; m.lineCostPct.heavy = 85; } },
   solmir: { text: '+1 city limit, +2 border radius, cities a third cheaper.', apply: (m) => { m.cityBonus += 1; m.borderBonus += 2; m.cityCostPct = 67; } },
   elyria: { text: 'Research 20% cheaper.', apply: (m) => { m.researchPct -= 20; } },
-  thessara: { text: 'Ships, transports and docks 25% cheaper.', apply: (m) => { m.lineCostPct.naval = 75; } },
+  thessara: { text: 'Ships, transports and docks 25% cheaper; gather caps +10%.', apply: (m) => { m.lineCostPct.naval = 75; m.capPct += 10; } },
   varka: { text: 'Cavalry 20% and armor 15% faster; your units take half attrition.', apply: (m) => { m.lineSpeedPct.cavalry = 120; m.lineSpeedPct.armor = 115; m.attritionTakenPct = 50; } },
 };
 
@@ -46,9 +46,13 @@ export const WONDER_BONUS: Partial<Record<EntityKind, (m: Mods) => void>> = {
   [EntityKind.SpaceProgram]: (m) => { m.revealMap = true; },
 };
 
-export function computeMods(nation: string, wonders: EntityKind[]): Mods {
+export function computeMods(nation: string, wonders: EntityKind[], difficulty?: string): Mods {
   const m = baseMods();
   NATION_BONUS[nation]?.apply(m);
+  // Computer difficulty: a gather handicap or bonus on top of smarter play (tough also sees the whole map).
+  if (difficulty === 'easy') m.capPct -= 25;
+  if (difficulty === 'hard') m.capPct += 12;
+  if (difficulty === 'tough') { m.capPct += 25; m.trainPct -= 10; }
   for (const w of wonders) WONDER_BONUS[w]?.(m);
   m.trainPct = Math.max(40, m.trainPct);
   m.researchPct = Math.max(40, m.researchPct);

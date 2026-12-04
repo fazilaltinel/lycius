@@ -15,6 +15,8 @@ export interface PauseHandlers {
   speed: (mult: number) => void;
   surrender: () => void;
   quit: () => void;
+  settings: () => void;
+  save: () => void;
 }
 
 /** In-game menu (F10). The game is paused while it is open. */
@@ -71,6 +73,11 @@ export class PauseMenu {
       this.close();
       this.h.surrender();
     });
+    const saveBtn = btn('Save game', 'ghost wide', () => {
+      this.h.save();
+      saveBtn.querySelector('span')!.textContent = 'Saved';
+    });
+    btn('Settings', 'ghost wide', () => this.h.settings());
     btn('Quit to main menu', 'ghost wide', () => this.h.quit());
     this.root.appendChild(card);
     this.root.classList.add('show');

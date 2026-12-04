@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FX, UI } from '../data/palette';
 import { MapData } from '../sim/mapgen';
+import { Settings, settings } from '../ui/settings';
 import { RtsCamera } from './camera';
 import { EntityRenderer } from './entities';
 import { FogLayer } from './fog';
@@ -67,8 +68,35 @@ export class GameScene {
     this.scene.add(this.rally);
 
     this.camera = new RtsCamera(canvas, map.size);
+    this.unwatch = settings.watch((s) => this.applySettings(s));
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  private unwatch: () => void;
+  private resolution = 1;
+
+  private applySettings(s: Settings) {
+    this.camera.edgeScroll = s.edgeScroll;
+    this.camera.panSpeed = s.panSpeed;
+    if (this.renderer.shadowMap.enabled !== s.shadows) {
+      this.renderer.shadowMap.enabled = s.shadows;
+      this.sun.castShadow = s.shadows;
+      // Materials compile shadow code: rebuild them.
+      this.scene.traverse((o) => {
+        const m = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (!m) return;
+        for (const mat of Array.isArray(m) ? m : [m]) mat.needsUpdate = true;
+      });
+    }
+    if (this.resolution !== s.resolution) {
+      this.resolution = s.resolution;
+      this.resize();
+    }
+  }
+
+  dispose() {
+    this.unwatch();
   }
 
   showRally(x: number | null, z = 0, color: string = FX.rally) {
@@ -81,6 +109,7 @@ export class GameScene {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolution);
     this.renderer.setSize(w, h, false);
     this.camera.resize(w, h);
   }

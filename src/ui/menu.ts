@@ -1,5 +1,7 @@
 import { NATIONS } from '../data/nations';
 import { NATION_BONUS } from '../data/bonuses';
+import { openSettings } from './settings';
+import { deleteSave, SaveMeta } from '../net/saves';
 import { PLAYER_COLORS } from '../data/players';
 import { StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
@@ -35,7 +37,12 @@ export class MainMenu {
     seed: newSeed(),
   };
 
-  constructor(parent: HTMLElement, private onStart: (setup: GameSetup) => void) {
+  constructor(
+    parent: HTMLElement,
+    private onStart: (setup: GameSetup) => void,
+    private onLoad: (id: string) => void = () => {},
+    private saves: () => Promise<SaveMeta[]> = async () => [],
+  ) {
     this.root = el('div', 'menu');
     this.panel = el('div', 'menu-panel');
     this.root.appendChild(this.panel);
@@ -63,9 +70,21 @@ export class MainMenu {
       else b.disabled = true;
       nav.appendChild(b);
     };
+    const cont = el('button', 'menu-item', '<span class="mi-label">Continue</span><span class="mi-sub">&nbsp;</span>') as HTMLButtonElement;
+    cont.style.display = 'none';
+    nav.appendChild(cont);
+    void this.saves().then((list) => {
+      if (!list.length) return;
+      const latest = list[0];
+      cont.style.display = '';
+      cont.querySelector('.mi-sub')!.textContent = latest.summary;
+      cont.addEventListener('click', () => this.onLoad(latest.id));
+    });
     item('Skirmish', 'Play against the computer', () => this.showSkirmish());
+    item('Load game', 'Saved and autosaved games', () => this.showLoad());
     item('Multiplayer', 'Coming soon', null);
     item('How to play', 'Controls and the basics', () => this.showHelp());
+    item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     const foot = el('div', 'menu-foot', `<span>${VERSION}</span><span>lycius.io</span>`);
     this.panel.append(logo, tag, nav, foot);
   }
@@ -183,6 +202,39 @@ export class MainMenu {
       if (!used.has(n)) return n;
     }
     return c;
+  }
+
+  // ------------------------------------------------------------ load
+
+  private showLoad() {
+    this.panel.className = 'menu-panel lobby';
+    this.panel.innerHTML = '';
+    const head = el('div', 'lobby-head');
+    const back = el('button', 'btn ghost', `${ICONS.back}<span>Back</span>`);
+    back.addEventListener('click', () => this.showHome());
+    head.append(el('h2', 'lobby-title', 'Load game'), back);
+    this.panel.appendChild(head);
+    const list = el('div', 'saves');
+    this.panel.appendChild(list);
+    void this.saves().then((saves) => {
+      if (!saves.length) { list.appendChild(el('div', 'muted', 'No saved games yet. Save from the in-game menu (F10); the game also autosaves every five minutes.')); return; }
+      for (const m of saves) {
+        const row = el('div', 'save-row');
+        const when = new Date(m.savedAt).toLocaleString();
+        row.innerHTML = `<div><div class="save-name"></div><div class="save-sub"></div></div>`;
+        row.querySelector('.save-name')!.textContent = m.auto ? 'Autosave' : 'Saved game';
+        row.querySelector('.save-sub')!.textContent = `${m.summary} · ${when}`;
+        const load = el('button', 'btn primary small', '<span>Load</span>');
+        load.addEventListener('click', () => this.onLoad(m.id));
+        const del = el('button', 'icon-btn', ICONS.stop);
+        del.title = 'Delete';
+        del.addEventListener('click', async () => { await deleteSave(m.id); this.showLoad(); });
+        const actions = el('div', 'save-actions');
+        actions.append(load, del);
+        row.appendChild(actions);
+        list.appendChild(row);
+      }
+    });
   }
 
   // ------------------------------------------------------------ help

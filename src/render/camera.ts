@@ -14,6 +14,7 @@ export class RtsCamera {
   private mouse = { x: -1, y: -1, inside: false };
   private drag: { x: number; y: number } | null = null;
   edgeScroll = true;
+  panSpeed = 1;
 
   constructor(dom: HTMLElement, private mapSize: number) {
     this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
@@ -68,7 +69,7 @@ export class RtsCamera {
   }
 
   update(dt: number, groundY: (x: number, z: number) => number) {
-    const speed = this.dist * 1.25 * dt;
+    const speed = this.dist * 1.25 * dt * this.panSpeed;
     let dx = 0;
     let dz = 0;
     const k = this.keys;

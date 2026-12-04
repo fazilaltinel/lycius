@@ -1,0 +1,16 @@
+{
+  "name": "Lycius",
+  "short_name": "Lycius",
+  "description": "Build · Command · Conquer. A real-time strategy game across eight ages.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#141917",
+  "theme_color": "#141917",
+  "icons": [
+    { "src": "/brand/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/brand/lycius-app-icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

@@ -22,6 +22,10 @@ import { DOOMSDAY_LIMIT, GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
+import { sound } from './audio/sound';
+import { openSettings, settings } from './ui/settings';
+import { listSaves, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
+import { NATIONS } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { RenderEnt } from './render/entities';
@@ -76,8 +80,18 @@ let pauseMenu: PauseMenu | null = null;
 let gameOver = false;
 let lastPlayers: PlayerSnap[] = [];
 
+let saveIsAuto = false;
+let loadingEl: HTMLElement | null = null;
+
 function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   const m = ev.data;
+  if (m.t === 'loading') {
+    if (loadingEl) loadingEl.querySelector('i')!.style.width = `${Math.floor((m.done / m.total) * 100)}%`;
+    return;
+  }
+  if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
+  if (m.t === 'saved') { void storeSave(m.data); return; }
+  if (m.t === 'ready') { loadingEl?.remove(); loadingEl = null; }
   if (m.t === 'ready') start(m);
   else if (m.t === 'snap' && scene && hud) {
     scene.entities.applySnapshot(m.ents, m.count, performance.now());
@@ -87,6 +101,8 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       firstFog = false;
     }
     lastTick = m.tick;
+    // Autosave every five minutes of game time.
+    if (m.tick > 0 && m.tick % 3000 === 0 && !gameOver) { saveIsAuto = true; send({ t: 'save' }); }
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
     lastPlayers = m.players;
@@ -107,6 +123,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       const prev = lastBuild.get(e.id);
       if (prev !== undefined && prev < 1000 && e.build >= 1000) {
         hud.feed(`${ENTITY_DEFS[e.kind].name} completed`, 'info', () => scene!.camera.lookAt(e.rx, e.rz + 4));
+        sound.play('complete');
       }
       lastBuild.set(e.id, e.build);
     }
@@ -121,11 +138,12 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
 
 const lastAlert = new Map<string, number>();
 /** Show a feed item at most once per `everyMs` for the given key. */
-function alertOnce(key: string, everyMs: number, text: string, level: 'info' | 'warn' | 'danger', x?: number, z?: number) {
+function alertOnce(key: string, everyMs: number, text: string, level: 'info' | 'warn' | 'danger', x?: number, z?: number): boolean {
   const now = performance.now();
-  if (now - (lastAlert.get(key) ?? -1e9) < everyMs) return;
+  if (now - (lastAlert.get(key) ?? -1e9) < everyMs) return false;
   lastAlert.set(key, now);
   hud!.feed(text, level, x !== undefined ? () => scene!.camera.lookAt(x, z! + 4) : undefined);
+  return true;
 }
 
 function handleEvent(ev: SimEvent) {
@@ -134,12 +152,18 @@ function handleEvent(ev: SimEvent) {
     case 'shot': {
       const x = ev.x / FP, z = ev.y / FP;
       const t = s.entities.ents.get(ev.target);
-      if (s.fog.visibleAt(x, z) || (t && t.seen)) s.effects.shot(ev.missile, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
+      if (s.fog.visibleAt(x, z) || (t && t.seen)) {
+        s.effects.shot(ev.missile, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
+        sound.play(ev.missile === 'arrow' ? 'arrow' : ev.missile === 'shot' ? 'gun' : 'cannon', { x, z });
+      }
       break;
     }
     case 'death': {
       const x = ev.x / FP, z = ev.y / FP;
-      if (ev.owner === LOCAL || s.fog.visibleAt(x, z)) s.effects.death(ev.kind, x, z);
+      if (ev.owner === LOCAL || s.fog.visibleAt(x, z)) {
+        s.effects.death(ev.kind, x, z);
+        sound.play(ENTITY_DEFS[ev.kind].building ? 'explosion' : 'death', { x, z });
+      }
       const def = ENTITY_DEFS[ev.kind];
       if (ev.owner === LOCAL && def.building) hud!.feed(`${def.name} destroyed`, 'danger', () => s.camera.lookAt(x, z + 4));
       break;
@@ -152,24 +176,26 @@ function handleEvent(ev: SimEvent) {
       break;
     }
     case 'hit': {
+      if (ev.melee && s.fog.visibleAt(ev.x / FP, ev.y / FP)) sound.play('sword', { x: ev.x / FP, z: ev.y / FP });
       if (ev.owner !== LOCAL || ev.attackerOwner === LOCAL) break;
       const x = ev.x / FP, z = ev.y / FP;
       const t = s.entities.ents.get(ev.target);
       const building = t && ENTITY_DEFS[t.kind].building;
       // One alert per ~12 tiles area every 15 s.
       const key = `hit:${Math.floor(x / 12)}:${Math.floor(z / 12)}`;
-      alertOnce(key, 15000, building ? `${ENTITY_DEFS[t!.kind].name} under attack` : 'Your units are under attack', 'danger', x, z);
+      if (alertOnce(key, 15000, building ? `${ENTITY_DEFS[t!.kind].name} under attack` : 'Your units are under attack', 'danger', x, z)) sound.play('alert');
       break;
     }
     case 'tech': {
       if (ev.owner !== LOCAL) break;
       const t = TECHS[ev.tech];
-      if (t.type === 'age') hud!.feed(`Welcome to the ${AGES[t.age + 1].name}`, 'info');
-      else hud!.feed(`Research complete: ${t.name}`, 'info');
+      if (t.type === 'age') { hud!.feed(`Welcome to the ${AGES[t.age + 1].name}`, 'info'); sound.play('age'); }
+      else { hud!.feed(`Research complete: ${t.name}`, 'info'); sound.play('research'); }
       break;
     }
     case 'defeat': {
       if (ev.owner === LOCAL && !gameOver) {
+        sound.play('defeat');
         // Out of the game: show the summary, but let the AIs play on if they want to watch.
         showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {
           scene!.fog.enabled = false;
@@ -185,17 +211,20 @@ function handleEvent(ev: SimEvent) {
       gameOver = true;
       const won = ev.team === setup.players[LOCAL].team;
       const result = won ? (ev.reason === 'score' ? 'score-win' : 'win') : (ev.reason === 'score' ? 'score-loss' : 'loss');
+      if (won || !lastPlayers[LOCAL]?.defeated) sound.play(won ? 'victory' : 'defeat');
       if (won || !lastPlayers[LOCAL]?.defeated) showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
       break;
     }
     case 'launch': {
       s.effects.launch(ev.x / FP, ev.y / FP, ev.tx / FP, ev.ty / FP, ev.ticks, 1000 / TICK_HZ);
+      sound.play('launch');
       // Everyone hears a launch.
       hud!.feed(ev.owner === LOCAL ? 'Missile away' : 'Nuclear launch detected', 'danger', () => s.camera.lookAt(ev.tx / FP, ev.ty / FP + 4));
       break;
     }
     case 'nuke':
       s.effects.nuke(ev.x / FP, ev.y / FP);
+      sound.play('nuke');
       break;
     case 'wonder': {
       const d = ENTITY_DEFS[ev.kind];
@@ -232,6 +261,8 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
     speed: (mult) => send({ t: 'speed', mult }),
     surrender: () => send({ t: 'cmd', cmd: { type: 'surrender' } }),
     quit: () => quitToMenu(),
+    settings: () => openSettings(uiRoot),
+    save: () => send({ t: 'save' }),
   });
   hud.onMenu = () => pauseMenu!.toggle();
   setupInput();
@@ -484,6 +515,7 @@ function orderMove(x: number, z: number, queue: boolean) {
   const ids = selectedUnits().map((e) => e.id);
   if (!ids.length) return;
   send({ t: 'cmd', cmd: { type: 'move', ids, x: Math.round(x * FP), y: Math.round(z * FP), queue } });
+  sound.play('order');
   scene!.markers.spawn(x, scene!.groundY(x, z), z, queue ? FX.moveQueued : FX.move);
 }
 
@@ -560,6 +592,7 @@ function orderAttack(target: RenderEnt) {
   const fighters = sel.filter((u) => ENTITY_DEFS[u.kind].attack).map((u) => u.id);
   const others = sel.filter((u) => !ENTITY_DEFS[u.kind].attack).map((u) => u.id);
   if (fighters.length) send({ t: 'cmd', cmd: { type: 'attack', ids: fighters, target: target.id } });
+  sound.play('order');
   if (others.length) send({ t: 'cmd', cmd: { type: 'move', ids: others, x: Math.round(target.rx * FP), y: Math.round(target.rz * FP) } });
   s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.attack);
 }
@@ -638,6 +671,7 @@ function setupInput() {
         if (at && at.ok) {
           const ids = selectedUnits().filter((u) => u.kind === EntityKind.Citizen).map((u) => u.id);
           send({ t: 'cmd', cmd: { type: 'build', ids, kind: placing, x: at.x, y: at.y } });
+          sound.play('build');
           if (!e.shiftKey) { menu = 'root'; cancelPlacing(); }
         } else if (at) hud!.feed(at.reason ?? 'Cannot build here', 'warn');
         return;
@@ -732,6 +766,7 @@ function setupInput() {
         else sel.add(hit.id);
       }
     }
+    if (sel.size) sound.play('select');
     refreshCommands();
   });
 
@@ -812,8 +847,43 @@ function frame(now: number) {
 
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
-  hud!.debug.textContent = `${fps} fps · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}`;
+  hud!.debug.textContent = settings.get().showFps ? `${fps} fps · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}` : '';
+  sound.setListener(s.camera.target.x, s.camera.target.z, 70);
   requestAnimationFrame(frame);
+}
+
+async function storeSave(data: SaveData) {
+  const auto = saveIsAuto;
+  saveIsAuto = false;
+  const mins = Math.floor(data.tick / TICK_HZ / 60);
+  const nation = NATIONS.find((n) => n.id === data.setup.players[LOCAL].nation)?.name ?? '';
+  const summary = `${nation} · ${data.setup.players.length} players · ${data.setup.mapType} · ${mins} min`;
+  const id = auto ? 'auto' : `save-${Date.now()}`;
+  try {
+    await writeSave({ id, name: auto ? 'Autosave' : `Saved game`, savedAt: Date.now(), tick: data.tick, auto, summary }, data);
+    if (!auto) { await pruneSaves(); hud?.feed('Game saved'); }
+  } catch (err) {
+    hud?.feed('Could not save the game', 'warn');
+    console.error(err);
+  }
+}
+
+/** Start from a save: replay it in the worker, with a progress bar. */
+async function loadGame(id: string) {
+  const data = await readSave(id);
+  if (!data) return;
+  setup = data.setup;
+  backdrop?.dispose();
+  backdrop = null;
+  mainMenu?.destroy();
+  mainMenu = null;
+  loadingEl = document.createElement('div');
+  loadingEl.className = 'overlay show';
+  loadingEl.innerHTML = '<div class="dialog loading"><div class="dialog-title">Loading</div><div class="progress"><i style="width:0%"></i></div></div>';
+  uiRoot.appendChild(loadingEl);
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = onWorkerMessage;
+  send({ t: 'load', data });
 }
 
 function quitToMenu() {
@@ -831,14 +901,22 @@ function startGame(s: GameSetup) {
   send({ t: 'init', setup, localPlayer: LOCAL });
 }
 
+for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.unlock(), { capture: true });
+document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) sound.play('click'); }, { capture: true });
+
 let mainMenu: MainMenu | null = null;
 let backdrop: Backdrop | null = null;
 if (devStart) {
   startGame({ ...setup, seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e6)) });
 } else {
   backdrop = new Backdrop();
-  mainMenu = new MainMenu(uiRoot, (s) => startGame(s));
+  mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves);
 }
 
 // Dev-only handle for debugging in the browser console.
 if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues, send, me: () => me };
+
+// Offline play: register the service worker in production builds only (dev uses hot reload).
+if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js'));
+}

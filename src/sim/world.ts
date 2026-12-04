@@ -105,7 +105,7 @@ export const enum Order {
 /** Things the client should hear about (shots, deaths, captures, hits). */
 export type SimEvent =
   | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot' | 'shell'; owner: number; x: number; y: number; target: number; ticks: number }
-  | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number }
+  | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number; melee?: boolean }
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
   | { t: 'attrition'; owner: number; x: number; y: number }
@@ -332,7 +332,7 @@ export class World {
       caps: { ...BASE_CAPS },
       cityLimit: CITY_LIMIT_START,
       age: 0,
-      mods: computeMods(p.nation, []),
+      mods: computeMods(p.nation, [], p.ai ? p.difficulty : undefined),
       techs: [],
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
       defeated: false,
@@ -1454,7 +1454,7 @@ export class World {
     for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && e.built[i] && ENTITY_DEFS[e.kind[i]].wonder) owned.push(e.kind[i]);
     const pl = this.players[player];
     const border = pl.mods.borderBonus;
-    pl.mods = computeMods(pl.setup.nation, owned);
+    pl.mods = computeMods(pl.setup.nation, owned, pl.setup.ai ? pl.setup.difficulty : undefined);
     this.applyMods(player);
     if (pl.mods.borderBonus !== border) this.recomputeTerritory();
   }
@@ -1814,7 +1814,7 @@ export class World {
         this.projectiles.push({ attacker: a, attackerOwner: e.owner[a], target: t, damage: dmg, ticks, siege: def.armor === 'siege' });
         this.events.push({ t: 'shot', missile: atk.missile ?? 'arrow', owner: e.owner[a], x: e.x[a], y: e.y[a], target: t, ticks });
       } else {
-        this.damage(t, dmg, a, e.owner[a], def.armor === 'siege');
+        this.damage(t, dmg, a, e.owner[a], def.armor === 'siege', true);
       }
     }
   }
@@ -1843,10 +1843,10 @@ export class World {
   }
 
   /** Apply damage; handles death, building destruction and city capture. */
-  private damage(t: number, dmg: number, attacker: number, attackerOwner: number, siege: boolean): void {
+  private damage(t: number, dmg: number, attacker: number, attackerOwner: number, siege: boolean, melee = false): void {
     const e = this.ents;
     e.hp[t] -= dmg;
-    this.events.push({ t: 'hit', target: t, owner: e.owner[t], attackerOwner, x: e.x[t], y: e.y[t] });
+    this.events.push({ t: 'hit', target: t, owner: e.owner[t], attackerOwner, x: e.x[t], y: e.y[t], melee });
     // Struck idle units fight back.
     if (attacker >= 0 && e.alive[attacker] && ENTITY_DEFS[e.kind[t]].attack && !ENTITY_DEFS[e.kind[t]].building &&
         e.order[t] === Order.None && e.attackTarget[t] < 0 && e.task[t] === Task.None && this.canHit(t, attacker)) {

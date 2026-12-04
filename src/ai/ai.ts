@@ -33,9 +33,9 @@ interface DifficultyProfile {
 
 export const DIFFICULTY: Record<Difficulty, DifficultyProfile> = {
   easy: { think: 30, citizensBase: 10, citizensPerAge: 3, waveBase: 10, wavePerAge: 3, firstAttack: 600, maxAge: 3, counters: false, fullVision: false },
-  moderate: { think: 15, citizensBase: 16, citizensPerAge: 5, waveBase: 12, wavePerAge: 4, firstAttack: 420, maxAge: 5, counters: false, fullVision: false },
-  hard: { think: 10, citizensBase: 20, citizensPerAge: 6, waveBase: 14, wavePerAge: 5, firstAttack: 300, maxAge: 7, counters: true, fullVision: false },
-  tough: { think: 8, citizensBase: 24, citizensPerAge: 7, waveBase: 16, wavePerAge: 6, firstAttack: 240, maxAge: 7, counters: true, fullVision: true },
+  moderate: { think: 15, citizensBase: 14, citizensPerAge: 4, waveBase: 12, wavePerAge: 4, firstAttack: 480, maxAge: 5, counters: false, fullVision: false },
+  hard: { think: 10, citizensBase: 22, citizensPerAge: 6, waveBase: 18, wavePerAge: 5, firstAttack: 420, maxAge: 7, counters: true, fullVision: false },
+  tough: { think: 8, citizensBase: 26, citizensPerAge: 7, waveBase: 20, wavePerAge: 6, firstAttack: 400, maxAge: 7, counters: true, fullVision: true },
 };
 
 /** Share of citizens per resource (before gather caps). */
@@ -380,10 +380,15 @@ export class AiPlayer {
     if (lib !== undefined && !(w.trainQueues.get(lib)?.length)) {
       const capped = (['food', 'timber', 'metal'] as const).some((r) => me.rawRates[r] > me.caps[r]);
       const order: number[] = [];
-      if (me.age < this.profile.maxAge) order.push(TECH_BASE + me.age + 1);
       const next = (l: LibraryLine) => (me.levels[l] < MAX_LINE_LEVEL ? lineTechId(l, me.levels[l] + 1) : -1);
+      // Room for the army comes before anything else.
+      const crowded = w.population(this.player) >= w.popCap(this.player) - 10;
+      if (crowded) order.push(next('military'));
+      // Advance only with a standing army behind you (the first two ages are cheap).
+      const armyReady = me.age < 2 || v.army.length >= Math.floor((this.waveSize() * 8) / 10);
+      if (me.age < this.profile.maxAge && armyReady) order.push(TECH_BASE + me.age + 1);
+      if (!crowded && me.levels.military < me.age) order.push(next('military'));
       if (capped) order.push(next('commerce'));
-      if (w.population(this.player) >= w.popCap(this.player) - 8) order.push(next('military'));
       if (v.cities.length >= me.cityLimit) order.push(next('civic'));
       // Otherwise the lowest line first.
       const lowest = [...LIBRARY_LINES].sort((a, b) => me.levels[a] - me.levels[b] || LIBRARY_LINES.indexOf(a) - LIBRARY_LINES.indexOf(b));
@@ -411,12 +416,12 @@ export class AiPlayer {
     const m = { ...BASE_MIX };
     if (this.me.age < 1) m.siege = 0;
     // Armor takes over from horses in the Industrial age.
-    if (this.me.age >= 5) { m.armor = 30; m.cavalry = 6; m.siege = 12; m.fighter = 8; m.bomber = 7; m.antiair = 4; }
+    if (this.me.age >= 5) { m.armor = 32; m.cavalry = 6; m.siege = 12; m.bomber = 5; }
     if (this.me.age >= 6) { m.heli = 9; }
-    // Enemy aircraft overhead: more flak and fighters.
+    // Fighters and flak only answer enemy aircraft; otherwise they would sit idle.
     const e0 = this.w.ents;
     const air = v.enemyUnits.filter((u) => ENTITY_DEFS[e0.kind[u]].air).length;
-    if (air >= 3 && this.me.age >= 5) { m.antiair += 14; m.fighter += 8; }
+    if (air >= 2 && this.me.age >= 5) { m.antiair += 14; m.fighter += 10; }
     if (!this.profile.counters || v.enemyUnits.length < 4) return m;
     const e = this.w.ents;
     const n = { infantry: 0, ranged: 0, cavalry: 0 } as Record<string, number>;
@@ -459,7 +464,8 @@ export class AiPlayer {
       // The line this building makes that is furthest below its share.
       let best: EntityKind | null = null, bestGap = -1e9;
       for (const base of def.trains) {
-        const line = ENTITY_DEFS[base].line!;
+        const line = ENTITY_DEFS[base].line;
+        if (!line) continue; // missiles and transports are handled elsewhere
         const kind = this.me.tiers[line];
         if ((ENTITY_DEFS[kind].minAge ?? 0) > this.me.age || !mix[line]) continue;
         const gap = (mix[line] * total) / msum - have[line];
@@ -492,7 +498,7 @@ export class AiPlayer {
   private waveSize(): number {
     // Grows with the age but never past ~40% of the population cap.
     const byAge = this.profile.waveBase + this.profile.wavePerAge * this.me.age;
-    return Math.max(this.profile.waveBase, Math.min(byAge, 28, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+    return Math.max(this.profile.waveBase, Math.min(byAge, this.profile.waveBase + 12, Math.floor((this.w.popCap(this.player) * 40) / 100)));
   }
 
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
