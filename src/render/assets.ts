@@ -75,7 +75,7 @@ function ppTeam(name: string, mat: string, c: THREE.Color): boolean {
   const red = (hsl.h < 0.04 || hsl.h > 0.95) && hsl.s > 0.45;
   const blue = hsl.h > 0.55 && hsl.h < 0.7 && hsl.s > 0.35;
   if (name === 'longship') return blue; // striped sail
-  return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser' || name === 'drakkar') && red;
+  return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser' || name === 'drakkar' || name === 'bomber') && red;
 }
 
 /** Fantasy town banners are team cloth whatever their colour. */
@@ -135,6 +135,7 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
         }
         // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
         if (pack === 'pp' && name === 'fieldgun') col = fieldGunPaint(col);
+        if (pack === 'pp' && name === 'bomber') { const hsl = { h: 0, s: 0, l: 0 }; col.getHSL(hsl); if (hsl.s < 0.15 && hsl.l > 0.5) col = new THREE.Color('#5d6648'); }
         if (pack === 'pp' && name === 'howitzer') { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; if (l > 0.25) col = new THREE.Color('#5d6648').multiplyScalar(0.8 + l * 0.4); }
         const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light')
           || (pack === 'zsky' && /^(Orange|Red|DarkRed|DarkBlue|Yellow_SuperTank|Yellow_LightTank)/.test(mat.name))

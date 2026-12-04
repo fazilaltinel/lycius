@@ -410,8 +410,24 @@ export class World {
           const tx = s.x + ox, ty = s.y + oy;
           if (tx > 4 && ty > 4 && tx < this.map.size - 4 && ty < this.map.size - 4 && !this.grid.blocked(tx, ty)) this.spawnAt(EntityKind.City, pid, tx * FP, ty * FP, true);
         }
-        const w = this.waterGrid.nearestFree(s.x, s.y);
-        if (w) [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.WarGalley, EntityKind.Transport, EntityKind.Destroyer].forEach((k, j) => this.spawnAt(k, pid, (w[0] + j * 2) * FP, w[1] * FP));
+        // Ships in open water: tiles with water two tiles around them, spread out.
+        const S = this.map.size;
+        const open = (tx: number, ty: number) => {
+          for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) if (this.waterGrid.blocked(tx + dx, ty + dy)) return false;
+          return true;
+        };
+        const ships = [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.WarGalley, EntityKind.Transport, EntityKind.Destroyer];
+        const placed: [number, number][] = [];
+        for (let r = 2; r < 40 && placed.length < ships.length; r++) {
+          for (let dy = -r; dy <= r && placed.length < ships.length; dy++) for (let dx = -r; dx <= r && placed.length < ships.length; dx++) {
+            if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+            const tx = s.x + dx, ty = s.y + dy;
+            if (tx < 2 || ty < 2 || tx >= S - 2 || ty >= S - 2 || !open(tx, ty)) continue;
+            if (placed.some(([x, y]) => (x - tx) ** 2 + (y - ty) ** 2 < 9)) continue;
+            placed.push([tx, ty]);
+            this.spawnAt(ships[placed.length - 1], pid, tx * FP + FP / 2, ty * FP + FP / 2);
+          }
+        }
       }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);
@@ -758,6 +774,8 @@ export class World {
     const n = ids.length;
     const cols = Math.max(1, Math.ceil(isqrt(n * 100) / 10));
     const grid = this.gridOf(ids[0]);
+    // Big units are kept apart by their collision radius (separation), not by wider formations:
+    // wider formations spread assault waves too thin for the AI to finish a city.
     const spacing = Math.round(FP * (ENTITY_DEFS[e.kind[ids[0]]].naval ? 1.6 : ENTITY_DEFS[e.kind[ids[0]]].air ? 1.2 : 0.9));
     const slots: Waypoint[] = [];
     for (let i = 0; i < n; i++) {
@@ -944,12 +962,17 @@ export class World {
     const S = this.map.size;
     const head = this.cellHead;
     this.buildHash();
+    // Look far enough to catch every overlapping pair: two large bodies (ships) can overlap
+    // from two cells apart.
+    let maxR = 0;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.radius[i] > maxR) maxR = e.radius[i];
+    const reach = maxR * 2 > FP ? 2 : 1;
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i] || e.radius[i] === 0) continue;
       const cx = Math.floor(e.x[i] / FP);
       const cy = Math.floor(e.y[i] / FP);
-      for (let oy = -1; oy <= 1; oy++) {
-        for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -reach; oy <= reach; oy++) {
+        for (let ox = -reach; ox <= reach; ox++) {
           const gx = cx + ox, gy = cy + oy;
           if (gx < 0 || gy < 0 || gx >= S || gy >= S) continue;
           for (let j = head[gy * S + gx]; j !== -1; j = this.cellNext[j]) {
@@ -969,8 +992,17 @@ export class World {
             const pyI = Math.trunc((dy * overlap * si) / (d * 4));
             const pxJ = Math.trunc((dx * overlap * (4 - si)) / (d * 4));
             const pyJ = Math.trunc((dy * overlap * (4 - si)) / (d * 4));
-            if (!this.gridOf(i).blockedFp(e.x[i] - pxI, e.y[i] - pyI)) { e.x[i] -= pxI; e.y[i] -= pyI; }
-            if (!this.gridOf(j).blockedFp(e.x[j] + pxJ, e.y[j] + pyJ)) { e.x[j] += pxJ; e.y[j] += pyJ; }
+            const okI = !this.gridOf(i).blockedFp(e.x[i] - pxI, e.y[i] - pyI);
+            const okJ = !this.gridOf(j).blockedFp(e.x[j] + pxJ, e.y[j] + pyJ);
+            if (okI && okJ) {
+              e.x[i] -= pxI; e.y[i] -= pyI;
+              e.x[j] += pxJ; e.y[j] += pyJ;
+            } else if (okI || okJ) {
+              // One side is against a wall (a shore, a building): the other gives way fully.
+              const fx = Math.trunc((dx * overlap) / d), fy = Math.trunc((dy * overlap) / d);
+              if (okI && !this.gridOf(i).blockedFp(e.x[i] - fx, e.y[i] - fy)) { e.x[i] -= fx; e.y[i] -= fy; }
+              else if (okJ && !this.gridOf(j).blockedFp(e.x[j] + fx, e.y[j] + fy)) { e.x[j] += fx; e.y[j] += fy; }
+            }
           }
         }
       }

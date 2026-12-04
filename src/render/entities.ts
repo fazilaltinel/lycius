@@ -693,9 +693,9 @@ export class EntityRenderer {
       [EntityKind.Horseman]: riderModel(this.group, 1),
       [EntityKind.Knight]: riderModel(this.group, 2),
       [EntityKind.Cuirassier]: riderModel(this.group, 3),
-      [EntityKind.Catapult]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-catapult', 0, 0, 1.25, 0, 0.6, Math.PI / 2)
+      [EntityKind.Catapult]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-catapult', 0, 0, 0.98, 0, 0.5, Math.PI / 2)
         && !!t.push(new THREE.BoxGeometry(0.45, 0.16, 0.02).translate(0, 0.42, 0.33)), catapultModel),
-      [EntityKind.Trebuchet]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-trebuchet', 0, 0, 1.35, 0, 0.9, Math.PI / 2)
+      [EntityKind.Trebuchet]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-trebuchet', 0, 0, 1.02, 0, 0.7, Math.PI / 2)
         && !!t.push(new THREE.BoxGeometry(0.6, 0.16, 0.02).translate(0, 0.3, 0.46)), trebuchetModel),
       [EntityKind.Bombard]: kitOr(this.group, (n, t) => fit(n, t, 'pp/bombard', 0, 0, 0.5, -1, 0.8, Math.PI), bombardModel),
       [EntityKind.Library]: libraryModel(this.group),
@@ -710,10 +710,10 @@ export class EntityRenderer {
       [EntityKind.Dragoon]: riderModel(this.group, 3),
       [EntityKind.Cannon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/cannon-mobile', 0, 0, 0.6, 0, 0.9, 0)
         && !!t.push(new THREE.BoxGeometry(0.3, 0.05, 0.25).translate(0, 0.3, 0.35)), (p) => artilleryModel(p, 3)),
-      [EntityKind.FieldGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/fieldgun', 0, 0, 0.8, -1, 1.2, 0), (p) => artilleryModel(p, 4)),
-      [EntityKind.Howitzer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/howitzer', 0, 0, 1.5, -1, 0.85, -Math.PI / 2), (p) => artilleryModel(p, 5)),
+      [EntityKind.FieldGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/fieldgun', 0, 0, 0.66, -1, 0.98, 0), (p) => artilleryModel(p, 4)),
+      [EntityKind.Howitzer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/howitzer', 0, 0, 1.02, -1, 0.6, -Math.PI / 2), (p) => artilleryModel(p, 5)),
       [EntityKind.RocketArtillery]: kitOr(this.group, (n, t) => {
-        if (!fit(n, t, 'pp/truck', 0, 0, 0.62, -1, 1.3, -Math.PI / 2)) return false;
+        if (!fit(n, t, 'pp/truck', 0, 0, 0.5, -1, 1.02, -Math.PI / 2)) return false;
         // Rocket rack on the bed, raised toward the front; team-coloured frame.
         for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
           n.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.62, 6).rotateX(Math.PI / 2 - 0.45).translate(-0.12 + i * 0.08, 0.62 + j * 0.075, 0.28), GUNMETAL));
@@ -721,9 +721,9 @@ export class EntityRenderer {
         t.push(new THREE.BoxGeometry(0.36, 0.04, 0.5).rotateX(-0.45).translate(0, 0.54, 0.3));
         return true;
       }, (p) => artilleryModel(p, 6)),
-      [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.75, -1, 1.15, Math.PI), (p) => armorModel(p, 0)),
-      [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.3, -1, 0.85, Math.PI / 2), (p) => armorModel(p, 1)),
-      [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.45, -1, 0.95, Math.PI / 2), (p) => armorModel(p, 2)),
+      [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.66, -1, 1.0, Math.PI), (p) => armorModel(p, 0)),
+      [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.14, -1, 0.75, Math.PI / 2), (p) => armorModel(p, 1)),
+      [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.22, -1, 0.8, Math.PI / 2), (p) => armorModel(p, 2)),
       [EntityKind.Factory]: kitOr(this.group, (n, t) => fit(n, t, 'city-kit-industrial/building-a', -0.15, -0.3, 2.5, 1.3, 1.6)
         && fit(n, t, 'city-kit-industrial/chimney-large', 1.0, -0.8, 0.6, 1.9, 0.6)
         && fit(n, t, 'city-kit-industrial/detail-tank', 0.9, 0.85, 0.8, 0.4, 0.5)
@@ -743,21 +743,21 @@ export class EntityRenderer {
       [EntityKind.Biplane]: kitOr(this.group, (n, t) => fit(n, t, 'pp/biplane', 0, 0, 1.4, -1, 1.4, 0), (p) => planeModel(p, 'biplane')),
       [EntityKind.Fighter]: kitOr(this.group, (n, t) => fit(n, t, 'pp/fighter', 0, 0, 1.5, -1, 1.5, Math.PI), (p) => planeModel(p, 'fighter')),
       [EntityKind.JetFighter]: kitOr(this.group, (n, t) => fit(n, t, 'pp/jet', 0, 0, 1.6, -1, 1.6, Math.PI), (p) => planeModel(p, 'jet')),
-      [EntityKind.Bomber]: planeModel(this.group, 'bomber'),
-      [EntityKind.HeavyBomber]: planeModel(this.group, 'heavy'),
+      [EntityKind.Bomber]: kitOr(this.group, (n, t) => fit(n, t, 'pp/bomber', 0, 0, 1.9, -1, 1.9, Math.PI), (p) => planeModel(p, 'bomber')),
+      [EntityKind.HeavyBomber]: kitOr(this.group, (n, t) => fit(n, t, 'pp/heavybomber', 0, 0, 2.3, -1, 2.3, Math.PI), (p) => planeModel(p, 'heavy')),
       [EntityKind.StealthBomber]: kitOr(this.group, (n, t) => fit(n, t, 'pp/flyingwing', 0, 0, 2.4, -1, 2.4, Math.PI), (p) => planeModel(p, 'stealth')),
       [EntityKind.Gunship]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/helicopter', 0, 0, 1.3, -1, 1.3, Math.PI), (p) => heliModel(p, 0)),
       [EntityKind.AttackHelicopter]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/helicopter', 0, 0, 1.45, -1, 1.45, Math.PI), (p) => heliModel(p, 1)),
       [EntityKind.AAGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/aagun', 0, 0, 0.8, -1, 0.8, Math.PI), (p) => flakModel(p, false)),
       [EntityKind.MobileSAM]: kitOr(this.group, (n, t) => fit(n, t, 'pp/sam', 0, 0, 0.85, -1, 0.85, Math.PI), (p) => flakModel(p, true)),
-      [EntityKind.Transport]: kitOr(this.group, (n, t) => fit(n, t, 'pp/transport', 0, 0, 0.8, -1, 1.7, Math.PI / 2, -0.1), (p) => sailShip(p, 'transport')),
+      [EntityKind.Transport]: kitOr(this.group, (n, t) => fit(n, t, 'pp/transport', 0, 0, 1.7, -1, 0.8, Math.PI / 2, -0.1), (p) => sailShip(p, 'transport')),
       [EntityKind.Galley]: kitOr(this.group, (n, t) => fit(n, t, 'pp/longship', 0, 0, 0.8, -1, 1.9, Math.PI, -0.12), (p) => sailShip(p, 'galley')),
-      [EntityKind.WarGalley]: kitOr(this.group, (n, t) => fit(n, t, 'pp/drakkar', 0, 0, 1.0, -1, 2.2, 0.4, -0.12), (p) => sailShip(p, 'wargalley')),
+      [EntityKind.WarGalley]: kitOr(this.group, (n, t) => fit(n, t, 'pp/drakkar', 0, 0, 0.9, -1, 2.0, 0.4, -0.12), (p) => sailShip(p, 'wargalley')),
       [EntityKind.Galleon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-medium', 0, 0, 0.9, 0, 2.1, Math.PI, -0.2), (p) => sailShip(p, 'galleon')),
-      [EntityKind.Frigate]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-large', 0, 0, 0.95, 0, 2.5, Math.PI, -0.2), (p) => sailShip(p, 'frigate')),
+      [EntityKind.Frigate]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-large', 0, 0, 0.85, 0, 2.2, Math.PI, -0.2), (p) => sailShip(p, 'frigate')),
       [EntityKind.Ironclad]: steelShip(this.group, 'ironclad'),
-      [EntityKind.Destroyer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/destroyer', 0, 0, 2.6, -1, 0.75, Math.PI / 2, -0.15), (p) => steelShip(p, 'destroyer')),
-      [EntityKind.Cruiser]: kitOr(this.group, (n, t) => fit(n, t, 'pp/cruiser', 0, 0, 0.9, -1, 3.0, 0, -0.15), (p) => steelShip(p, 'cruiser')),
+      [EntityKind.Destroyer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/destroyer', 0, 0, 2.3, -1, 0.7, Math.PI / 2, -0.15), (p) => steelShip(p, 'destroyer')),
+      [EntityKind.Cruiser]: kitOr(this.group, (n, t) => fit(n, t, 'pp/cruiser', 0, 0, 0.85, -1, 2.45, 0, -0.15), (p) => steelShip(p, 'cruiser')),
       [EntityKind.Market]: marketModel(this.group),
     };
     // Idle markers: a small amber diamond over citizens with nothing to do.
@@ -917,6 +917,26 @@ export class EntityRenderer {
     this.lastSnapTime = now;
   }
 
+  /** Shift a ship's drawn position (e.rx/e.rz) until its whole hull is over water. */
+  private keepOffShore(e: RenderEnt, radius: number) {
+    const fx = -Math.sin(e.heading), fz = -Math.cos(e.heading); // forward
+    const sx = -fz, sz = fx; // starboard
+    const half = radius * 1.2, beam = radius * 0.45;
+    const probes: [number, number][] = [[half, 0], [-half, 0], [0, beam], [0, -beam], [half * 0.6, beam], [half * 0.6, -beam], [-half * 0.6, beam], [-half * 0.6, -beam]];
+    const land = (x: number, z: number) => sampleHeight(this.map, x, z) > WATER_Y - 0.04;
+    for (let it = 0; it < 12; it++) {
+      let px = 0, pz = 0, hits = 0;
+      for (const [a, b] of probes) {
+        const x = e.rx + fx * a + sx * b, z = e.rz + fz * a + sz * b;
+        if (land(x, z)) { px -= fx * a + sx * b; pz -= fz * a + sz * b; hits++; }
+      }
+      if (!hits) return;
+      const l = Math.hypot(px, pz) || 1;
+      e.rx += (px / l) * 0.08;
+      e.rz += (pz / l) * 0.08;
+    }
+  }
+
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     for (const m of Object.values(this.models)) m.begin();
@@ -979,6 +999,9 @@ export class EntityRenderer {
         e.airX = ax; e.airY = y; e.airZ = az;
       } else if (def.naval) {
         y = WATER_Y + Math.sin(now / 700 + e.id * 1.7) * 0.04;
+        // The hull is longer than the tile the ship stands on: if bow, stern or a side would
+        // sit over land, ease the drawn ship toward open water (the sim position is unchanged).
+        this.keepOffShore(e, def.radius);
         q.setFromAxisAngle(up, e.heading);
         const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(now / 900 + e.id) * 0.04);
         q.multiply(roll);

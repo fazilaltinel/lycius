@@ -57,7 +57,7 @@ const RIGS: Record<string, Rig> = {
   archer: { body: 'ranger', extras: ['baseM'], clips: ['Idle_Loop', 'Walk_Loop', 'Spell_Simple_Shoot', 'Interact'], team: UAL_TEAM.ranger },
   gunner: { body: 'ranger', extras: ['baseM'], clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'], team: UAL_TEAM.ranger },
   horse: {
-    body: 'Horse', src: 'q/animals/Horse', ownClips: true, height: 1.12, frames: [1, 8, 1, 6],
+    body: 'Horse', src: 'q/animals/Horse', ownClips: true, height: 0.98, frames: [1, 8, 1, 6],
     clips: ['Idle', 'Gallop', 'Idle', 'Eating'], team: () => false,
   },
   riderSit: { body: 'ranger', extras: ['baseM'], clips: ['Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop'], team: UAL_TEAM.ranger },

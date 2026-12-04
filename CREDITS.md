@@ -68,6 +68,7 @@ The files and a licence note are in `public/models/zsky/`.
 | "Gun Cannon Turret", "Missile Turret" | Zsky | AA gun, mobile SAM |
 | "Drakkar" | Aimé Tribolet | War galley |
 | "M939 Truck" | J-Toastie | Rocket artillery (with an added rocket rack) |
+| "Jet" (two models) | Poly by Google | Bomber, heavy bomber |
 
 All licensed CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); recoloured,
 rotated and rescaled. Links to each model are in `public/models/pp/License.txt`.

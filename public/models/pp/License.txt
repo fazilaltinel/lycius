@@ -22,3 +22,6 @@ CC BY 3.0:
 CC0 1.0:
   transport.glb   "Small Ship" by Quaternius — https://poly.pizza/m/W2vMzztgIi
   longship.glb    "Viking Boat" by Quaternius — https://poly.pizza/m/J7SCPiNoSy
+CC BY 3.0:
+  bomber.glb      "Jet" by Poly by Google — https://poly.pizza (fd29b917-dada-4982-92e0-f812d71f0afe)
+  heavybomber.glb "Jet" by Poly by Google — https://poly.pizza (1c71e45e-fc1c-49c9-8cd4-917900b1cfd8)

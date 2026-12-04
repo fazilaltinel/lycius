@@ -512,6 +512,23 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
   return out;
 }
 
+/**
+ * Collision radii sized to the drawn models, so big units (horses, guns,
+ * vehicles, ships) keep their distance instead of overlapping. Upgrades of a
+ * line share the line's footprint.
+ */
+const BODY_RADIUS: Partial<Record<EntityKind, number>> = {
+  [EntityKind.Scout]: 0.48, [EntityKind.Rider]: 0.48, [EntityKind.Horseman]: 0.48, [EntityKind.Knight]: 0.5,
+  [EntityKind.Cuirassier]: 0.5, [EntityKind.Dragoon]: 0.5,
+  [EntityKind.Catapult]: 0.52, [EntityKind.Trebuchet]: 0.55, [EntityKind.Bombard]: 0.5, [EntityKind.Cannon]: 0.5,
+  [EntityKind.FieldGun]: 0.52, [EntityKind.Howitzer]: 0.55, [EntityKind.RocketArtillery]: 0.55,
+  [EntityKind.ArmoredCar]: 0.55, [EntityKind.Tank]: 0.62, [EntityKind.BattleTank]: 0.66,
+  [EntityKind.AAGun]: 0.5, [EntityKind.MobileSAM]: 0.52,
+  [EntityKind.Transport]: 0.8, [EntityKind.Galley]: 0.8, [EntityKind.WarGalley]: 0.85, [EntityKind.Galleon]: 0.9,
+  [EntityKind.Frigate]: 0.95, [EntityKind.Ironclad]: 0.95, [EntityKind.Destroyer]: 1.0, [EntityKind.Cruiser]: 1.05,
+};
+for (const [k, r] of Object.entries(BODY_RADIUS)) if (ENTITY_DEFS[Number(k) as EntityKind]) ENTITY_DEFS[Number(k) as EntityKind].radius = r!;
+
 /** Buildings a citizen can construct, in command-grid order. */
 export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,

@@ -231,6 +231,8 @@
   "transport",
   "drakkar",
   "longship",
-  "truck"
+  "truck",
+  "bomber",
+  "heavybomber"
  ]
 }

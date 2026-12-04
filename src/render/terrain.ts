@@ -205,6 +205,8 @@ const FOREST_CHUNK = 16;
  * culled; each chunk holds one instanced mesh per tree model and material.
  */
 function texturedForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[], size: number): THREE.Group | null {
+  treesByTile.clear();
+  treeMapSize = size;
   const models = [...Q_BROADLEAF, ...Q_CONIFER].map((k) => texturedOf(k));
   if (models.some((m) => !m)) return null;
   const heights = models.map((parts) => {
@@ -240,6 +242,7 @@ function texturedForest(trees: { x: number; y: number; z: number; sc: number; pi
       mat4.compose(v.set(t.x, t.y, t.z), q.identity(), sc.set(t.sc, t.sc, t.sc));
       proxy.setMatrixAt(i, mat4);
     });
+    all.forEach((t, i) => registerTree(proxy, i, t.x, t.z, 0.5 * t.sc));
     proxy.computeBoundingSphere();
     proxy.castShadow = true;
     proxy.userData.noFog = true;
@@ -255,6 +258,7 @@ function texturedForest(trees: { x: number; y: number; z: number; sc: number; pi
           mat4.compose(v.set(t.x, t.y - 0.03, t.z), q, sc.set(s, s, s));
           mesh.setMatrixAt(i, mat4);
           mesh.setColorAt(i, shade.setHSL(0, 0, 0.88 + (t.sc - 0.75) * 0.4));
+          registerTree(mesh, i, t.x, t.z, 0.5 * t.sc);
         });
         mesh.computeBoundingSphere();
         mesh.receiveShadow = true;
@@ -498,6 +502,27 @@ function buildDecor(map: MapData): THREE.Group {
 }
 
 /** Remove clutter from tiles covered by a building. */
+/** Tree instances by tile, with their canopy radius, so buildings can clear trees that overhang them. */
+const treesByTile = new Map<number, [THREE.InstancedMesh, number, number, number, number][]>();
+let treeMapSize = 0;
+function registerTree(mesh: THREE.InstancedMesh, i: number, x: number, z: number, r: number) {
+  const k = Math.floor(z) * treeMapSize + Math.floor(x);
+  (treesByTile.get(k) ?? treesByTile.set(k, []).get(k)!).push([mesh, i, x, z, r]);
+}
+
+/** Hide trees whose canopy reaches into a building's footprint (tiles x0..x1, y0..y1). */
+export function clearTrees(x0: number, y0: number, x1: number, y1: number) {
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (let ty = y0 - 1; ty <= y1 + 1; ty++) for (let tx = x0 - 1; tx <= x1 + 1; tx++) {
+    for (const [mesh, i, x, z, r] of treesByTile.get(ty * treeMapSize + tx) ?? []) {
+      const dx = Math.max(x0 - x, 0, x - (x1 + 1)), dz = Math.max(y0 - z, 0, z - (y1 + 1));
+      if (dx * dx + dz * dz >= r * r) continue;
+      mesh.setMatrixAt(i, zero);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}
+
 export function clearDecor(map: MapData, x0: number, y0: number, x1: number, y1: number) {
   const zero = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
