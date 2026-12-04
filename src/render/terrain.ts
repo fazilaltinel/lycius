@@ -33,6 +33,52 @@ export function sampleHeight(map: MapData, x: number, y: number): number {
   return (top + (bot - top) * ty) * HEIGHT_SCALE;
 }
 
+/** Height of a ground-mesh vertex: the average of the four tiles around it. */
+function vertexHeight(map: MapData, vx: number, vy: number): number {
+  const s = map.size;
+  let hs = 0, n = 0;
+  for (let dy = -1; dy <= 0; dy++) for (let dx = -1; dx <= 0; dx++) {
+    const tx = vx + dx, ty = vy + dy;
+    if (tx < 0 || ty < 0 || tx >= s || ty >= s) continue;
+    hs += Math.max(map.height[ty * s + tx], SEA_LEVEL - 14);
+    n++;
+  }
+  return (hs / n) * HEIGHT_SCALE;
+}
+
+/**
+ * Level the ground under a building footprint (inclusive tile rect), blending
+ * one tile around it, so buildings on slopes sit flat instead of sinking into
+ * the hillside. Visual only: changes the client's copy of the heights and the
+ * ground mesh; the simulation never reads them.
+ */
+export function flattenUnder(ground: THREE.Mesh, map: MapData, x0: number, y0: number, x1: number, y1: number) {
+  const s = map.size;
+  let sum = 0, n = 0;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    if (x < 0 || y < 0 || x >= s || y >= s) continue;
+    sum += map.height[y * s + x];
+    n++;
+  }
+  if (!n) return;
+  const target = Math.max(SEA_LEVEL + 3, Math.round(sum / n));
+  for (let y = y0 - 1; y <= y1 + 1; y++) for (let x = x0 - 1; x <= x1 + 1; x++) {
+    if (x < 0 || y < 0 || x >= s || y >= s) continue;
+    const i = y * s + x;
+    const inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+    // Water next to a dock keeps its depth.
+    if (!inside && map.height[i] < SEA_LEVEL) continue;
+    map.height[i] = inside ? target : Math.round((map.height[i] + target) / 2);
+  }
+  const pos = ground.geometry.attributes.position as THREE.BufferAttribute;
+  for (let vy = y0 - 1; vy <= y1 + 2; vy++) for (let vx = x0 - 1; vx <= x1 + 2; vx++) {
+    if (vx < 0 || vy < 0 || vx > s || vy > s) continue;
+    pos.setY(vy * (s + 1) + vx, vertexHeight(map, vx, vy));
+  }
+  pos.needsUpdate = true;
+  ground.geometry.computeVertexNormals();
+}
+
 export function buildTerrain(map: MapData): THREE.Group {
   const group = new THREE.Group();
   const s = map.size;
@@ -244,20 +290,35 @@ function buildDeposits(map: MapData): THREE.Group {
   crates.castShadow = true;
   group.add(crates);
 
-  // Oil: dark glossy seep pools.
-  const poolGeo = new THREE.CircleGeometry(0.55, 18).rotateX(-Math.PI / 2);
-  const poolMat = new THREE.MeshPhongMaterial({
-    color: '#22262a', shininess: 140, specular: new THREE.Color('#8a92a0'),
-    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-  });
-  const pools = new THREE.InstancedMesh(poolGeo, poolMat, Math.max(1, oils.length));
-  oils.forEach((d, i) => {
+  // Oil: an irregular tar seep with a stained rim and a glossy surface.
+  // Hidden until the player reaches the Industrial age (see GameScene.setOilVisible).
+  const oil = new THREE.Group();
+  oil.name = 'oil';
+  oil.visible = false;
+  const seep = (seed: number) => {
+    const shape = new THREE.Shape();
+    const pts = 11;
+    for (let k = 0; k <= pts; k++) {
+      const a = (k / pts) * Math.PI * 2;
+      const r = 0.5 + hash2(seed, k % pts, 31) * 0.25;
+      const x = Math.cos(a) * r, y = Math.sin(a) * r;
+      if (k === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
+    }
+    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
+  };
+  const rimMat = new THREE.MeshLambertMaterial({ color: '#5b4a39', polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  const tarMat = new THREE.MeshPhongMaterial({ color: '#1f1b17', shininess: 140, specular: new THREE.Color('#9a8a6a'), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  for (const d of oils) {
     const px = d.x + 0.5, pz = d.y + 0.5;
-    m.compose(v.set(px, sampleHeight(map, px, pz) + 0.08, pz), q.identity(), sc.set(1.2, 1, 0.9));
-    pools.setMatrixAt(i, m);
-  });
-  pools.count = oils.length;
-  pools.receiveShadow = true;
-  group.add(pools);
+    const y = sampleHeight(map, px, pz) + 0.06;
+    const rim = new THREE.Mesh(seep(d.x * 7 + d.y), rimMat);
+    rim.scale.set(1.5, 1, 1.3);
+    rim.position.set(px, y, pz);
+    const tar = new THREE.Mesh(seep(d.x * 13 + d.y * 3), tarMat);
+    tar.scale.set(1.05, 1, 0.9);
+    tar.position.set(px, y + 0.01, pz);
+    oil.add(rim, tar);
+  }
+  group.add(oil);
   return group;
 }

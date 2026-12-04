@@ -56,6 +56,8 @@ export interface GameSetup {
   devArmy?: number;
   /** Dev/testing: everyone starts in this age with every unit upgrade for it. */
   devAge?: number;
+  /** Starting age for everyone (0 = Ancient … 7 = Information): upgrades and Library lines come with it. */
+  startAge?: number;
 }
 
 export interface PlayerState {
@@ -349,8 +351,20 @@ export class World {
       offsets.forEach(([ox, oy]) => this.spawnAt(EntityKind.Citizen, pid, cx + ox * FP, cy + oy * FP));
       this.spawnAt(EntityKind.Scout, pid, cx + 5 * FP, cy - 2 * FP);
       const pl = this.players[pid];
-      if (setup.devAge) {
-        pl.age = setup.devAge;
+      const startAge = Math.max(0, Math.min(7, setup.startAge ?? setup.devAge ?? 0));
+      if (startAge) {
+        pl.age = startAge;
+        // Starting later means the Library lines of the earlier ages are already researched.
+        for (const line of LIBRARY_LINES) {
+          for (let lvl = 1; lvl <= startAge; lvl++) {
+            const id = 2000 + LIBRARY_LINES.indexOf(line) * 10 + lvl;
+            if (!pl.techs.includes(id)) pl.techs.push(id);
+          }
+          pl.levels[line] = startAge;
+        }
+        for (let a = 1; a <= startAge; a++) pl.techs.push(1000 + a);
+        pl.techs.sort((x, y) => x - y);
+        this.applyMods(pid);
         for (const line of Object.keys(pl.tiers) as UnitLine[]) {
           let best: EntityKind | null = null;
           for (const d of Object.values(ENTITY_DEFS)) {

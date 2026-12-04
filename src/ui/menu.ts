@@ -1,4 +1,5 @@
 import { NATIONS } from '../data/nations';
+import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
 import { openSettings } from './settings';
 import { deleteSave, SaveMeta } from '../net/saves';
@@ -34,6 +35,7 @@ export class MainMenu {
     mapSize: 'medium' as MapSize,
     startResources: 'deathmatch' as StartResources,
     timeLimit: 0,
+    startAge: 0,
     seed: newSeed(),
   };
 
@@ -158,6 +160,8 @@ export class MainMenu {
     row('Map', segmented([['continental', 'Continental'], ['highlands', 'Highlands'], ['coastal', 'Coastal'], ['islands', 'Islands']], this.settings.mapType, (v) => { this.settings.mapType = v as MapType; this.render(); }));
     row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; }));
     row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
+    const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
+    row('Start age', ageSel);
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const seedBox = el('div', 'seed');
     const seed = el('input', 'input') as HTMLInputElement;
@@ -188,6 +192,7 @@ export class MainMenu {
         mapSize: this.settings.mapSize,
         startResources: this.settings.startResources,
         timeLimit: this.settings.timeLimit || undefined,
+        startAge: this.settings.startAge || undefined,
         players,
       });
     });

@@ -104,6 +104,8 @@ export class Hud {
   readonly minimapHost: HTMLElement;
   readonly selbox: HTMLElement;
   readonly debug: HTMLElement;
+  private idleBtn: HTMLButtonElement;
+  onIdle: () => void = () => {};
   private ttTimer = 0;
   private ttTarget: HTMLElement | null = null;
   private ttContent: (() => { title: string; key: string; desc: string; cost?: Cost; time?: number }) | null = null;
@@ -177,7 +179,10 @@ export class Hud {
     this.selbox = el('div', 'selbox');
     this.debug = el('div', 'debug');
     this.hint = el('div', 'place-hint');
-    root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint);
+    this.idleBtn = el('button', 'idle-btn', `${ICONS.citizen}<span class="num">0</span><kbd>.</kbd>`) as HTMLButtonElement;
+    this.idleBtn.addEventListener('click', () => this.onIdle());
+    this.attachTooltip(this.idleBtn, () => ({ title: 'Idle citizens', key: '.', desc: 'Citizens with nothing to do. Click to select the next one.' }));
+    root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint, this.idleBtn);
 
     this.setSelection([], null);
     this.setCommands([]);
@@ -241,6 +246,13 @@ export class Hud {
     if (this.clock.textContent !== txt) this.clock.textContent = txt;
   }
 
+  setIdle(n: number) {
+    this.idleBtn.classList.toggle('show', n > 0);
+    const t = String(n);
+    const num = this.idleBtn.querySelector('.num')!;
+    if (num.textContent !== t) num.textContent = t;
+  }
+
   setPopulation(n: number, cap?: number) {
     const t = cap ? `${n} / ${cap}` : String(n);
     this.popEl.parentElement!.classList.toggle('capped', cap !== undefined && n >= cap);
@@ -301,7 +313,7 @@ export class Hud {
       stat('Attack', `${def.attack.damage}${def.attack.range >= 1 ? ` · range ${def.attack.range}` : ''}`);
     }
     if (!def.building) stat('Speed', def.speed.toFixed(1));
-    if (!def.building && first.task) stat('Task', first.task === 1 ? 'Building' : 'Gathering');
+    if (def.builder) stat('Task', first.task === 1 ? 'Building' : first.task === 2 ? 'Gathering' : 'Idle');
     if (!def.building && first.attacking) stat('Status', 'Fighting');
     if (def.capacity) stat('Cargo', `${first.aux} / ${def.capacity}`);
     if (def.air && def.fuel) stat('Fuel', first.landed ? `${Math.floor(first.build / 10)}% · refuelling` : `${Math.floor(first.build / 10)}%`);

@@ -689,10 +689,15 @@ export class EntityRenderer {
   private colors = PLAYER_COLORS.map((c) => new THREE.Color(c.hex));
   private scaffold = new THREE.Color('#9b8f7a');
   selected = new Set<number>();
+  private idleMarks: THREE.InstancedMesh;
+  /** Local citizens with nothing to do (updated every frame). */
+  idleCitizens: RenderEnt[] = [];
   private barBg: THREE.InstancedMesh;
   private barFg: THREE.InstancedMesh;
   private barColor = new THREE.Color();
 
+  /** Called once for every building that appears (to level the ground). */
+  onNewBuilding: (kind: number, fx: number, fy: number) => void = () => {};
   /** The local player; other players' units are hidden outside your vision. */
   localPlayer = 0;
 
@@ -772,13 +777,23 @@ export class EntityRenderer {
       [EntityKind.Cruiser]: steelShip(this.group, 'cruiser'),
       [EntityKind.Market]: marketModel(this.group),
     };
+    // Idle markers: a small amber diamond over citizens with nothing to do.
+    this.idleMarks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.1, 0).scale(1, 1.5, 1), new THREE.MeshBasicMaterial({ color: '#d9924f' }), CAP);
+    this.idleMarks.frustumCulled = false;
+    this.idleMarks.count = 0;
+    this.idleMarks.userData.noFog = true;
+    this.group.add(this.idleMarks);
     // Health bars: camera-facing quads, shown for damaged or selected entities.
     const quad = new THREE.PlaneGeometry(1, 1);
     this.barBg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#0d1110', depthTest: false, transparent: true, opacity: 0.85 }), CAP);
-    this.barFg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }), CAP);
+    // Both transparent, so render order (background first, fill on top) is respected.
+    this.barFg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 1 }), CAP);
+    // Allocate per-instance colors before the first render so the shader includes them.
+    this.barFg.setColorAt(0, new THREE.Color('#93b46a'));
     for (const b of [this.barBg, this.barFg]) {
       b.frustumCulled = false;
       b.count = 0;
+      b.userData.noFog = true;
       this.group.add(b);
     }
     this.barBg.renderOrder = 10;
@@ -828,6 +843,26 @@ export class EntityRenderer {
     return a;
   }
 
+  private updateIdle(now: number) {
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), now / 400);
+    const one = new THREE.Vector3(1, 1, 1);
+    const p = new THREE.Vector3();
+    let n = 0;
+    this.idleCitizens = [];
+    for (const e of this.ents.values()) {
+      if (e.owner !== this.localPlayer || e.kind !== EntityKind.Citizen) continue;
+      const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
+      if (e.task !== 0 || !still) continue;
+      this.idleCitizens.push(e);
+      p.set(e.rx, sampleHeight(this.map, e.rx, e.rz) + 1.18 + Math.sin(now / 300 + e.id) * 0.04, e.rz);
+      m.compose(p, q, one);
+      this.idleMarks.setMatrixAt(n++, m);
+    }
+    this.idleMarks.count = n;
+    this.idleMarks.instanceMatrix.needsUpdate = true;
+  }
+
   private updateBars(camera: THREE.Camera) {
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
@@ -843,7 +878,7 @@ export class EntityRenderer {
       if (def.building && e.build < 1000 && !this.selected.has(e.id)) continue;
       const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
       const h = def.building ? 0.13 : 0.09;
-      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 1.1;
+      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 0.98;
       const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
       m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
@@ -873,6 +908,7 @@ export class EntityRenderer {
       seen.add(id);
       let e = this.ents.get(id);
       if (!e) {
+        if (ENTITY_DEFS[buf[o + 1]]?.building) this.onNewBuilding(buf[o + 1], buf[o + 3], buf[o + 4]);
         e = {
           id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
           build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0,
@@ -917,13 +953,8 @@ export class EntityRenderer {
       const def = ENTITY_DEFS[e.kind];
       let y: number;
       if (def.building) {
-        // Sit on the lowest corner so buildings never float on slopes.
-        const h = def.footprint / 2;
-        y = Math.min(
-          sampleHeight(this.map, e.rx - h, e.rz - h), sampleHeight(this.map, e.rx + h, e.rz - h),
-          sampleHeight(this.map, e.rx - h, e.rz + h), sampleHeight(this.map, e.rx + h, e.rz + h),
-          sampleHeight(this.map, e.rx, e.rz),
-        );
+        // The ground under every building is levelled (see flattenUnder), so the center is the floor.
+        y = sampleHeight(this.map, e.rx, e.rz);
         // Shore buildings (docks) stand on their land side, never below the waterline.
         if (y < WATER_Y + 0.1) y = Math.max(WATER_Y + 0.1, sampleHeight(this.map, e.rx, e.rz));
         if (e.kind === EntityKind.Dock) q.setFromAxisAngle(up, this.dockFacing(e));
@@ -993,6 +1024,7 @@ export class EntityRenderer {
     }
     for (const m of Object.values(this.models)) m.end();
     this.updateBars(camera);
+    this.updateIdle(now);
     this.rings.count = r;
     this.bigRings.count = br;
     this.bigRings.instanceMatrix.needsUpdate = true;

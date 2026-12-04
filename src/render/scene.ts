@@ -9,7 +9,8 @@ import { MoveMarkers } from './markers';
 import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
-import { buildTerrain, sampleHeight, WATER_Y } from './terrain';
+import { buildTerrain, flattenUnder, sampleHeight, WATER_Y } from './terrain';
+import { footprintRect } from '../sim/placement';
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
@@ -53,6 +54,11 @@ export class GameScene {
     this.fog = new FogLayer(map.size);
     this.fog.applyAll(terrain);
     this.entities = new EntityRenderer(map, this.fog);
+    const ground = terrain.getObjectByName('ground') as THREE.Mesh;
+    this.entities.onNewBuilding = (kind, fx, fy) => {
+      const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
+      flattenUnder(ground, map, x0, y0, x1, y1);
+    };
     this.scene.add(this.entities.group);
     this.fog.applyAll(this.entities.group);
     this.markers = new MoveMarkers();
@@ -97,6 +103,12 @@ export class GameScene {
 
   dispose() {
     this.unwatch();
+  }
+
+  /** Oil seeps appear once the player can use them (Industrial age). */
+  setOilVisible(v: boolean) {
+    const oil = this.scene.getObjectByName('oil');
+    if (oil) oil.visible = v;
   }
 
   showRally(x: number | null, z = 0, color: string = FX.rally) {

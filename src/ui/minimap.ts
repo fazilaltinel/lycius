@@ -10,6 +10,13 @@ export class Minimap {
   private ctx: CanvasRenderingContext2D;
   private base: HTMLCanvasElement;
   private px: number;
+  private showOil = false;
+
+  setOilVisible(v: boolean) {
+    if (v === this.showOil) return;
+    this.showOil = v;
+    this.drawBase();
+  }
   private fogCanvas: HTMLCanvasElement;
   private terrCanvas: HTMLCanvasElement;
   private fogImg: ImageData;
@@ -76,6 +83,7 @@ export class Minimap {
     for (const d of m.deposits) {
       const i = (d.y * m.size + d.x) * 4;
       const oil = d.kind === 2;
+      if (oil && !this.showOil) continue;
       img.data[i] = oil ? 20 : 205; img.data[i + 1] = oil ? 22 : 214; img.data[i + 2] = oil ? 26 : 244;
     }
     ctx.putImageData(img, 0, 0);

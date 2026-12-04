@@ -15,6 +15,8 @@ export class RtsCamera {
   private drag: { x: number; y: number } | null = null;
   edgeScroll = true;
   panSpeed = 1;
+  /** Set while a menu is open so the camera stays put. */
+  paused = false;
 
   constructor(dom: HTMLElement, private mapSize: number) {
     this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
@@ -26,7 +28,8 @@ export class RtsCamera {
     });
     window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
     window.addEventListener('blur', () => this.keys.clear());
-    dom.addEventListener('mousemove', (e) => {
+    // Track the pointer over the whole window (HUD bars included) for edge scrolling.
+    window.addEventListener('mousemove', (e) => {
       this.mouse.x = e.clientX;
       this.mouse.y = e.clientY;
       this.mouse.inside = true;
@@ -77,12 +80,14 @@ export class RtsCamera {
     if (k.has('arrowright')) dx += 1;
     if (k.has('arrowup')) dz -= 1;
     if (k.has('arrowdown')) dz += 1;
-    if (this.edgeScroll && this.mouse.inside && !this.drag) {
-      const m = 6;
-      if (this.mouse.x <= m) dx -= 1;
-      if (this.mouse.x >= window.innerWidth - m) dx += 1;
-      if (this.mouse.y <= m) dz -= 1;
-      if (this.mouse.y >= window.innerHeight - m) dz += 1;
+    if (this.edgeScroll && this.mouse.inside && !this.drag && !this.paused) {
+      // Within 14 px of an edge; faster the closer you get.
+      const m = 14;
+      const ramp = (d: number) => (d <= m ? 0.45 + 0.55 * (1 - Math.max(0, d) / m) : 0);
+      dx -= ramp(this.mouse.x);
+      dx += ramp(window.innerWidth - 1 - this.mouse.x);
+      dz -= ramp(this.mouse.y);
+      dz += ramp(window.innerHeight - 1 - this.mouse.y);
     }
     this.target.x += dx * speed;
     this.target.z += dz * speed;

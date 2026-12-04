@@ -113,6 +113,7 @@ export class FogLayer {
   applyAll(root: THREE.Object3D) {
     const seen = new Set<THREE.Material>();
     root.traverse((o) => {
+      if (o.userData.noFog) return;
       const m = (o as THREE.Mesh).material;
       if (!m) return;
       for (const mat of Array.isArray(m) ? m : [m]) {

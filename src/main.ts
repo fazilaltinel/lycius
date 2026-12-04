@@ -22,6 +22,7 @@ import { DOOMSDAY_LIMIT, GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
+import { CURSORS, CursorKind } from './ui/cursors';
 import { sound } from './audio/sound';
 import { openSettings, settings } from './ui/settings';
 import { listSaves, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
@@ -95,7 +96,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   if (m.t === 'ready') start(m);
   else if (m.t === 'snap' && scene && hud) {
     scene.entities.applySnapshot(m.ents, m.count, performance.now());
-    if (m.fog && !reveal) {
+    if (m.fog && !reveal && !spectating) {
       scene.fog.setState(m.fog, firstFog);
       minimap!.setFog(m.fog);
       firstFog = false;
@@ -111,6 +112,8 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     if (me.age >= 5) visible.push('oil');
     hud.setEconomy(me, visible);
     hud.setAge(me.age);
+    scene.setOilVisible(me.age >= 5);
+    minimap!.setOilVisible(me.age >= 5);
     if (m.territory) {
       territory = m.territory;
       scene.borders.set(m.territory);
@@ -196,11 +199,9 @@ function handleEvent(ev: SimEvent) {
     case 'defeat': {
       if (ev.owner === LOCAL && !gameOver) {
         sound.play('defeat');
-        // Out of the game: show the summary, but let the AIs play on if they want to watch.
-        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {
-          scene!.fog.enabled = false;
-          minimap!.setFog(null);
-        });
+        // Out of the game: the whole map opens up so you can watch the rest.
+        spectate();
+        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {});
       } else if (ev.owner !== LOCAL) {
         hud!.feed(`Computer ${ev.owner} has been defeated`, 'info');
       }
@@ -211,8 +212,11 @@ function handleEvent(ev: SimEvent) {
       gameOver = true;
       const won = ev.team === setup.players[LOCAL].team;
       const result = won ? (ev.reason === 'score' ? 'score-win' : 'win') : (ev.reason === 'score' ? 'score-loss' : 'loss');
-      if (won || !lastPlayers[LOCAL]?.defeated) sound.play(won ? 'victory' : 'defeat');
-      if (won || !lastPlayers[LOCAL]?.defeated) showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
+      // Final summary for everyone, even a player knocked out earlier.
+      const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : `Computer ${i}`));
+      sound.play(won ? 'victory' : 'defeat');
+      spectate();
+      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '));
       break;
     }
     case 'launch': {
@@ -255,10 +259,11 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   if (reveal) { scene.fog.enabled = false; minimap.setFog(null); }
   scene.entities.localPlayer = LOCAL;
   hud.onCommand = (id) => runCommand(id, shiftDown);
+  hud.onIdle = () => selectNextIdle();
   hud.onCancelTrain = (building, index) => send({ t: 'cmd', cmd: { type: 'cancelTrain', building, index } });
   pauseMenu = new PauseMenu(uiRoot, {
     resume: () => {},
-    speed: (mult) => send({ t: 'speed', mult }),
+    speed: (mult) => { send({ t: 'speed', mult }); if (scene) scene.camera.paused = mult === 0; },
     surrender: () => send({ t: 'cmd', cmd: { type: 'surrender' } }),
     quit: () => quitToMenu(),
     settings: () => openSettings(uiRoot),
@@ -382,7 +387,7 @@ function runCommand(id: string, shift = false) {
     armed = id;
     placing = null;
     s_hideGhost();
-    canvas.style.cursor = 'crosshair';
+    setCursor('target');
     refreshCommands();
   } else if (id === 'build-menu') {
     menu = 'build';
@@ -401,7 +406,7 @@ function runCommand(id: string, shift = false) {
     }
     placing = kind;
     armed = null;
-    canvas.style.cursor = '';
+    setCursor('none');
     refreshCommands();
     updateGhost();
   } else if (id.startsWith('tech:')) {
@@ -503,11 +508,37 @@ function updateGhost() {
   hud!.placeHint(at.ok ? ENTITY_DEFS[placing].name : at.reason ?? 'Cannot build here', mouse.x, mouse.y, at.ok);
 }
 
+let cursor: CursorKind = 'none';
+function setCursor(k: CursorKind) {
+  if (k === cursor) return;
+  cursor = k;
+  canvas.style.cursor = CURSORS[k];
+}
+
+/** Pick the cursor for what is under the mouse, given the selection (RoN-style context cursors). */
+function updateCursor() {
+  if (!scene) return;
+  if (armed) { setCursor('target'); return; }
+  if (placing !== null) { setCursor('none'); return; }
+  const sel = selectedEnts().filter((e) => e.owner === LOCAL);
+  if (!sel.length) { setCursor('none'); return; }
+  const hit = pickEntity(mouse.x, mouse.y);
+  if (!hit) { setCursor('none'); return; }
+  const units = sel.filter((u) => !ENTITY_DEFS[u.kind].building);
+  if (isEnemy(hit.owner) && units.some((u) => ENTITY_DEFS[u.kind].attack)) { setCursor('attack'); return; }
+  if (hit.owner === LOCAL) {
+    const d = ENTITY_DEFS[hit.kind];
+    if (d.capacity && units.some((u) => !ENTITY_DEFS[u.kind].naval && !ENTITY_DEFS[u.kind].air)) { setCursor('board'); return; }
+    if (d.building && units.some((u) => u.kind === EntityKind.Citizen) && (hit.build < 1000 || d.gather || hit.hp < d.hp)) { setCursor('work'); return; }
+  }
+  setCursor('none');
+}
+
 function disarm() {
   armed = null;
   placing = null;
   if (scene) s_hideGhost();
-  canvas.style.cursor = '';
+  setCursor('none');
   refreshCommands();
 }
 
@@ -562,9 +593,7 @@ function handleGroupKey(n: number, ctrl: boolean, shift: boolean) {
 
 function selectNextIdle() {
   const s = scene!;
-  const idle = [...s.entities.ents.values()].filter(
-    (e) => e.owner === LOCAL && e.kind === EntityKind.Citizen && e.x === e.px && e.z === e.pz,
-  );
+  const idle = s.entities.idleCitizens;
   if (!idle.length) { hud!.feed('No idle citizens'); return; }
   idleCursor = (idleCursor + 1) % idle.length;
   const e = idle[idleCursor];
@@ -664,6 +693,7 @@ function setupInput() {
     mouse.y = e.clientY;
     if (placing !== null) updateGhost();
   });
+  window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 0) {
       if (placing !== null) {
@@ -813,7 +843,7 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
       : s.toScreen(ent.rx, base + (big ? 1 : 0.4), ent.rz);
     if (!p.visible) continue;
     const d = Math.hypot(p.x - cx, p.y - cy);
-    const r = big ? 60 : 18;
+    const r = big ? 60 : 24;
     if (d < r && d < bestD) { best = ent; bestD = d; }
   }
   return best;
@@ -827,6 +857,7 @@ function frame(now: number) {
   const s = scene!;
   s.render(dt, now, 1000 / TICK_HZ);
 
+  updateCursor();
   const sel = selectedEnts();
   const q = sel.length === 1 ? queues.find((x) => x.building === sel[0].id) ?? null : null;
   hud!.setSelection(sel, q);
@@ -836,6 +867,7 @@ function frame(now: number) {
   let pop = 0;
   for (const e of s.entities.ents.values()) if (e.owner === LOCAL && !ENTITY_DEFS[e.kind].building) pop++;
   hud!.setPopulation(me ? me.pop : pop, me?.popCap);
+  hud!.setIdle(s.entities.idleCitizens.length);
 
   // Camera footprint on the minimap (area above the bottom HUD).
   const hudH = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bottom-h")) || 164;
@@ -884,6 +916,14 @@ async function loadGame(id: string) {
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
   send({ t: 'load', data });
+}
+
+let spectating = false;
+/** Lift the fog for good (after defeat or at the end of the game). */
+function spectate() {
+  spectating = true;
+  scene!.fog.enabled = false;
+  minimap!.setFog(null);
 }
 
 function quitToMenu() {

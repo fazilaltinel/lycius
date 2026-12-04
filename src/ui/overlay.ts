@@ -104,14 +104,16 @@ export function showEndScreen(
   seconds: number,
   onMenu: () => void,
   onWatch: (() => void) | null,
-) {
+  winnerName?: string,
+): HTMLElement {
+  document.querySelectorAll('.overlay.end').forEach((o) => o.remove());
   const root = el('div', 'overlay show end');
   const card = el('div', 'dialog wide');
   const won = result === 'win' || result === 'score-win';
   const title = result === 'armageddon' ? 'Armageddon' : won ? 'Victory' : 'Defeat';
   const sub = {
     win: 'Every rival city has fallen.',
-    loss: 'Your last city has fallen.',
+    loss: winnerName ? `Your last city fell. ${winnerName} won the game.` : 'Your last city has fallen.',
     'score-win': 'Time is up, and your score leads.',
     'score-loss': 'Time is up, and a rival leads on score.',
     armageddon: 'The doomsday clock struck midnight. Nobody wins.',
@@ -145,4 +147,5 @@ export function showEndScreen(
   card.appendChild(row);
   root.appendChild(card);
   parent.appendChild(root);
+  return root;
 }

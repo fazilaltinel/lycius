@@ -120,3 +120,16 @@ describe('time limit', () => {
     expect(w.score(0)).toBeGreaterThan(w.score(1));
   });
 });
+
+describe('starting age', () => {
+  it('starting in the Information age brings its upgrades and Library lines', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { startAge: 7 }));
+    const p = w.players[0];
+    expect(p.age).toBe(7);
+    expect(p.levels.military).toBe(7);
+    expect(p.tiers.heavy).toBe(EntityKind.AssaultInfantry);
+    expect(p.tiers.armor).toBe(EntityKind.BattleTank);
+    expect(w.popCap(0)).toBeGreaterThan(200);
+    expect(p.cityLimit).toBeGreaterThan(5);
+  });
+});
