@@ -11,14 +11,17 @@ export class PassGrid {
   readonly size: number;
   /** 1 = blocked by terrain or forest (static for now; forests get cut later). */
   readonly terrainBlock: Uint8Array;
-  /** Number of building footprints covering the tile. */
+  /** Number of blocking building footprints covering the tile. */
   readonly buildings: Uint8Array;
+  /** Number of building footprints of any kind (walkable farms included): used for placement. */
+  readonly occupiedCount: Uint8Array;
 
   constructor(map: MapData) {
     this.size = map.size;
     const n = map.size * map.size;
     this.terrainBlock = new Uint8Array(n);
     this.buildings = new Uint8Array(n);
+    this.occupiedCount = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const t = map.terrain[i] as Terrain;
       this.terrainBlock[i] = !TERRAIN[t].landPassable || map.forest[i] ? 1 : 0;
@@ -46,14 +49,20 @@ export class PassGrid {
     return [tx0, ty0, tx0 + fp - 1, ty0 + fp - 1];
   }
 
-  stampBuilding(x: number, y: number, fp: number, delta: 1 | -1): void {
+  stampBuilding(x: number, y: number, fp: number, delta: 1 | -1, blocks = true): void {
     const [x0, y0, x1, y1] = this.footprint(x, y, fp);
     for (let ty = y0; ty <= y1; ty++) {
       for (let tx = x0; tx <= x1; tx++) {
         if (!this.inBounds(tx, ty)) continue;
-        this.buildings[ty * this.size + tx] += delta;
+        const i = ty * this.size + tx;
+        if (blocks) this.buildings[i] += delta;
+        this.occupiedCount[i] += delta;
       }
     }
+  }
+
+  occupied(tx: number, ty: number): boolean {
+    return !this.inBounds(tx, ty) || this.occupiedCount[ty * this.size + tx] > 0;
   }
 
   /** Nearest free tile to (tx, ty) by expanding square rings. Deterministic scan order. */

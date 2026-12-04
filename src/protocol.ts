@@ -3,8 +3,20 @@ import { MapData } from './sim/mapgen';
 import { GameSetup } from './sim/world';
 import { ResourceBag } from './data/resources';
 
-/** Entity snapshot layout: [id, kind, owner, x, y, hp] per entity. */
-export const SNAP_STRIDE = 6;
+/**
+ * Entity snapshot layout per entity:
+ * [id, kind, owner, x, y, hp, build‰ (1000 = finished), task | working << 2, aux]
+ * aux = working gatherers for buildings, task target for units.
+ */
+export const SNAP_STRIDE = 9;
+
+export interface QueueSnap {
+  building: number;
+  kinds: number[];
+  /** Progress of the first item, ‰. */
+  progress: number;
+  rally: [number, number] | null;
+}
 
 export type ToWorker =
   | { t: 'init'; setup: GameSetup; localPlayer: number }
@@ -14,9 +26,21 @@ export type ToWorker =
 
 export interface PlayerSnap {
   res: ResourceBag;
+  rates: ResourceBag;
+  rawRates: ResourceBag;
+  caps: Record<'food' | 'timber' | 'metal', number>;
+  cityLimit: number;
   age: number;
 }
 
 export type FromWorker =
   | { t: 'ready'; map: MapData; players: GameSetup['players'] }
-  | { t: 'snap'; tick: number; hash: number; ents: Int32Array; count: number; players: PlayerSnap[]; fog?: Uint8Array };
+  | {
+      t: 'snap';
+      tick: number; hash: number; ents: Int32Array; count: number; players: PlayerSnap[];
+      fog?: Uint8Array;
+      /** Sent when borders change. */
+      territory?: Int8Array;
+      /** Local player's training queues and rally points. */
+      queues: QueueSnap[];
+    };

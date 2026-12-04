@@ -5,13 +5,15 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import './ui/theme.css';
 
-import { ENTITY_DEFS, EntityKind } from './data/entities';
-import { ResourceId } from './data/resources';
-import { FromWorker, ToWorker } from './protocol';
+import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind } from './data/entities';
+import { RESOURCE_LABEL, ResourceId } from './data/resources';
+import { FromWorker, PlayerSnap, QueueSnap, ToWorker } from './protocol';
+import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './sim/placement';
+import { PLAYER_COLORS } from './data/players';
 import { GameScene } from './render/scene';
 import { FP } from './sim/fixed';
 import { GameSetup, TICK_HZ } from './sim/world';
-import { CommandButton, Hud } from './ui/hud';
+import { CommandButton, Hud, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { RenderEnt } from './render/entities';
 
@@ -49,6 +51,15 @@ let firstFog = true;
 const reveal = params.get('reveal') === '1';
 const groups = new Map<number, number[]>();
 let lastGroupKey = { n: -1, t: 0 };
+/** Command card page for citizens. */
+let menu: 'root' | 'build' = 'root';
+/** Building being placed, if any. */
+let placing: EntityKind | null = null;
+let queues: QueueSnap[] = [];
+let me: PlayerSnap | null = null;
+let territory: Int8Array | null = null;
+const mouse = { x: 0, y: 0 };
+const lastBuild = new Map<number, number>();
 
 worker.onmessage = (ev: MessageEvent<FromWorker>) => {
   const m = ev.data;
@@ -62,11 +73,27 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     }
     lastTick = m.tick;
     if (m.hash) lastHash = m.hash;
-    const me = m.players[LOCAL];
+    me = m.players[LOCAL];
+    queues = m.queues;
     const visible: ResourceId[] = ['food', 'timber', 'metal', 'wealth', 'knowledge'];
     if (me.age >= 5) visible.push('oil');
-    hud.setResources(me.res, visible);
+    hud.setEconomy(me, visible);
     hud.setAge(me.age);
+    if (m.territory) {
+      territory = m.territory;
+      scene.borders.set(m.territory);
+      minimap!.setTerritory(m.territory);
+    }
+    // Completion notices for your own buildings.
+    for (const e of scene.entities.ents.values()) {
+      if (e.owner !== LOCAL || !ENTITY_DEFS[e.kind].building) continue;
+      const prev = lastBuild.get(e.id);
+      if (prev !== undefined && prev < 1000 && e.build >= 1000) {
+        hud.feed(`${ENTITY_DEFS[e.kind].name} completed`, 'info', () => scene!.camera.lookAt(e.rx, e.rz + 4));
+      }
+      lastBuild.set(e.id, e.build);
+    }
+    refreshCommands();
     hud.setClock(m.tick / TICK_HZ);
   }
 };
@@ -82,7 +109,8 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   });
   if (reveal) { scene.fog.enabled = false; minimap.setFog(null); }
   scene.entities.localPlayer = LOCAL;
-  hud.onCommand = runCommand;
+  hud.onCommand = (id) => runCommand(id, shiftDown);
+  hud.onCancelTrain = (building, index) => send({ t: 'cmd', cmd: { type: 'cancelTrain', building, index } });
   hud.onMenu = () => hud!.feed('Menu arrives with the lobby (milestone 6).');
   setupInput();
   refreshCommands();
@@ -108,36 +136,148 @@ function refreshCommands() {
   const sel = selectedEnts();
   const units = sel.filter((e) => e.owner === LOCAL && !ENTITY_DEFS[e.kind].building);
   const buttons: CommandButton[] = [];
-  if (units.length) {
+  const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
+  if (!hasCitizen) menu = 'root';
+  if (units.length && menu === 'build') {
+    const keys = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D'];
+    CITIZEN_BUILDS.forEach((k, i) => {
+      const d = ENTITY_DEFS[k];
+      buttons.push({ id: `place:${k}`, key: keys[i], icon: KIND_ICON[k], title: d.name, desc: d.desc, enabled: true, cost: d.cost, time: d.time });
+    });
+    buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
+  } else if (units.length) {
     buttons.push(
-      { id: 'move', key: 'Q', icon: 'move', title: 'Move', desc: 'Move to a location. Right-click on the ground does the same.', enabled: true },
+      { id: 'move', key: 'Q', icon: 'move', title: 'Move', desc: 'Move to a location. Right-click does the same; Shift queues waypoints.', enabled: true },
       { id: 'attack', key: 'W', icon: 'attack', title: 'Attack move', desc: 'Move and engage enemies on the way.', enabled: false },
       { id: 'patrol', key: 'E', icon: 'patrol', title: 'Patrol', desc: 'Walk between two points and engage enemies.', enabled: false },
       { id: 'garrison', key: 'R', icon: 'garrison', title: 'Garrison', desc: 'Enter a building for protection.', enabled: false },
       { id: 'stop', key: 'S', icon: 'stop', title: 'Stop', desc: 'Halt all current orders.', enabled: true },
     );
-    if (units.some((u) => u.kind === EntityKind.Citizen)) {
-      buttons.push({ id: 'build', key: 'B', icon: 'build', title: 'Build', desc: 'Construct farms, camps, mines and military buildings.', enabled: false });
+    if (hasCitizen) {
+      buttons.push({ id: 'build-menu', key: 'B', icon: 'build', title: 'Build', desc: 'Farms, woodcutter\'s camps, mines and cities. Right-click one of your buildings to work there.', enabled: true });
     }
-  } else if (sel.length === 1 && sel[0].kind === EntityKind.City && sel[0].owner === LOCAL) {
-    buttons.push({ id: 'train-citizen', key: 'Q', icon: 'citizen', title: 'Train citizen', desc: 'Food 50. Builds and gathers.', enabled: false });
+  } else if (sel.length === 1 && sel[0].owner === LOCAL && ENTITY_DEFS[sel[0].kind].building) {
+    const b = sel[0];
+    const def = ENTITY_DEFS[b.kind];
+    if (b.build >= 1000 && def.trains) {
+      const q = queues.find((x) => x.building === b.id);
+      const keys = ['Q', 'W', 'E', 'R'];
+      def.trains.forEach((k, i) => {
+        const d = ENTITY_DEFS[k];
+        const n = q ? q.kinds.filter((x) => x === k).length : 0;
+        buttons.push({ id: `train:${k}`, key: keys[i], icon: KIND_ICON[k], title: `Train ${d.name.toLowerCase()}`, desc: `${d.desc} Shift+click queues 5.`, enabled: true, cost: d.cost, time: d.time, badge: n || undefined });
+      });
+      buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
+    }
   }
-  hud!.setCommands(buttons, armed ?? undefined);
+  hud!.setCommands(buttons, armed ?? (placing ? `place:${placing}` : undefined));
 }
 
-function runCommand(id: string) {
+function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
-  } else if (id === 'move') {
-    armed = 'move';
+  } else if (id === 'move' || id === 'rally') {
+    armed = id;
+    placing = null;
+    s_hideGhost();
     canvas.style.cursor = 'crosshair';
     refreshCommands();
+  } else if (id === 'build-menu') {
+    menu = 'build';
+    refreshCommands();
+  } else if (id === 'back') {
+    menu = 'root';
+    cancelPlacing();
+  } else if (id.startsWith('place:')) {
+    const kind = Number(id.slice(6)) as EntityKind;
+    if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
+      hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)} for a ${ENTITY_DEFS[kind].name.toLowerCase()}`, 'warn');
+      return;
+    }
+    placing = kind;
+    armed = null;
+    canvas.style.cursor = '';
+    refreshCommands();
+    updateGhost();
+  } else if (id.startsWith('train:')) {
+    const kind = Number(id.slice(6));
+    const b = selectedEnts()[0];
+    if (!b) return;
+    if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
+      hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
+      return;
+    }
+    send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind, count: shift ? 5 : 1 } });
   }
+}
+
+function missing(cost: Partial<Record<ResourceId, number>>): string {
+  const short = Object.entries(cost).filter(([k, v]) => me!.res[k as ResourceId] < (v as number)).map(([k]) => RESOURCE_LABEL[k as ResourceId].toLowerCase());
+  return short.join(' and ');
+}
+
+function s_hideGhost() {
+  scene!.ghost.hide();
+  hud!.placeHint(null);
+}
+
+function cancelPlacing() {
+  placing = null;
+  s_hideGhost();
+  refreshCommands();
+}
+
+/** Placement rules on the client, built from the latest snapshot. */
+function clientPlacement(): PlacementContext {
+  const s = scene!;
+  const S = s.map.size;
+  const occ = new Uint8Array(S * S);
+  const blds: { kind: number; owner: number; x: number; y: number }[] = [];
+  for (const e of s.entities.ents.values()) {
+    if (!ENTITY_DEFS[e.kind].building) continue;
+    blds.push({ kind: e.kind, owner: e.owner, x: e.fx / FP, y: e.fy / FP });
+    const [x0, y0, x1, y1] = footprintRect(e.kind, e.fx, e.fy);
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) if (x >= 0 && y >= 0 && x < S && y < S) occ[y * S + x] = 1;
+  }
+  return {
+    map: s.map,
+    occupied: (tx, ty) => tx < 0 || ty < 0 || tx >= S || ty >= S || occ[ty * S + tx] === 1,
+    territoryOwner: (tx, ty) => (territory && tx >= 0 && ty >= 0 && tx < S && ty < S ? territory[ty * S + tx] : -1),
+    buildings: () => blds,
+  };
+}
+
+let placementCtx: PlacementContext | null = null;
+let placementCtxTick = -1;
+function placementAt(): { x: number; y: number; ok: boolean; reason?: string } | null {
+  if (placing === null) return null;
+  const p = scene!.pickGround(mouse.x, mouse.y);
+  if (!p) return null;
+  if (!placementCtx || placementCtxTick !== lastTick) { placementCtx = clientPlacement(); placementCtxTick = lastTick; }
+  const [x, y] = snapBuilding(placing, Math.round(p.x * FP), Math.round(p.z * FP));
+  const res = checkPlacement(placementCtx, LOCAL, placing, x, y);
+  let ok = res.ok;
+  let reason = res.reason;
+  if (ok && me && !canAfford(me.res, ENTITY_DEFS[placing].cost)) { ok = false; reason = `Not enough ${missing(ENTITY_DEFS[placing].cost)}`; }
+  if (ok && placing === EntityKind.City && me) {
+    const cities = [...scene!.entities.ents.values()].filter((e) => e.owner === LOCAL && e.kind === EntityKind.City).length;
+    if (cities >= me.cityLimit) { ok = false; reason = `City limit reached (${me.cityLimit}). Civic research raises it.`; }
+  }
+  return { x, y, ok, reason };
+}
+
+function updateGhost() {
+  const at = placementAt();
+  if (!at || placing === null) { s_hideGhost(); return; }
+  scene!.ghost.show(placing, at.x / FP, at.y / FP, at.ok);
+  hud!.placeHint(at.ok ? ENTITY_DEFS[placing].name : at.reason ?? 'Cannot build here', mouse.x, mouse.y, at.ok);
 }
 
 function disarm() {
   armed = null;
+  placing = null;
+  if (scene) s_hideGhost();
   canvas.style.cursor = '';
   refreshCommands();
 }
@@ -204,6 +344,38 @@ function selectNextIdle() {
   refreshCommands();
 }
 let idleCursor = -1;
+let shiftDown = false;
+
+/** Own building under the cursor (for right-click work orders and rally targets). */
+function ownBuildingAt(cx: number, cy: number): RenderEnt | null {
+  const hit = pickEntity(cx, cy);
+  return hit && hit.owner === LOCAL && ENTITY_DEFS[hit.kind].building ? hit : null;
+}
+
+function rightClick(cx: number, cy: number, shift: boolean) {
+  const s = scene!;
+  const sel = selectedEnts().filter((e) => e.owner === LOCAL);
+  const citizens = sel.filter((e) => e.kind === EntityKind.Citizen).map((e) => e.id);
+  const target = ownBuildingAt(cx, cy);
+  const p = s.pickGround(cx, cy);
+  // Buildings selected: set the rally point.
+  if (sel.length && sel.every((e) => ENTITY_DEFS[e.kind].building)) {
+    const pt = target ? { x: target.rx, z: target.rz } : p ? { x: p.x, z: p.z } : null;
+    if (!pt) return;
+    for (const b of sel) if (ENTITY_DEFS[b.kind].trains) send({ t: 'cmd', cmd: { type: 'rally', building: b.id, x: Math.round(pt.x * FP), y: Math.round(pt.z * FP) } });
+    s.markers.spawn(pt.x, s.groundY(pt.x, pt.z), pt.z, '#89b4fa');
+    return;
+  }
+  // Citizens on one of your buildings: build it or work there.
+  if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather)) {
+    send({ t: 'cmd', cmd: { type: 'work', ids: citizens, target: target.id } });
+    s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, '#fab387');
+    const rest = sel.filter((e) => e.kind !== EntityKind.Citizen).map((e) => e.id);
+    if (rest.length && p) send({ t: 'cmd', cmd: { type: 'move', ids: rest, x: Math.round(p.x * FP), y: Math.round(p.z * FP), queue: shift } });
+    return;
+  }
+  if (p) orderMove(p.x, p.z, shift);
+}
 
 function setupInput() {
   const s = scene!;
@@ -212,8 +384,32 @@ function setupInput() {
   const box = hud!.selbox;
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  window.addEventListener('keydown', (e) => { if (e.key === 'Shift') shiftDown = true; });
+  window.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftDown = false; });
+  canvas.addEventListener('mousemove', (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
+    if (placing !== null) updateGhost();
+  });
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 0) {
+      if (placing !== null) {
+        const at = placementAt();
+        if (at && at.ok) {
+          const ids = selectedUnits().filter((u) => u.kind === EntityKind.Citizen).map((u) => u.id);
+          send({ t: 'cmd', cmd: { type: 'build', ids, kind: placing, x: at.x, y: at.y } });
+          if (!e.shiftKey) { menu = 'root'; cancelPlacing(); }
+        } else if (at) hud!.feed(at.reason ?? 'Cannot build here', 'warn');
+        return;
+      }
+      if (armed === 'rally') {
+        const pick = s.pickGround(e.clientX, e.clientY);
+        if (pick) {
+          disarm();
+          rightClick(e.clientX, e.clientY, false);
+        }
+        return;
+      }
       if (armed === 'move') {
         const p = s.pickGround(e.clientX, e.clientY);
         if (p) orderMove(p.x, p.z, e.shiftKey);
@@ -222,9 +418,9 @@ function setupInput() {
       }
       down = { x: e.clientX, y: e.clientY };
     } else if (e.button === 2) {
+      if (placing !== null) { cancelPlacing(); return; }
       if (armed) return disarm();
-      const p = s.pickGround(e.clientX, e.clientY);
-      if (p) orderMove(p.x, p.z, e.shiftKey);
+      rightClick(e.clientX, e.clientY, e.shiftKey);
     }
   });
   window.addEventListener('mousemove', (e) => {
@@ -243,6 +439,7 @@ function setupInput() {
     box.style.display = 'none';
     const sel = s.entities.selected;
     if (!e.shiftKey) sel.clear();
+    menu = 'root';
     if (isBox) {
       // Box selects your own units; buildings only if no units are inside.
       const hits: RenderEnt[] = [];
@@ -270,7 +467,13 @@ function setupInput() {
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
-    if (e.key === 'Escape') { disarm(); s.entities.selected.clear(); refreshCommands(); return; }
+    if (e.key === 'Escape') {
+      if (placing !== null || armed) { disarm(); refreshCommands(); return; }
+      if (menu === 'build') { menu = 'root'; refreshCommands(); return; }
+      s.entities.selected.clear();
+      refreshCommands();
+      return;
+    }
     if (/^Digit[1-9]$/.test(e.code)) {
       e.preventDefault();
       handleGroupKey(Number(e.code.slice(5)), e.ctrlKey || e.metaKey, e.shiftKey);
@@ -284,7 +487,7 @@ function setupInput() {
       return;
     }
     if (e.key === 'F10') { e.preventDefault(); hud!.onMenu(); return; }
-    if (hud!.handleKey(e.key)) e.preventDefault();
+    if (e.key.length === 1 && hud!.handleKey(e.key)) e.preventDefault();
   });
 }
 
@@ -313,7 +516,11 @@ function frame(now: number) {
   s.render(dt, now, 1000 / TICK_HZ);
 
   const sel = selectedEnts();
-  hud!.setSelection(sel);
+  const q = sel.length === 1 ? queues.find((x) => x.building === sel[0].id) ?? null : null;
+  hud!.setSelection(sel, q);
+  // Rally flag for a single selected building of yours.
+  if (q && q.rally && sel[0].owner === LOCAL) s.showRally(q.rally[0] / FP, q.rally[1] / FP, PLAYER_COLORS[LOCAL].hex);
+  else s.showRally(null);
   let pop = 0;
   for (const e of s.entities.ents.values()) if (e.owner === LOCAL && !ENTITY_DEFS[e.kind].building) pop++;
   hud!.setPopulation(pop);
@@ -333,3 +540,6 @@ function frame(now: number) {
 }
 
 send({ t: 'init', setup, localPlayer: LOCAL });
+
+// Dev-only handle for debugging in the browser console.
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues };

@@ -1,5 +1,5 @@
-import { ENTITY_DEFS, EntityKind } from '../data/entities';
-import { ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
+import { BASE_GATHER_CAP, canAfford, CITY_LIMIT_START, Cost, ENTITY_DEFS, EntityKind, FOREST_RANGE } from '../data/entities';
+import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
 import { StampedCommand } from './commands';
 import { FP, isqrt } from './fixed';
@@ -7,6 +7,8 @@ import { PassGrid } from './grid';
 import { generateMap, MapData } from './mapgen';
 import { FlowField, Pathfinder } from './pathfind';
 import { Visibility } from './visibility';
+import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './placement';
+import { Territory } from './territory';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -35,8 +37,24 @@ export interface PlayerState {
   id: number;
   setup: PlayerSetup;
   res: ResourceBag;
+  /** Fractional resources in 1/600 units (one tick of a per-minute rate). */
+  resAcc: ResourceBag;
+  /** Actual gather rate per minute after caps. */
+  rates: ResourceBag;
+  /** Uncapped gather rate per minute. */
+  rawRates: ResourceBag;
+  caps: Record<'food' | 'timber' | 'metal', number>;
+  cityLimit: number;
   age: number;
 }
+
+export const enum Task {
+  None = 0,
+  Build = 1,
+  Gather = 2,
+}
+
+const zeroBag = (): ResourceBag => ({ food: 0, timber: 0, metal: 0, wealth: 0, knowledge: 0, oil: 0 });
 
 /** Structure-of-arrays entity store (cheap to hash and to copy to the renderer). */
 export class Entities {
@@ -58,6 +76,24 @@ export class Entities {
   stuck = new Uint16Array(MAX_ENTITIES);
   bestDist = new Int32Array(MAX_ENTITIES);
   repaths = new Uint8Array(MAX_ENTITIES);
+  // --- economy
+  /** 1 = construction finished. */
+  built = new Uint8Array(MAX_ENTITIES);
+  /** Construction progress in builder-ticks. */
+  progress = new Int32Array(MAX_ENTITIES);
+  task = new Uint8Array(MAX_ENTITIES);
+  target = new Int32Array(MAX_ENTITIES);
+  /** Work slot at the target building (gatherers). */
+  slot = new Int8Array(MAX_ENTITIES);
+  /** 1 = at the work site and working this tick. */
+  working = new Uint8Array(MAX_ENTITIES);
+  /** Working gatherers (buildings), recomputed each tick. */
+  workers = new Uint8Array(MAX_ENTITIES);
+  taskRetries = new Uint8Array(MAX_ENTITIES);
+  trainProgress = new Int32Array(MAX_ENTITIES);
+  rallyX = new Int32Array(MAX_ENTITIES);
+  rallyY = new Int32Array(MAX_ENTITIES);
+  hasRally = new Uint8Array(MAX_ENTITIES);
   /** Current steering waypoint (progress is measured against it, not the final goal). */
   wpx = new Int32Array(MAX_ENTITIES);
   wpy = new Int32Array(MAX_ENTITIES);
@@ -84,6 +120,16 @@ export class Entities {
     this.radius[id] = def.building ? 0 : Math.round(def.radius * FP);
     this.pathIdx[id] = 0;
     this.stuck[id] = 0;
+    this.built[id] = 1;
+    this.progress[id] = 0;
+    this.task[id] = Task.None;
+    this.target[id] = -1;
+    this.slot[id] = -1;
+    this.working[id] = 0;
+    this.workers[id] = 0;
+    this.taskRetries[id] = 0;
+    this.trainProgress[id] = 0;
+    this.hasRally[id] = 0;
     return id;
   }
 
@@ -107,6 +153,12 @@ export class World {
   private paths = new Map<number, number[]>();
   private flows = new Map<number, FlowField>();
   private orders = new Map<number, Waypoint[]>();
+  readonly territory: Territory;
+  /** Training queues of buildings (entity kinds). */
+  readonly trainQueues = new Map<number, number[]>();
+  /** Standing spots at the forest edge for each woodcutter's camp. */
+  private campSpots = new Map<number, number[]>();
+  readonly placement: PlacementContext;
   // spatial hash (1 tile cells) rebuilt every tick for separation
   private cellHead: Int32Array;
   private cellNext = new Int32Array(MAX_ENTITIES);
@@ -122,15 +174,35 @@ export class World {
     this.pathfinder = new Pathfinder(this.grid);
     this.vis = new Visibility(this.map.size, setup.players.length);
     this.cellHead = new Int32Array(this.map.size * this.map.size);
+    this.territory = new Territory(this.map.size);
+    this.placement = {
+      map: this.map,
+      occupied: (tx, ty) => this.grid.occupied(tx, ty),
+      territoryOwner: (tx, ty) => this.territory.ownerAt(tx, ty),
+      buildings: () => {
+        const out: { kind: number; owner: number; x: number; y: number }[] = [];
+        const e = this.ents;
+        for (let i = 0; i < e.count; i++) {
+          if (e.alive[i] && ENTITY_DEFS[e.kind[i]].building) out.push({ kind: e.kind[i], owner: e.owner[i], x: e.x[i] / FP, y: e.y[i] / FP });
+        }
+        return out;
+      },
+    };
     this.players = setup.players.map((p, id) => ({
       id,
       setup: p,
       res: { ...START_RESOURCES[setup.startResources] },
+      resAcc: zeroBag(),
+      rates: zeroBag(),
+      rawRates: zeroBag(),
+      caps: { ...BASE_GATHER_CAP },
+      cityLimit: CITY_LIMIT_START,
       age: 0,
     }));
     this.map.starts.forEach((s, pid) => {
-      const cx = s.x * FP + FP / 2;
-      const cy = s.y * FP + FP / 2;
+      // Even footprint: anchor on a tile corner so the model centers on its footprint.
+      const cx = s.x * FP;
+      const cy = s.y * FP;
       this.spawnAt(EntityKind.City, pid, cx, cy);
       const offsets: [number, number][] = [[-4, 3], [-2, 4], [0, 4.5], [2, 4], [4, 3]];
       offsets.forEach(([ox, oy]) => this.spawnAt(EntityKind.Citizen, pid, cx + ox * FP, cy + oy * FP));
@@ -139,25 +211,79 @@ export class World {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);
       }
     });
+    this.recomputeTerritory();
     this.updateVisibility();
   }
 
-  spawnAt(kind: EntityKind, owner: number, x: number, y: number): number {
+  spawnAt(kind: EntityKind, owner: number, x: number, y: number, built = true): number {
     const def = ENTITY_DEFS[kind];
     if (!def.building && this.grid.blockedFp(x, y)) {
       const f = this.grid.nearestFree(Math.floor(x / FP), Math.floor(y / FP));
       if (f) { x = f[0] * FP + FP / 2; y = f[1] * FP + FP / 2; }
     }
     const id = this.ents.spawn(kind, owner, x, y);
-    if (def.building) this.grid.stampBuilding(x, y, def.footprint, 1);
+    if (def.building) {
+      const blocks = kind !== EntityKind.Farm;
+      this.grid.stampBuilding(x, y, def.footprint, 1, blocks);
+      if (!built) {
+        this.ents.built[id] = 0;
+        this.ents.hp[id] = Math.max(1, Math.floor(def.hp / 10));
+      }
+      if (blocks) this.evictUnits(id);
+    }
     return id;
+  }
+
+  /** Move units out of a freshly placed blocking footprint. */
+  private evictUnits(b: number) {
+    const e = this.ents;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.radius[i] === 0 || !this.grid.blockedFp(e.x[i], e.y[i])) continue;
+      const f = this.grid.nearestFree(Math.floor(e.x[i] / FP), Math.floor(e.y[i] / FP));
+      if (f) { e.x[i] = f[0] * FP + FP / 2; e.y[i] = f[1] * FP + FP / 2; }
+    }
+    void b;
+  }
+
+  recomputeTerritory() {
+    const e = this.ents;
+    const cities = [];
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || !e.built[i]) continue;
+      const def = ENTITY_DEFS[e.kind[i]];
+      if (!def.border) continue;
+      cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border });
+    }
+    this.territory.recompute(cities);
+  }
+
+  cityCount(player: number): number {
+    const e = this.ents;
+    let n = 0;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && e.kind[i] === EntityKind.City) n++;
+    return n;
+  }
+
+  private pay(player: number, cost: Cost): boolean {
+    const p = this.players[player];
+    if (!canAfford(p.res, cost)) return false;
+    for (const k in cost) (p.res as Record<string, number>)[k] -= (cost as Record<string, number>)[k];
+    return true;
+  }
+
+  private refund(player: number, cost: Cost) {
+    const p = this.players[player];
+    for (const k in cost) (p.res as Record<string, number>)[k] += (cost as Record<string, number>)[k];
   }
 
   /** Advance one tick. Commands must already be sorted deterministically. */
   step(cmds: StampedCommand[]): void {
     for (const c of cmds) this.apply(c);
+    this.taskSystem();
     this.moveSystem();
     this.separationSystem();
+    this.productionSystem();
+    this.trainingSystem();
     this.tick++;
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
   }
@@ -172,6 +298,7 @@ export class World {
         const ids = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
         if (!ids.length) return;
         const slots = this.formationSlots(ids, cmd.x, cmd.y);
+        for (const id of ids) this.clearTask(id);
         if (cmd.queue) {
           ids.forEach((id, i) => {
             if (!e.moving[id]) this.startMove([id], [slots[i]]);
@@ -188,8 +315,61 @@ export class World {
         break;
       }
       case 'stop':
-        for (const id of cmd.ids.filter(owned)) this.halt(id);
+        for (const id of cmd.ids.filter(owned)) { this.clearTask(id); this.halt(id); }
         break;
+      case 'build': {
+        const def = ENTITY_DEFS[cmd.kind];
+        if (!def || !def.building || !def.placement) return;
+        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
+        if (!ids.length) return;
+        const [x, y] = snapBuilding(cmd.kind, cmd.x, cmd.y);
+        if (!checkPlacement(this.placement, c.player, cmd.kind, x, y).ok) return;
+        if (cmd.kind === EntityKind.City && this.cityCount(c.player) >= this.players[c.player].cityLimit) return;
+        if (!this.pay(c.player, def.cost)) return;
+        const b = this.spawnAt(cmd.kind, c.player, x, y, false);
+        for (const id of ids) { this.orders.delete(id); this.assignTask(id, b); }
+        break;
+      }
+      case 'work': {
+        const t = cmd.target;
+        if (!(t >= 0 && t < e.count && e.alive[t] && e.owner[t] === c.player && ENTITY_DEFS[e.kind[t]].building)) return;
+        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
+        for (const id of ids) { this.orders.delete(id); this.assignTask(id, t); }
+        break;
+      }
+      case 'train': {
+        const b = cmd.building;
+        if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.built[b])) return;
+        const def = ENTITY_DEFS[e.kind[b]];
+        if (!def.trains?.includes(cmd.kind)) return;
+        const q = this.trainQueues.get(b) ?? [];
+        const n = Math.max(1, Math.min(10, cmd.count | 0));
+        for (let k = 0; k < n && q.length < 15; k++) {
+          if (!this.pay(c.player, ENTITY_DEFS[cmd.kind].cost)) break;
+          q.push(cmd.kind);
+        }
+        if (q.length) this.trainQueues.set(b, q);
+        break;
+      }
+      case 'cancelTrain': {
+        const b = cmd.building;
+        const q = this.trainQueues.get(b);
+        if (!q || !q.length || e.owner[b] !== c.player) return;
+        const idx = cmd.index >= 0 && cmd.index < q.length ? cmd.index : q.length - 1;
+        const [k] = q.splice(idx, 1);
+        this.refund(c.player, ENTITY_DEFS[k].cost);
+        if (idx === 0) e.trainProgress[b] = 0;
+        if (!q.length) this.trainQueues.delete(b);
+        break;
+      }
+      case 'rally': {
+        const b = cmd.building;
+        if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && ENTITY_DEFS[e.kind[b]].building)) return;
+        e.rallyX[b] = cmd.x;
+        e.rallyY[b] = cmd.y;
+        e.hasRally[b] = 1;
+        break;
+      }
     }
   }
 
@@ -415,6 +595,276 @@ export class World {
     }
   }
 
+  // ------------------------------------------------------------------ tasks
+
+  private clearTask(id: number) {
+    const e = this.ents;
+    e.task[id] = Task.None;
+    e.target[id] = -1;
+    e.slot[id] = -1;
+    e.working[id] = 0;
+  }
+
+  /** Free work slot at a gather building, or -1. */
+  private freeSlot(b: number, except = -1): number {
+    const e = this.ents;
+    const slots = ENTITY_DEFS[e.kind[b]].gather!.slots;
+    const used = new Uint8Array(slots);
+    for (let i = 0; i < e.count; i++) {
+      if (i === except || !e.alive[i] || e.task[i] !== Task.Gather || e.target[i] !== b) continue;
+      if (e.slot[i] >= 0 && e.slot[i] < slots) used[e.slot[i]] = 1;
+    }
+    for (let s = 0; s < slots; s++) if (!used[s]) return s;
+    return -1;
+  }
+
+  /** Send a citizen to build or work at building `b`. Overflow goes to the nearest same-kind building with room. */
+  assignTask(id: number, b: number) {
+    const e = this.ents;
+    e.taskRetries[id] = 0;
+    e.working[id] = 0;
+    if (!e.built[b]) {
+      e.task[id] = Task.Build;
+      e.target[id] = b;
+      e.slot[id] = -1;
+      this.goToTask(id);
+      return;
+    }
+    const g = ENTITY_DEFS[e.kind[b]].gather;
+    if (!g) { this.clearTask(id); return; }
+    let target = b;
+    let slot = this.freeSlot(b, id);
+    if (slot < 0) {
+      let best = -1, bestD = 20 * 20 * FP * FP;
+      for (let i = 0; i < e.count; i++) {
+        if (i === b || !e.alive[i] || !e.built[i] || e.kind[i] !== e.kind[b] || e.owner[i] !== e.owner[id]) continue;
+        const dx = e.x[i] - e.x[b], dy = e.y[i] - e.y[b];
+        const d = dx * dx + dy * dy;
+        if (d < bestD && this.freeSlot(i, id) >= 0) { bestD = d; best = i; }
+      }
+      if (best < 0) { this.clearTask(id); return; }
+      target = best;
+      slot = this.freeSlot(best, id);
+    }
+    e.task[id] = Task.Gather;
+    e.target[id] = target;
+    e.slot[id] = slot;
+    this.goToTask(id);
+  }
+
+  private footRectFp(b: number): [number, number, number, number] {
+    const e = this.ents;
+    const [x0, y0, x1, y1] = footprintRect(e.kind[b], e.x[b], e.y[b]);
+    return [x0 * FP, y0 * FP, (x1 + 1) * FP, (y1 + 1) * FP];
+  }
+
+  private distToRect(id: number, b: number): number {
+    const e = this.ents;
+    const [x0, y0, x1, y1] = this.footRectFp(b);
+    const dx = Math.max(x0 - e.x[id], 0, e.x[id] - x1);
+    const dy = Math.max(y0 - e.y[id], 0, e.y[id] - y1);
+    return isqrt(dx * dx + dy * dy);
+  }
+
+  /** Where a worker should stand for its task. */
+  private taskPoint(id: number): Waypoint {
+    const e = this.ents;
+    const b = e.target[id];
+    const kind = e.kind[b];
+    const s = e.slot[id];
+    if (e.task[id] === Task.Gather && kind === EntityKind.Farm) {
+      const offs = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+      const o = offs[s % 4];
+      return { x: e.x[b] + o[0] * Math.round(FP * 0.7), y: e.y[b] + o[1] * Math.round(FP * 0.7) };
+    }
+    if (e.task[id] === Task.Gather && kind === EntityKind.WoodCamp) {
+      const spots = this.campSpots.get(b);
+      if (spots && spots.length) {
+        const k = (s % (spots.length / 2)) * 2;
+        return { x: spots[k], y: spots[k + 1] };
+      }
+    }
+    const [x0, y0, x1, y1] = this.footRectFp(b);
+    const pad = Math.round(FP * 0.45) + e.radius[id];
+    if (e.task[id] === Task.Gather) {
+      // Spread gatherers around the footprint, starting at the front (south) side.
+      const w = x1 - x0, h = y1 - y0;
+      const per = 2 * (w + h) + 8 * pad;
+      const slots = ENTITY_DEFS[kind].gather!.slots;
+      let t = Math.trunc((per * s) / slots) + (w >> 1);
+      const ex0 = x0 - pad, ey0 = y0 - pad, ew = w + 2 * pad, eh = h + 2 * pad;
+      // walk the expanded rectangle clockwise from bottom-left
+      t %= 2 * (ew + eh);
+      if (t < ew) return { x: ex0 + t, y: ey0 + eh };
+      t -= ew;
+      if (t < eh) return { x: ex0 + ew, y: ey0 + eh - t };
+      t -= eh;
+      if (t < ew) return { x: ex0 + ew - t, y: ey0 };
+      t -= ew;
+      return { x: ex0, y: ey0 + t };
+    }
+    // Builders: closest point on the padded footprint.
+    const px = Math.min(Math.max(e.x[id], x0 - pad), x1 + pad);
+    const py = Math.min(Math.max(e.y[id], y0 - pad), y1 + pad);
+    if (px > x0 - pad && px < x1 + pad && py > y0 - pad && py < y1 + pad) return { x: e.x[b], y: y1 + pad };
+    return { x: px, y: py };
+  }
+
+  private goToTask(id: number) {
+    const pt = this.taskPoint(id);
+    this.startMove([id], [pt]);
+  }
+
+  private taskSystem(): void {
+    const e = this.ents;
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id] || e.task[id] === Task.None) continue;
+      const b = e.target[id];
+      if (b < 0 || !e.alive[b] || e.owner[b] !== e.owner[id]) { this.clearTask(id); continue; }
+      if (e.task[id] === Task.Build && e.built[b]) {
+        this.clearTask(id);
+        continue;
+      }
+      if (e.moving[id]) { e.working[id] = 0; continue; }
+      const reach = e.task[id] === Task.Build ? FP + (FP >> 1) : FP * 2;
+      const farm = e.kind[b] === EntityKind.Farm && e.task[id] === Task.Gather;
+      const atSite = farm ? this.distToRect(id, b) === 0 || this.distToRect(id, b) < FP >> 1 : this.distToRect(id, b) <= reach;
+      const camp = e.kind[b] === EntityKind.WoodCamp && e.task[id] === Task.Gather;
+      let ok = atSite;
+      if (camp) {
+        const p = this.taskPoint(id);
+        const dx = p.x - e.x[id], dy = p.y - e.y[id];
+        ok = dx * dx + dy * dy <= (FP * 3 / 2) * (FP * 3 / 2) || atSite;
+      }
+      if (ok) { e.working[id] = 1; e.taskRetries[id] = 0; continue; }
+      e.working[id] = 0;
+      if (e.taskRetries[id] < 4) { e.taskRetries[id]++; this.goToTask(id); }
+      else this.clearTask(id);
+    }
+  }
+
+  private productionSystem(): void {
+    const e = this.ents;
+    const P = this.players.length;
+    for (let i = 0; i < e.count; i++) e.workers[i] = 0;
+    const completed: number[] = [];
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id] || !e.working[id]) continue;
+      const b = e.target[id];
+      if (e.task[id] === Task.Gather) e.workers[b]++;
+      else if (e.task[id] === Task.Build && !e.built[b]) {
+        const def = ENTITY_DEFS[e.kind[b]];
+        const need = def.time * TICK_HZ;
+        e.progress[b]++;
+        const hp = Math.floor(def.hp / 10) + Math.floor(((def.hp - Math.floor(def.hp / 10)) * Math.min(need, e.progress[b])) / need);
+        if (hp > e.hp[b]) e.hp[b] = hp;
+        if (e.progress[b] >= need && !completed.includes(b)) completed.push(b);
+      }
+    }
+    for (const b of completed) this.completeBuilding(b);
+
+    // Gathering with per-player caps.
+    for (let p = 0; p < P; p++) {
+      const pl = this.players[p];
+      for (const r of RESOURCES) pl.rawRates[r] = 0;
+    }
+    for (let b = 0; b < e.count; b++) {
+      if (!e.alive[b] || !e.built[b] || !e.workers[b]) continue;
+      const g = ENTITY_DEFS[e.kind[b]].gather;
+      if (!g) continue;
+      this.players[e.owner[b]].rawRates[g.resource] += Math.min(e.workers[b], g.slots) * g.rate;
+    }
+    for (let p = 0; p < P; p++) {
+      const pl = this.players[p];
+      for (const r of RESOURCES) {
+        const cap = (pl.caps as Record<string, number>)[r];
+        const rate = cap === undefined ? pl.rawRates[r] : Math.min(pl.rawRates[r], cap);
+        pl.rates[r] = rate;
+        pl.resAcc[r] += rate;
+        const whole = Math.floor(pl.resAcc[r] / 600);
+        if (whole) { pl.res[r] += whole; pl.resAcc[r] -= whole * 600; }
+      }
+    }
+  }
+
+  private completeBuilding(b: number) {
+    const e = this.ents;
+    const def = ENTITY_DEFS[e.kind[b]];
+    e.built[b] = 1;
+    e.hp[b] = def.hp;
+    if (def.border) this.recomputeTerritory();
+    if (e.kind[b] === EntityKind.WoodCamp) this.computeCampSpots(b);
+    const builders: number[] = [];
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.task[i] === Task.Build && e.target[i] === b) builders.push(i);
+    for (const id of builders) {
+      if (def.gather) this.assignTask(id, b);
+      else this.clearTask(id);
+    }
+  }
+
+  /** Free tiles next to forest near a camp, nearest first: where its woodcutters stand. */
+  private computeCampSpots(b: number) {
+    const e = this.ents;
+    const S = this.map.size;
+    const cx = Math.floor(e.x[b] / FP), cy = Math.floor(e.y[b] / FP);
+    const r = FOREST_RANGE + 2;
+    const cand: [number, number, number][] = [];
+    for (let dy = -r; dy <= r; dy++) {
+      for (let dx = -r; dx <= r; dx++) {
+        const x = cx + dx, y = cy + dy;
+        if (this.grid.blocked(x, y)) continue;
+        let nearForest = false;
+        for (const [ox, oy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+          const nx = x + ox, ny = y + oy;
+          if (nx >= 0 && ny >= 0 && nx < S && ny < S && this.map.forest[ny * S + nx]) nearForest = true;
+        }
+        if (nearForest) cand.push([dx * dx + dy * dy, x, y]);
+      }
+    }
+    cand.sort((a, b2) => a[0] - b2[0] || a[2] - b2[2] || a[1] - b2[1]);
+    const spots: number[] = [];
+    for (const [, x, y] of cand.slice(0, ENTITY_DEFS[e.kind[b]].gather!.slots)) spots.push(x * FP + FP / 2, y * FP + FP / 2);
+    this.campSpots.set(b, spots);
+  }
+
+  private trainingSystem(): void {
+    const e = this.ents;
+    for (const [b, q] of [...this.trainQueues.entries()].sort((a, c) => a[0] - c[0])) {
+      if (!e.alive[b]) { this.trainQueues.delete(b); continue; }
+      if (!e.built[b] || !q.length) continue;
+      const kind = q[0];
+      if (++e.trainProgress[b] < ENTITY_DEFS[kind].time * TICK_HZ) continue;
+      e.trainProgress[b] = 0;
+      q.shift();
+      if (!q.length) this.trainQueues.delete(b);
+      // Exit on the side facing the rally point (south by default).
+      const [x0, y0, x1, y1] = this.footRectFp(b);
+      let ex = (x0 + x1) >> 1, ey = y1 + (FP >> 1);
+      if (e.hasRally[b]) {
+        ex = Math.min(Math.max(e.rallyX[b], x0 - (FP >> 1)), x1 + (FP >> 1));
+        ey = Math.min(Math.max(e.rallyY[b], y0 - (FP >> 1)), y1 + (FP >> 1));
+      }
+      const u = this.spawnAt(kind, e.owner[b], ex, ey);
+      if (e.hasRally[b]) {
+        // Rally onto one of your gather buildings puts the new citizen to work.
+        const rb = this.buildingAt(e.rallyX[b], e.rallyY[b], e.owner[b]);
+        if (rb >= 0 && ENTITY_DEFS[kind].builder) this.assignTask(u, rb);
+        else this.startMove([u], [{ x: e.rallyX[b], y: e.rallyY[b] }]);
+      }
+    }
+  }
+
+  /** Own building whose footprint contains the fixed-point point, or -1. */
+  buildingAt(x: number, y: number, owner: number): number {
+    const e = this.ents;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.owner[i] !== owner || !ENTITY_DEFS[e.kind[i]].building) continue;
+      const [x0, y0, x1, y1] = this.footRectFp(i);
+      if (x >= x0 && x < x1 && y >= y0 && y < y1) return i;
+    }
+    return -1;
+  }
+
   private updateVisibility(): void {
     const e = this.ents;
     this.vis.clear();
@@ -454,10 +904,11 @@ export class World {
       if (!e.alive[i]) continue;
       mix(i); mix(e.kind[i]); mix(e.owner[i]); mix(e.x[i]); mix(e.y[i]); mix(e.hp[i]); mix(e.moving[i]);
       mix(e.tx[i]); mix(e.ty[i]);
+      mix(e.built[i]); mix(e.progress[i]); mix(e.task[i]); mix(e.target[i]); mix(e.slot[i]); mix(e.trainProgress[i]);
     }
     for (const p of this.players) {
       mix(p.age);
-      for (const v of Object.values(p.res)) mix(v);
+      for (const r of RESOURCES) { mix(p.res[r]); mix(p.resAcc[r]); }
     }
     return h >>> 0;
   }

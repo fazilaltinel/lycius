@@ -1,6 +1,7 @@
 /// <reference lib="webworker" />
 import { LocalCommandQueue } from './net/commandQueue';
-import { FromWorker, SNAP_STRIDE, ToWorker } from './protocol';
+import { ENTITY_DEFS } from './data/entities';
+import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
 import { TICK_HZ, World } from './sim/world';
 
 declare const self: DedicatedWorkerGlobalScope;
@@ -13,6 +14,7 @@ let paused = false;
 let timer: ReturnType<typeof setInterval> | null = null;
 let acc = 0;
 let fogDirty = true;
+let territoryVersion = -1;
 let last = 0;
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
@@ -33,6 +35,10 @@ function snapshot() {
     buf[o + 3] = e.x[i];
     buf[o + 4] = e.y[i];
     buf[o + 5] = e.hp[i];
+    const def = ENTITY_DEFS[e.kind[i]];
+    buf[o + 6] = e.built[i] ? 1000 : Math.floor((e.progress[i] * 1000) / (def.time * TICK_HZ));
+    buf[o + 7] = e.task[i] | (e.working[i] << 2);
+    buf[o + 8] = def.building ? e.workers[i] : e.target[i];
     n++;
   }
   let fog: Uint8Array | undefined;
@@ -43,15 +49,42 @@ function snapshot() {
     transfer.push(fog.buffer);
     fogDirty = false;
   }
+  let territory: Int8Array | undefined;
+  if (w.territory.version !== territoryVersion) {
+    territory = w.territory.owner.slice();
+    territoryVersion = w.territory.version;
+    transfer.push(territory.buffer);
+  }
+  const queues: QueueSnap[] = [];
+  for (let i = 0; i < e.count; i++) {
+    if (!e.alive[i] || e.owner[i] !== localPlayer || !ENTITY_DEFS[e.kind[i]].building) continue;
+    const q = w.trainQueues.get(i) ?? [];
+    if (!q.length && !e.hasRally[i]) continue;
+    queues.push({
+      building: i,
+      kinds: [...q],
+      progress: q.length ? Math.floor((e.trainProgress[i] * 1000) / (ENTITY_DEFS[q[0]].time * TICK_HZ)) : 0,
+      rally: e.hasRally[i] ? [e.rallyX[i], e.rallyY[i]] : null,
+    });
+  }
   post(
     {
       t: 'snap',
       fog,
+      territory,
+      queues,
       tick: w.tick,
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
       ents: buf,
       count: n,
-      players: w.players.map((p) => ({ res: { ...p.res }, age: p.age })),
+      players: w.players.map((p) => ({
+        res: { ...p.res },
+        rates: { ...p.rates },
+        rawRates: { ...p.rawRates },
+        caps: { ...p.caps },
+        cityLimit: p.cityLimit,
+        age: p.age,
+      })),
     },
     transfer,
   );
@@ -79,6 +112,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   switch (msg.t) {
     case 'init': {
       world = new World(msg.setup);
+      territoryVersion = -1;
       localPlayer = msg.localPlayer;
       const m = world.map;
       post({ t: 'ready', map: m, players: msg.setup.players });

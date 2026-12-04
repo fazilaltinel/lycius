@@ -28,6 +28,12 @@ export const ICONS = {
   city: wrap(`<path d="M3 20V11l4-3 4 3v9M11 20V7l5-3 5 3v13"/><rect x="14" y="13" width="3" height="7" fill="currentColor"/>`),
   citizen: wrap(`<circle cx="12" cy="6.5" r="3" fill="currentColor"/><path d="M7 21v-6l2-4h6l2 4v6"/>`),
   scout: wrap(`<path d="M4 17l3-6h8l3-3 2 1-2 4v4"/><path d="M7 17v3M16 17v3"/><circle cx="11" cy="6" r="2.5" fill="currentColor"/>`),
+  farm: wrap(`<path d="M3 20h18"/><path d="M5 20v-6M9 20v-6M13 20v-6"/><path d="M15 20v-7l3-3 3 3v7z" fill="currentColor"/>`),
+  woodcamp: wrap(`<path d="M3 20h18"/><path d="M4 20v-7l5-4 5 4v7z" fill="currentColor"/><path d="M16 17h5M16 14h5"/>`),
+  mine: wrap(`<path d="M2 20l6-10 4 4 3-5 7 11z"/><path d="M10 20v-4h4v4" fill="currentColor"/>`),
+  back: wrap(`<path d="M10 6l-6 6 6 6"/><path d="M4 12h16"/>`),
+  rally: wrap(`<path d="M6 21V3"/><path d="M6 4h12l-3 4 3 4H6z" fill="currentColor"/>`),
+  hammer: wrap(`<path d="M4 20l9-9"/><path d="M11 5l4-2 6 6-2 4z" fill="currentColor"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

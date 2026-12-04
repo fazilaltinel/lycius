@@ -10,6 +10,7 @@ export class Minimap {
   private base: HTMLCanvasElement;
   private px: number;
   private fogCanvas: HTMLCanvasElement;
+  private terrCanvas: HTMLCanvasElement;
   private fogImg: ImageData;
 
   constructor(
@@ -26,6 +27,8 @@ export class Minimap {
     this.base = document.createElement('canvas');
     this.base.width = this.base.height = map.size;
     this.drawBase();
+    this.terrCanvas = document.createElement('canvas');
+    this.terrCanvas.width = this.terrCanvas.height = map.size;
     this.fogCanvas = document.createElement('canvas');
     this.fogCanvas.width = this.fogCanvas.height = map.size;
     this.fogImg = this.fogCanvas.getContext('2d')!.createImageData(map.size, map.size);
@@ -76,6 +79,27 @@ export class Minimap {
     ctx.putImageData(img, 0, 0);
   }
 
+  /** National borders: a light tint inside, a solid line on the edge. */
+  setTerritory(owner: Int8Array) {
+    const S = this.map.size;
+    const ctx = this.terrCanvas.getContext('2d')!;
+    const img = ctx.createImageData(S, S);
+    const rgb = PLAYER_COLORS.map((c) => [parseInt(c.hex.slice(1, 3), 16), parseInt(c.hex.slice(3, 5), 16), parseInt(c.hex.slice(5, 7), 16)]);
+    for (let y = 0; y < S; y++) {
+      for (let x = 0; x < S; x++) {
+        const i = y * S + x;
+        const o = owner[i];
+        if (o < 0) continue;
+        const edge = x === 0 || y === 0 || x === S - 1 || y === S - 1 ||
+          owner[i - 1] !== o || owner[i + 1] !== o || owner[i - S] !== o || owner[i + S] !== o;
+        const c = rgb[o] ?? [255, 255, 255];
+        img.data[i * 4] = c[0]; img.data[i * 4 + 1] = c[1]; img.data[i * 4 + 2] = c[2];
+        img.data[i * 4 + 3] = edge ? 230 : 46;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
   /** 0 unexplored, 1 explored, 2 visible (sim packing). */
   setFog(state: Uint8Array | null) {
     const d = this.fogImg.data;
@@ -92,6 +116,7 @@ export class Minimap {
     const p = this.px;
     ctx.imageSmoothingEnabled = false;
     ctx.drawImage(this.base, 0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this.terrCanvas, 0, 0, this.canvas.width, this.canvas.height);
     ctx.imageSmoothingEnabled = true;
     ctx.drawImage(this.fogCanvas, 0, 0, this.canvas.width, this.canvas.height);
     ctx.imageSmoothingEnabled = false;

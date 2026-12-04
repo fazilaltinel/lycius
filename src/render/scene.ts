@@ -4,6 +4,8 @@ import { RtsCamera } from './camera';
 import { EntityRenderer } from './entities';
 import { FogLayer } from './fog';
 import { MoveMarkers } from './markers';
+import { BorderLayer } from './borders';
+import { PlacementGhost } from './ghost';
 import { buildTerrain, sampleHeight, WATER_Y } from './terrain';
 
 export class GameScene {
@@ -13,6 +15,9 @@ export class GameScene {
   readonly entities: EntityRenderer;
   readonly fog: FogLayer;
   readonly markers: MoveMarkers;
+  readonly borders: BorderLayer;
+  readonly ghost: PlacementGhost;
+  readonly rally: THREE.Group;
   private sun: THREE.DirectionalLight;
   private water: THREE.Object3D | undefined;
   private clockStart = performance.now();
@@ -48,10 +53,24 @@ export class GameScene {
     this.fog.applyAll(this.entities.group);
     this.markers = new MoveMarkers();
     this.scene.add(this.markers.group);
+    this.borders = new BorderLayer(map, (m) => this.fog.apply(m));
+    this.scene.add(this.borders.group);
+    this.ghost = new PlacementGhost(map);
+    this.scene.add(this.ghost.group);
+    this.rally = rallyFlag();
+    this.rally.visible = false;
+    this.scene.add(this.rally);
 
     this.camera = new RtsCamera(canvas, map.size);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  showRally(x: number | null, z = 0, color = '#89b4fa') {
+    if (x === null) { this.rally.visible = false; return; }
+    this.rally.visible = true;
+    this.rally.position.set(x, this.groundY(x, z), z);
+    ((this.rally.children[1] as THREE.Mesh).material as THREE.MeshLambertMaterial).color.set(color);
   }
 
   resize() {
@@ -109,4 +128,12 @@ export class GameScene {
       visible: v.z < 1,
     };
   }
+}
+
+function rallyFlag(): THREE.Group {
+  const g = new THREE.Group();
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6).translate(0, 0.65, 0), new THREE.MeshLambertMaterial({ color: '#cdd6f4' }));
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.03).translate(0.26, 1.12, 0), new THREE.MeshLambertMaterial({ color: '#89b4fa' }));
+  g.add(pole, flag);
+  return g;
 }

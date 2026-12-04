@@ -1,6 +1,7 @@
 import { AGES } from '../data/ages';
-import { ENTITY_DEFS, EntityKind } from '../data/entities';
+import { canAfford, Cost, ENTITY_DEFS, EntityKind } from '../data/entities';
 import { RESOURCE_LABEL, RESOURCES, ResourceBag, ResourceId } from '../data/resources';
+import { QueueSnap } from '../protocol';
 import { RenderEnt } from '../render/entities';
 import { ICONS, IconName } from './icons';
 
@@ -22,19 +23,36 @@ export interface CommandButton {
   title: string;
   desc: string;
   enabled: boolean;
+  cost?: Cost;
+  /** Seconds (build or train time). */
+  time?: number;
+  /** Small number in the corner, e.g. queued units. */
+  badge?: number;
 }
 
-const KIND_ICON: Record<number, IconName> = {
+export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.City]: 'city',
   [EntityKind.Citizen]: 'citizen',
   [EntityKind.Scout]: 'scout',
+  [EntityKind.Farm]: 'farm',
+  [EntityKind.WoodCamp]: 'woodcamp',
+  [EntityKind.Mine]: 'mine',
 };
 
-const KIND_DESC: Record<number, string> = {
-  [EntityKind.City]: 'Seat of your territory. Trains citizens and projects your national border.',
-  [EntityKind.Citizen]: 'Builds structures and gathers food, timber and metal.',
-  [EntityKind.Scout]: 'Fast rider with long sight. Reveals the map and spots rare resources.',
-};
+export interface EconomyView {
+  res: ResourceBag;
+  rates: ResourceBag;
+  rawRates: ResourceBag;
+  caps: Record<'food' | 'timber' | 'metal', number>;
+}
+
+const costHtml = (cost: Cost, res?: ResourceBag) =>
+  Object.entries(cost)
+    .map(([k, v]) => {
+      const short = res && res[k as ResourceId] < (v as number);
+      return `<span class="cost ${short ? 'short' : ''}" data-r="${k}">${ICONS[k as ResourceId]}<span class="num">${v}</span></span>`;
+    })
+    .join('');
 
 export class Hud {
   private resEls = new Map<ResourceId, HTMLElement>();
@@ -47,13 +65,19 @@ export class Hud {
   private cmdGrid: HTMLElement;
   private tooltip: HTMLElement;
   private feedEl: HTMLElement;
+  private hint: HTMLElement;
   readonly minimapHost: HTMLElement;
   readonly selbox: HTMLElement;
   readonly debug: HTMLElement;
   private ttTimer = 0;
+  private ttTarget: HTMLElement | null = null;
+  private ttContent: (() => { title: string; key: string; desc: string; cost?: Cost; time?: number }) | null = null;
   private lastSelKey = '';
+  private lastCmdKey = '';
   private buttons: CommandButton[] = [];
+  private econ: EconomyView | null = null;
   onCommand: (id: string) => void = () => {};
+  onCancelTrain: (building: number, index: number) => void = () => {};
   onMenu: () => void = () => {};
 
   constructor(root: HTMLElement) {
@@ -64,7 +88,7 @@ export class Hud {
       const box = el('div', 'res');
       box.dataset.r = r;
       box.innerHTML = `${ICONS[r]}<span class="num">0</span><span class="rate"></span>`;
-      this.attachTooltip(box, () => ({ title: RESOURCE_LABEL[r], key: '', desc: resourceHint(r) }));
+      this.attachTooltip(box, () => ({ title: RESOURCE_LABEL[r], key: '', desc: this.resourceTip(r) }));
       list.appendChild(box);
       this.resEls.set(r, box);
     }
@@ -106,20 +130,42 @@ export class Hud {
     this.feedEl = el('div', 'feed');
     this.selbox = el('div', 'selbox');
     this.debug = el('div', 'debug');
-    root.append(this.tooltip, this.feedEl, this.selbox, this.debug);
+    this.hint = el('div', 'place-hint');
+    root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint);
 
-    this.setSelection([]);
+    this.setSelection([], null);
     this.setCommands([]);
   }
 
-  setResources(res: ResourceBag, visible: ResourceId[]) {
+  setEconomy(econ: EconomyView, visible: ResourceId[]) {
+    this.econ = econ;
     for (const r of RESOURCES) {
       const box = this.resEls.get(r)!;
       box.style.display = visible.includes(r) ? '' : 'none';
       const num = box.querySelector('.num')!;
-      const txt = fmt(Math.floor(res[r]));
+      const txt = fmt(Math.floor(econ.res[r]));
       if (num.textContent !== txt) num.textContent = txt;
+      const rate = box.querySelector('.rate')!;
+      const rt = econ.rates[r] ? `+${econ.rates[r]}` : '';
+      if (rate.textContent !== rt) rate.textContent = rt;
+      const cap = (econ.caps as Record<string, number>)[r];
+      const capped = cap !== undefined && econ.rawRates[r] > cap;
+      if (capped !== box.classList.contains('capped')) box.classList.toggle('capped', capped);
     }
+    // Live-refresh an open tooltip (costs turn red/white as resources change).
+    if (this.ttTarget && this.ttContent && this.tooltip.classList.contains('show')) this.renderTooltip();
+    this.refreshAffordability();
+  }
+
+  private resourceTip(r: ResourceId): string {
+    const base = resourceHint(r);
+    const e = this.econ;
+    if (!e) return base;
+    const cap = (e.caps as Record<string, number>)[r];
+    if (cap === undefined) return base;
+    const lines = [`Gathering ${e.rawRates[r]}/min · cap ${cap}/min.`];
+    if (e.rawRates[r] > cap) lines.push('Over the cap: extra workers are wasted until Commerce research raises it.');
+    return `${lines.join(' ')} ${base}`;
   }
 
   setAge(age: number) {
@@ -130,15 +176,17 @@ export class Hud {
   setClock(seconds: number) {
     const m = Math.floor(seconds / 60);
     const s = Math.floor(seconds % 60);
-    this.clock.textContent = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    const txt = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+    if (this.clock.textContent !== txt) this.clock.textContent = txt;
   }
 
   setPopulation(n: number) {
-    this.popEl.textContent = String(n);
+    const t = String(n);
+    if (this.popEl.textContent !== t) this.popEl.textContent = t;
   }
 
-  setSelection(ents: RenderEnt[]) {
-    const key = ents.map((e) => `${e.id}:${e.hp}`).join(',');
+  setSelection(ents: RenderEnt[], queue: QueueSnap | null) {
+    const key = ents.map((e) => `${e.id}:${e.hp}:${e.build}:${e.aux}`).join(',') + '|' + (queue ? `${queue.kinds.join('.')}:${queue.progress}` : '');
     if (key === this.lastSelKey) return;
     this.lastSelKey = key;
     this.portrait.innerHTML = '';
@@ -155,54 +203,92 @@ export class Hud {
     ents.forEach((e) => counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1));
     const box = el('div', 'icon-box', ICONS[KIND_ICON[first.kind]]);
     const title = el('div');
-    title.append(
-      el('div', 'sel-title', ents.length === 1 ? def.name : `${ents.length} units`),
-      el('div', 'sel-sub', ents.length === 1 ? (def.building ? 'Building' : 'Unit') : [...counts].map(([k, n]) => `${n} ${ENTITY_DEFS[k].name}`).join(' · ')),
-    );
+    const sub = ents.length === 1
+      ? def.building ? (first.build < 1000 ? 'Under construction' : 'Building') : 'Unit'
+      : [...counts].map(([k, n]) => `${n} ${ENTITY_DEFS[k].name}`).join(' · ');
+    title.append(el('div', 'sel-title', ents.length === 1 ? def.name : `${ents.length} selected`), el('div', 'sel-sub', sub));
     this.portrait.append(box, title);
 
-    if (ents.length === 1) {
-      const hpPct = Math.max(0, Math.min(100, (first.hp / def.hp) * 100));
-      const stats = el('div', 'stats');
-      const stat = (label: string, value: string) => {
-        const w = el('div');
-        w.append(el('div', 'label', label), el('div', 'num', value));
-        stats.appendChild(w);
-      };
-      stat('Hit points', `${first.hp} / ${def.hp}`);
-      if (!def.building) stat('Speed', def.speed.toFixed(1));
-      stat('Sight', String(def.sight));
-      if (def.building) stat('Footprint', `${def.footprint}×${def.footprint}`);
-      const hp = el('div', 'hpbar', `<i style="width:${hpPct}%"></i>`);
-      const desc = el('div', 'sel-sub', KIND_DESC[first.kind] ?? '');
-      desc.style.maxWidth = '420px';
-      desc.style.fontSize = '12px';
-      desc.style.lineHeight = '1.45';
-      this.selBody.append(hp, stats, desc);
-    } else {
+    if (ents.length > 1) {
       const grid = el('div', 'sel-grid');
       for (const e of ents.slice(0, 36)) {
         const d = ENTITY_DEFS[e.kind];
-        const u = el('div', 'sel-unit', `${ICONS[KIND_ICON[e.kind]]}<span class="hp"><i style="width:${(e.hp / d.hp) * 100}%"></i></span>`);
-        grid.appendChild(u);
+        grid.appendChild(el('div', 'sel-unit', `${ICONS[KIND_ICON[e.kind]]}<span class="hp"><i style="width:${(e.hp / d.hp) * 100}%"></i></span>`));
       }
       this.selBody.appendChild(grid);
+      return;
+    }
+
+    const hpPct = Math.max(0, Math.min(100, (first.hp / def.hp) * 100));
+    const top = el('div', 'sel-row');
+    top.appendChild(el('div', 'hpbar', `<i style="width:${hpPct}%"></i>`));
+    this.selBody.appendChild(top);
+    const stats = el('div', 'stats');
+    const stat = (label: string, value: string) => {
+      const w = el('div');
+      w.append(el('div', 'label', label), el('div', 'num', value));
+      stats.appendChild(w);
+    };
+    stat('Hit points', `${first.hp} / ${def.hp}`);
+    if (def.building && first.build < 1000) stat('Built', `${Math.floor(first.build / 10)}%`);
+    if (def.gather && first.build >= 1000) {
+      stat('Workers', `${first.aux} / ${def.gather.slots}`);
+      stat(RESOURCE_LABEL[def.gather.resource], `+${first.aux * def.gather.rate}/min`);
+    }
+    if (!def.building) stat('Speed', def.speed.toFixed(1));
+    if (!def.building && first.task) stat('Task', first.task === 1 ? 'Building' : 'Gathering');
+    stat('Sight', String(def.sight));
+    this.selBody.appendChild(stats);
+
+    if (def.building && first.build < 1000) {
+      const pb = el('div', 'progress', `<i style="width:${first.build / 10}%"></i>`);
+      this.selBody.appendChild(pb);
+    }
+
+    if (queue && queue.kinds.length) {
+      const row = el('div', 'queue');
+      queue.kinds.forEach((k, i) => {
+        const item = el('button', 'q-item', `${ICONS[KIND_ICON[k]]}${i === 0 ? `<span class="q-bar"><i style="width:${queue.progress / 10}%"></i></span>` : ''}`);
+        item.addEventListener('click', () => this.onCancelTrain(queue.building, i));
+        this.attachTooltip(item, () => ({ title: `${ENTITY_DEFS[k].name}`, key: '', desc: 'Click to cancel and refund.' }));
+        row.appendChild(item);
+      });
+      this.selBody.appendChild(row);
+    } else {
+      const desc = el('div', 'sel-desc', def.desc);
+      this.selBody.appendChild(desc);
     }
   }
 
   setCommands(buttons: CommandButton[], armed?: string) {
+    const key = buttons.map((b) => `${b.id}:${b.enabled}:${b.badge ?? ''}`).join('|') + '#' + (armed ?? '');
     this.buttons = buttons;
+    if (key === this.lastCmdKey) return;
+    this.lastCmdKey = key;
     this.cmdGrid.innerHTML = '';
-    for (const key of GRID_KEYS) {
-      const b = buttons.find((x) => x.key === key);
+    for (const gk of GRID_KEYS) {
+      const b = buttons.find((x) => x.key === gk);
       const btn = el('button', 'cmd' + (b ? '' : ' empty') + (b && armed === b.id ? ' armed' : ''));
       if (b) {
-        btn.innerHTML = `<kbd>${key}</kbd>${ICONS[b.icon]}`;
+        btn.dataset.id = b.id;
+        btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;
         btn.disabled = !b.enabled;
         btn.addEventListener('click', () => b.enabled && this.onCommand(b.id));
-        this.attachTooltip(btn, () => ({ title: b.title, key, desc: b.enabled ? b.desc : `${b.desc} Unlocks in a later milestone.` }));
+        this.attachTooltip(btn, () => ({ title: b.title, key: gk, desc: b.desc, cost: b.cost, time: b.time }));
       }
       this.cmdGrid.appendChild(btn);
+    }
+    this.refreshAffordability();
+  }
+
+  private refreshAffordability() {
+    if (!this.econ) return;
+    for (const b of this.buttons) {
+      if (!b.cost) continue;
+      const btn = this.cmdGrid.querySelector<HTMLElement>(`[data-id="${b.id}"]`);
+      if (!btn) continue;
+      const short = !canAfford(this.econ.res, b.cost);
+      if (short !== btn.classList.contains('short')) btn.classList.toggle('short', short);
     }
   }
 
@@ -214,8 +300,18 @@ export class Hud {
     return true;
   }
 
+  /** Placement feedback next to the cursor. */
+  placeHint(text: string | null, x = 0, y = 0, ok = true) {
+    if (!text) { this.hint.classList.remove('show'); return; }
+    if (this.hint.textContent !== text) this.hint.textContent = text;
+    this.hint.classList.toggle('bad', !ok);
+    this.hint.style.left = `${x + 18}px`;
+    this.hint.style.top = `${y + 14}px`;
+    this.hint.classList.add('show');
+  }
+
   feed(text: string, level: 'info' | 'warn' | 'danger' = 'info', onClick?: () => void) {
-    const item = el('div', 'feed-item' + (level === 'info' ? '' : ` ${level}`), `${ICONS[level === 'info' ? 'alert' : 'alert']}<span></span>`);
+    const item = el('div', 'feed-item' + (level === 'info' ? '' : ` ${level}`), `${ICONS.alert}<span></span>`);
     item.querySelector('span')!.textContent = text;
     if (onClick) item.addEventListener('click', onClick);
     this.feedEl.prepend(item);
@@ -224,25 +320,36 @@ export class Hud {
     setTimeout(() => item.remove(), 7500);
   }
 
-  private attachTooltip(target: HTMLElement, content: () => { title: string; key: string; desc: string }) {
+  private renderTooltip() {
+    const c = this.ttContent!();
+    const target = this.ttTarget!;
+    const meta = [
+      c.cost && Object.keys(c.cost).length ? `<div class="tt-cost">${costHtml(c.cost, this.econ?.res)}${c.time ? `<span class="cost">${ICONS.clock}<span class="num">${c.time}s</span></span>` : ''}</div>` : '',
+    ].join('');
+    this.tooltip.innerHTML = `<div class="tt-head"><span class="tt-title"></span>${c.key ? `<kbd class="label">${c.key}</kbd>` : ''}</div>${meta}<div class="tt-desc"></div>`;
+    this.tooltip.querySelector('.tt-title')!.textContent = c.title;
+    this.tooltip.querySelector('.tt-desc')!.textContent = c.desc;
+    const r = target.getBoundingClientRect();
+    const tw = 260;
+    const left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left));
+    this.tooltip.style.left = `${left}px`;
+    const th = this.tooltip.offsetHeight;
+    this.tooltip.style.top = r.top > window.innerHeight / 2 ? `${r.top - th - 6}px` : `${r.bottom + 6}px`;
+  }
+
+  private attachTooltip(target: HTMLElement, content: () => { title: string; key: string; desc: string; cost?: Cost; time?: number }) {
     target.addEventListener('mouseenter', () => {
       clearTimeout(this.ttTimer);
       this.ttTimer = window.setTimeout(() => {
-        const c = content();
-        this.tooltip.innerHTML = `<div class="tt-head"><span class="tt-title"></span>${c.key ? `<kbd class="label">${c.key}</kbd>` : ''}</div><div class="tt-desc"></div>`;
-        this.tooltip.querySelector('.tt-title')!.textContent = c.title;
-        this.tooltip.querySelector('.tt-desc')!.textContent = c.desc;
-        const r = target.getBoundingClientRect();
-        const tw = 260;
-        let left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left));
-        this.tooltip.style.left = `${left}px`;
+        this.ttTarget = target;
+        this.ttContent = content;
         this.tooltip.classList.add('show');
-        const th = this.tooltip.offsetHeight;
-        this.tooltip.style.top = r.top > window.innerHeight / 2 ? `${r.top - th - 6}px` : `${r.bottom + 6}px`;
+        this.renderTooltip();
       }, 300);
     });
     target.addEventListener('mouseleave', () => {
       clearTimeout(this.ttTimer);
+      this.ttTarget = null;
       this.tooltip.classList.remove('show');
     });
   }
@@ -250,8 +357,8 @@ export class Hud {
 
 function resourceHint(r: ResourceId): string {
   switch (r) {
-    case 'food': return 'Farms around your cities. Never runs out; the gather rate is capped by Commerce research.';
-    case 'timber': return 'Woodcutters at forests. Used for buildings and ships.';
+    case 'food': return 'Farms around your cities. Never runs out.';
+    case 'timber': return "Woodcutter's camps at forests. Used for buildings and ships.";
     case 'metal': return 'Mines on ore deposits. Used for soldiers and armor.';
     case 'wealth': return 'Markets, caravans and rare resources. Used for advanced units and research.';
     case 'knowledge': return 'Scholars at libraries and universities. Used for research and age advances.';

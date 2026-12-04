@@ -235,3 +235,53 @@ html, body {
   font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--overlay1);
   font-variant-numeric: tabular-nums; text-align: right; line-height: 1.5;
 }
+
+/* ---------- economy (milestone 3) ---------- */
+.res .rate { color: var(--green); }
+.res.capped .rate { color: var(--peach); }
+.sel-row { display: flex; align-items: center; gap: 12px; }
+.sel-row .hpbar { flex: 1; }
+.sel-desc { color: var(--subtext0); font-size: 12px; line-height: 1.45; max-width: 440px; }
+.progress { height: 4px; background: var(--surface0); max-width: 320px; }
+.progress i { display: block; height: 100%; background: var(--peach); transition: width var(--t-med) var(--ease); }
+
+.queue { display: flex; gap: 4px; flex-wrap: wrap; }
+.q-item {
+  appearance: none; position: relative; width: 40px; height: 40px; padding: 0; cursor: pointer;
+  display: grid; place-items: center;
+  background: var(--base); border: var(--hair); border-radius: var(--radius); color: var(--subtext1);
+  transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
+}
+.q-item svg { width: 22px; height: 22px; }
+.q-item:hover { border-color: var(--red); color: var(--red); }
+.q-item .q-bar { position: absolute; left: 3px; right: 3px; bottom: 3px; height: 3px; background: var(--surface0); }
+.q-item .q-bar i { display: block; height: 100%; background: var(--peach); }
+.q-item:first-child { border-color: var(--surface1); }
+
+.cmd .badge {
+  position: absolute; right: 3px; bottom: 2px; font-size: 11px; color: var(--peach);
+}
+.cmd.short svg { opacity: 0.45; }
+.cmd.short::after {
+  content: ''; position: absolute; left: 4px; right: 4px; bottom: 3px; height: 2px; background: var(--red); opacity: 0.8;
+}
+
+.tt-cost { display: flex; flex-wrap: wrap; gap: 4px 12px; margin-top: 8px; }
+.cost { display: inline-flex; align-items: center; gap: 4px; color: var(--text); }
+.cost svg { width: 14px; height: 14px; }
+.cost .num { font-size: var(--fs-sm); }
+.cost[data-r='food'] svg { color: var(--res-food); }
+.cost[data-r='timber'] svg { color: var(--res-timber); }
+.cost[data-r='metal'] svg { color: var(--res-metal); }
+.cost[data-r='wealth'] svg { color: var(--res-wealth); }
+.cost[data-r='knowledge'] svg { color: var(--res-knowledge); }
+.cost.short .num { color: var(--red); }
+
+.place-hint {
+  position: fixed; z-index: 20; pointer-events: none;
+  font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.02em;
+  color: var(--green); background: var(--mantle); border: var(--hair); border-left: 2px solid var(--green);
+  border-radius: var(--radius); padding: 3px 8px; opacity: 0; transition: opacity var(--t-fast) var(--ease);
+}
+.place-hint.show { opacity: 1; }
+.place-hint.bad { color: var(--red); border-left-color: var(--red); }

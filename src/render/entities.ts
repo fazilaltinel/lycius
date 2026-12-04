@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { EntityKind } from '../data/entities';
+import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { PLAYER_COLORS } from '../data/players';
 import { MapData } from '../sim/mapgen';
 import { FP } from '../sim/fixed';
@@ -22,6 +22,15 @@ export interface RenderEnt {
   heading: number;
   /** Visible to the local player this frame. */
   seen: boolean;
+  /** Construction progress ‰ (1000 = finished). */
+  build: number;
+  task: number;
+  working: boolean;
+  /** Workers (buildings) or task target (units). */
+  aux: number;
+  /** Raw fixed-point position. */
+  fx: number;
+  fy: number;
 }
 
 function part(geo: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
@@ -112,6 +121,51 @@ function cityModel(parent: THREE.Object3D) {
   return new InstancedModel(mergeGeometries(neutral)!, teamGeo, parent);
 }
 
+/** Farm: tilled 3×3 field with crop rows and a small hut (team roof). */
+function farmModel(parent: THREE.Object3D) {
+  const neutral: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  neutral.push(part(new THREE.BoxGeometry(2.9, 0.08, 2.9).translate(0, 0.04, 0), '#7a5c3e'));
+  for (let i = 0; i < 6; i++) {
+    const z = -1.15 + i * 0.4;
+    neutral.push(part(new THREE.BoxGeometry(2.0, 0.16, 0.16).translate(-0.3, 0.12, z), i % 2 ? '#c9b458' : '#a7b84f'));
+  }
+  neutral.push(part(new THREE.BoxGeometry(0.5, 0.4, 0.5).translate(1.1, 0.2, -1.05), '#9b7a58'));
+  team.push(new THREE.ConeGeometry(0.42, 0.34, 4).rotateY(Math.PI / 4).translate(1.1, 0.57, -1.05));
+  // fence posts on the corners
+  for (const [fx, fz] of [[-1.42, -1.42], [1.42, 1.42], [-1.42, 1.42]]) {
+    neutral.push(part(new THREE.BoxGeometry(0.07, 0.3, 0.07).translate(fx, 0.15, fz), '#6b4f3a'));
+  }
+  const teamGeo = mergeGeometries(team.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+  return new InstancedModel(mergeGeometries(neutral)!, teamGeo, parent);
+}
+
+/** Woodcutter's camp: hut, log pile and chopping block. */
+function woodCampModel(parent: THREE.Object3D) {
+  const neutral: THREE.BufferGeometry[] = [];
+  neutral.push(part(new THREE.BoxGeometry(0.9, 0.6, 0.8).translate(-0.3, 0.3, -0.2), '#8a6a4a'));
+  for (let i = 0; i < 3; i++) {
+    neutral.push(part(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 6).rotateZ(Math.PI / 2).translate(0.35, 0.11 + (i === 2 ? 0.19 : 0), 0.45 + (i === 2 ? 0 : i * 0.22 - 0.11)), '#a07a52'));
+  }
+  neutral.push(part(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 7).translate(0.55, 0.11, -0.45), '#7a5a3f'));
+  const roof = new THREE.ConeGeometry(0.72, 0.45, 4).rotateY(Math.PI / 4).translate(-0.3, 0.82, -0.2);
+  return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
+}
+
+/** Mine: rocky mound with a timbered entrance and a shed (team roof). */
+function mineModel(parent: THREE.Object3D) {
+  const neutral: THREE.BufferGeometry[] = [];
+  neutral.push(part(new THREE.DodecahedronGeometry(0.85, 0).scale(1, 0.6, 1).translate(-0.15, 0.25, -0.2), '#7d7a78'));
+  neutral.push(part(new THREE.BoxGeometry(0.42, 0.42, 0.1).translate(-0.15, 0.25, 0.42), '#2a2520'));
+  neutral.push(part(new THREE.BoxGeometry(0.07, 0.5, 0.07).translate(-0.4, 0.25, 0.48), '#6b4f3a'));
+  neutral.push(part(new THREE.BoxGeometry(0.07, 0.5, 0.07).translate(0.1, 0.25, 0.48), '#6b4f3a'));
+  neutral.push(part(new THREE.BoxGeometry(0.6, 0.08, 0.1).translate(-0.15, 0.52, 0.48), '#6b4f3a'));
+  neutral.push(part(new THREE.BoxGeometry(0.5, 0.4, 0.45).translate(0.62, 0.2, 0.35), '#9b7a58'));
+  neutral.push(part(new THREE.BoxGeometry(0.3, 0.16, 0.2).translate(0.15, 0.1, 0.8), '#5d4330'));
+  const roof = new THREE.ConeGeometry(0.42, 0.3, 4).rotateY(Math.PI / 4).translate(0.62, 0.55, 0.35);
+  return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
+}
+
 export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
@@ -120,6 +174,7 @@ export class EntityRenderer {
   private bigRings: THREE.InstancedMesh;
   private lastSnapTime = 0;
   private colors = PLAYER_COLORS.map((c) => new THREE.Color(c.hex));
+  private scaffold = new THREE.Color('#9b8f7a');
   selected = new Set<number>();
 
   /** The local player; other players' units are hidden outside your vision. */
@@ -130,6 +185,9 @@ export class EntityRenderer {
       [EntityKind.City]: cityModel(this.group),
       [EntityKind.Citizen]: citizenModel(this.group),
       [EntityKind.Scout]: scoutModel(this.group),
+      [EntityKind.Farm]: farmModel(this.group),
+      [EntityKind.WoodCamp]: woodCampModel(this.group),
+      [EntityKind.Mine]: mineModel(this.group),
     };
     const ringGeo = new THREE.RingGeometry(0.34, 0.42, 24).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(
@@ -161,7 +219,10 @@ export class EntityRenderer {
       seen.add(id);
       let e = this.ents.get(id);
       if (!e) {
-        e = { id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false };
+        e = {
+          id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
+          build: 0, task: 0, working: false, aux: 0, fx: 0, fy: 0,
+        };
         this.ents.set(id, e);
       } else {
         e.px = e.rx; e.pz = e.rz;
@@ -170,6 +231,12 @@ export class EntityRenderer {
         e.owner = buf[o + 2];
         if (Math.abs(x - e.px) + Math.abs(z - e.pz) > 1e-3) e.heading = Math.atan2(x - e.px, z - e.pz);
       }
+      e.fx = buf[o + 3];
+      e.fy = buf[o + 4];
+      e.build = buf[o + 6];
+      e.task = buf[o + 7] & 3;
+      e.working = (buf[o + 7] & 4) !== 0;
+      e.aux = buf[o + 8];
     }
     for (const id of this.ents.keys()) if (!seen.has(id)) { this.ents.delete(id); this.selected.delete(id); }
     this.lastSnapTime = now;
@@ -183,6 +250,7 @@ export class EntityRenderer {
     const up = new THREE.Vector3(0, 1, 0);
     const v = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
+    const scl = new THREE.Vector3();
     let r = 0;
     let br = 0;
     for (const e of this.ents.values()) {
@@ -190,13 +258,31 @@ export class EntityRenderer {
       e.rz = e.pz + (e.z - e.pz) * a;
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
       if (!e.seen) { this.selected.delete(e.id); continue; }
-      const y = sampleHeight(this.map, e.rx, e.rz);
-      q.setFromAxisAngle(up, e.heading);
-      mat.compose(v.set(e.rx, y, e.rz), q, one);
-      this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+      const def = ENTITY_DEFS[e.kind];
+      let y: number;
+      if (def.building) {
+        // Sit on the lowest corner so buildings never float on slopes.
+        const h = def.footprint / 2;
+        y = Math.min(
+          sampleHeight(this.map, e.rx - h, e.rz - h), sampleHeight(this.map, e.rx + h, e.rz - h),
+          sampleHeight(this.map, e.rx - h, e.rz + h), sampleHeight(this.map, e.rx + h, e.rz + h),
+          sampleHeight(this.map, e.rx, e.rz),
+        );
+        q.identity();
+        const k = e.build >= 1000 ? 1 : 0.12 + 0.88 * (e.build / 1000);
+        mat.compose(v.set(e.rx, y, e.rz), q, scl.set(1, k, 1));
+        this.models[e.kind]?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
+      } else {
+        y = sampleHeight(this.map, e.rx, e.rz);
+        // Working citizens bob gently so the economy looks alive.
+        const bob = e.working ? Math.abs(Math.sin(now / 180 + e.id)) * 0.06 : 0;
+        q.setFromAxisAngle(up, e.heading);
+        mat.compose(v.set(e.rx, y + bob, e.rz), q, one);
+        this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+      }
       if (this.selected.has(e.id)) {
         // Rings keep a thin, constant stroke: scale the radius, not the band.
-        const s = e.kind === EntityKind.City ? 8.5 : 1;
+        const s = def.building ? (def.footprint * 0.62 + 0.5) / 0.4 : 1;
         mat.compose(v.set(e.rx, y + 0.05, e.rz), q.identity(), new THREE.Vector3(s, 1, s));
         if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
         this.rings.setMatrixAt(r++, mat);

@@ -2,7 +2,14 @@
 // queue is local; in multiplayer the same commands travel over lockstep.
 export type Command =
   | { type: 'move'; ids: number[]; x: number; y: number; queue?: boolean }
-  | { type: 'stop'; ids: number[] };
+  | { type: 'stop'; ids: number[] }
+  /** Place a building and send citizens to construct it. */
+  | { type: 'build'; ids: number[]; kind: number; x: number; y: number }
+  /** Build, repair or gather at one of your buildings. */
+  | { type: 'work'; ids: number[]; target: number }
+  | { type: 'train'; building: number; kind: number; count: number }
+  | { type: 'cancelTrain'; building: number; index: number }
+  | { type: 'rally'; building: number; x: number; y: number };
 
 export interface StampedCommand {
   tick: number;
