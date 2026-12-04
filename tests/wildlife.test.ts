@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EntityKind } from '../src/data/entities';
-import { HUNTERS_PER_ANIMAL } from '../src/data/animals';
+import { ANIMALS, HUNTERS_PER_ANIMAL } from '../src/data/animals';
 import { FP } from '../src/sim/fixed';
 import { World } from '../src/sim/world';
 
@@ -37,15 +37,17 @@ describe('wildlife', () => {
     for (const x of a.wild.animals) expect(Math.abs(x.x - x.hx)).toBeLessThanOrEqual(4 * FP);
   });
 
-  it('hunters bring in food until the animal is used up', () => {
+  it('a hunted animal pays all its food at once, outside the gather rate', () => {
     const w = game();
     const ids = citizens(w, 0).slice(0, HUNTERS_PER_ANIMAL + 1);
     w.step([{ tick: 0, player: 0, cmd: { type: 'hunt', ids, animal: 0 } }]);
     // One too many for this animal: the last goes to another in the herd (or stays put).
     const food0 = w.players[0].res.food;
-    for (let t = 0; t < 6000 && w.wild.animals[0].alive; t++) w.step([]);
+    let seenRate = 0;
+    for (let t = 0; t < 6000 && w.wild.animals[0].alive; t++) { w.step([]); seenRate = Math.max(seenRate, w.players[0].rawRates.food); }
     expect(w.wild.animals[0].alive).toBe(false);
-    expect(w.players[0].res.food).toBeGreaterThan(food0 + 200);
+    expect(w.players[0].res.food).toBe(food0 + ANIMALS[w.wild.animals[0].kind].food);
+    expect(seenRate).toBe(0);
   });
 
   it('the AI hunts herds it can see near its cities', () => {

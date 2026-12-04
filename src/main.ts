@@ -1,5 +1,6 @@
 import '@fontsource/inter/400.css';
 import { FX } from './data/palette';
+import { AnimalKind, ANIMALS } from './data/animals';
 import '@fontsource/inter/600.css';
 import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
@@ -242,6 +243,9 @@ function handleEvent(ev: SimEvent) {
       hud!.feed(ev.owner === LOCAL ? `${d.name} completed` : `A rival has completed the ${d.name}`, ev.owner === LOCAL ? 'info' : 'warn', () => s.camera.lookAt(ev.x / FP, ev.y / FP + 4));
       break;
     }
+    case 'hunted':
+      if (ev.owner === LOCAL) hud!.feed(`${ANIMALS[ev.kind as AnimalKind].name}: +${ev.food} food`, 'info', () => s.camera.lookAt(ev.x / FP, ev.y / FP + 4));
+      break;
     case 'armageddon':
       if (!gameOver) {
         gameOver = true;

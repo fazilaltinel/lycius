@@ -15,8 +15,8 @@ import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from '.
 import { Territory } from './territory';
 import { AiPlayer } from '../ai/ai';
 import { computeMods, Mods } from '../data/bonuses';
-import { Wildlife, FOOD_SCALE } from './wildlife';
-import { HUNT_RATE, HUNTERS_PER_ANIMAL } from '../data/animals';
+import { Wildlife } from './wildlife';
+import { ANIMALS, HUNTERS_PER_ANIMAL } from '../data/animals';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -125,7 +125,8 @@ export type SimEvent =
   | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number }
   | { t: 'nuke'; owner: number; x: number; y: number }
   | { t: 'armageddon' }
-  | { t: 'wonder'; owner: number; kind: number; x: number; y: number };
+  | { t: 'wonder'; owner: number; kind: number; x: number; y: number }
+  | { t: 'hunted'; owner: number; kind: number; food: number; x: number; y: number };
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
@@ -1197,7 +1198,7 @@ export class World {
     else this.clearTask(id);
   }
 
-  /** Working hunters take food from their animals (subject to the food cap like any gathering). */
+  /** Working hunters wear their animal down; when it falls its owner gets all its food at once. */
   private huntingSystem(): void {
     const e = this.ents;
     const w = this.wild.animals;
@@ -1207,11 +1208,14 @@ export class World {
       const a = w[e.target[id]];
       if (!a || !a.alive || a.hunters >= HUNTERS_PER_ANIMAL) continue;
       a.hunters++;
-      this.players[e.owner[id]].rawRates.food += HUNT_RATE;
-      a.food -= HUNT_RATE * (FOOD_SCALE / 600);
-      if (a.food <= 0) { a.food = 0; a.alive = false; }
+      if (--a.life > 0) continue;
+      a.alive = false;
+      const food = ANIMALS[a.kind].food;
+      this.players[e.owner[id]].res.food += food;
+      this.events.push({ t: 'hunted', owner: e.owner[id], kind: a.kind, food, x: a.x, y: a.y });
     }
   }
+
 
   private productionSystem(): void {
     const e = this.ents;

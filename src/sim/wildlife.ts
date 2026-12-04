@@ -5,8 +5,6 @@ import { PassGrid } from './grid';
 import { MapData } from './mapgen';
 import { Rng } from './rng';
 
-/** Food is stored in these sub-units (rate per minute × ticks per minute). */
-export const FOOD_SCALE = 600;
 const TICK_HZ = 10;
 /** How far an animal strays from its herd's home (tiles). */
 const ROAM = 3;
@@ -21,8 +19,8 @@ export interface Animal {
   tx: number; ty: number;
   /** Ticks to stand still before the next stroll. */
   wait: number;
-  /** Food left × FOOD_SCALE. */
-  food: number;
+  /** Hunter-ticks of work left before it is brought down. */
+  life: number;
   /** Hunters working it this tick (set by the world). */
   hunters: number;
 }
@@ -69,7 +67,7 @@ export class Wildlife {
         const x = ax * FP + FP / 2, y = ay * FP + FP / 2;
         this.animals.push({
           kind, alive: true, x, y, hx: tx * FP + FP / 2, hy: ty * FP + FP / 2, tx: x, ty: y,
-          wait: this.rng.int(60), food: ANIMALS[kind].food * FOOD_SCALE, hunters: 0,
+          wait: this.rng.int(60), life: ANIMALS[kind].toughness, hunters: 0,
         });
       }
     }
@@ -110,11 +108,11 @@ export class Wildlife {
   }
 
   mixInto(mix: (v: number) => void) {
-    for (const a of this.animals) { mix(a.alive ? 1 : 0); mix(a.x); mix(a.y); mix(a.food); mix(a.wait); }
+    for (const a of this.animals) { mix(a.alive ? 1 : 0); mix(a.x); mix(a.y); mix(a.life); mix(a.wait); }
     for (const v of this.rng.getState()) mix(v);
   }
 
-  /** Render snapshot: [index, kind, x, y, food‰, hunters] per live animal. */
+  /** Render snapshot: [index, kind, x, y, life‰, hunters] per live animal. */
   pack(): Int32Array {
     const live = this.animals.filter((a) => a.alive).length;
     const out = new Int32Array(live * 6);
@@ -122,7 +120,7 @@ export class Wildlife {
     this.animals.forEach((a, i) => {
       if (!a.alive) return;
       out[o++] = i; out[o++] = a.kind; out[o++] = a.x; out[o++] = a.y;
-      out[o++] = Math.floor((a.food * 1000) / (ANIMALS[a.kind].food * FOOD_SCALE));
+      out[o++] = Math.floor((a.life * 1000) / ANIMALS[a.kind].toughness);
       out[o++] = a.hunters;
     });
     return out;
