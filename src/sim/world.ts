@@ -171,6 +171,13 @@ export class Entities {
   hidden = new Uint8Array(MAX_ENTITIES);
   /** Transport carrying this unit, or the transport this unit is walking to board. */
   carrier = new Int32Array(MAX_ENTITIES);
+  // --- aircraft
+  /** Fuel left, in ticks (planes only). */
+  fuel = new Int32Array(MAX_ENTITIES);
+  /** 1 while parked at an airbase (safe, refuelling). */
+  landed = new Uint8Array(MAX_ENTITIES);
+  /** 1 while flying home to refuel. */
+  returning = new Uint8Array(MAX_ENTITIES);
   /** Current steering waypoint (progress is measured against it, not the final goal). */
   wpx = new Int32Array(MAX_ENTITIES);
   wpy = new Int32Array(MAX_ENTITIES);
@@ -216,6 +223,9 @@ export class Entities {
     this.attacking[id] = 0;
     this.hidden[id] = 0;
     this.carrier[id] = -1;
+    this.fuel[id] = Math.round((def.fuel ?? 0) * TICK_HZ);
+    this.landed[id] = 0;
+    this.returning[id] = 0;
     return id;
   }
 
@@ -307,7 +317,7 @@ export class World {
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
       defeated: false,
       stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
-      tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar, naval: EntityKind.Galley },
+      tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar, naval: EntityKind.Galley, fighter: EntityKind.Biplane, bomber: EntityKind.Bomber, heli: EntityKind.Gunship, antiair: EntityKind.AAGun },
     }));
     this.map.starts.forEach((s, pid) => {
       // Even footprint: anchor on a tile corner so the model centers on its footprint.
@@ -328,10 +338,20 @@ export class World {
           if (best !== null) pl.tiers[line] = best;
         }
       }
-      const lines: UnitLine[] = pl.age >= 5 ? ['heavy', 'ranged', 'armor', 'siege'] : pl.age >= 1 ? ['heavy', 'ranged', 'cavalry', 'siege'] : ['heavy', 'ranged', 'cavalry'];
+      const lines: UnitLine[] = pl.age >= 6 ? ['heavy', 'ranged', 'armor', 'siege', 'antiair', 'heli', 'fighter', 'bomber']
+        : pl.age >= 5 ? ['heavy', 'ranged', 'armor', 'siege', 'antiair', 'fighter', 'bomber']
+        : pl.age >= 1 ? ['heavy', 'ranged', 'cavalry', 'siege'] : ['heavy', 'ranged', 'cavalry'];
       const army = lines.map((l) => pl.tiers[l]);
+      // Planes need somewhere to park.
+      let base = -1;
+      if ((setup.devArmy ?? 0) > 0 && pl.age >= 5) {
+        const f = this.grid.nearestFree(s.x + 8, s.y - 9);
+        if (f) base = this.spawnAt(EntityKind.Airbase, pid, f[0] * FP + FP / 2, f[1] * FP + FP / 2, true);
+      }
       for (let k = 0; k < (setup.devArmy ?? 0) * army.length; k++) {
-        this.spawnAt(army[k % army.length], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
+        const u = this.spawnAt(army[k % army.length], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
+        const d = ENTITY_DEFS[army[k % army.length]];
+        if (d.air && !d.heli && base >= 0) this.park(u, base);
       }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);
@@ -361,7 +381,7 @@ export class World {
   spawnAt(kind: EntityKind, owner: number, x: number, y: number, built = true): number {
     const def = ENTITY_DEFS[kind];
     const g = def.naval ? this.waterGrid : this.grid;
-    if (!def.building && g.blockedFp(x, y)) {
+    if (!def.building && !def.air && g.blockedFp(x, y)) {
       const f = g.nearestFree(Math.floor(x / FP), Math.floor(y / FP));
       if (f) { x = f[0] * FP + FP / 2; y = f[1] * FP + FP / 2; }
     }
@@ -434,6 +454,7 @@ export class World {
     this.combatSystem();
     this.projectileSystem();
     this.moveSystem();
+    this.airSystem();
     this.separationSystem();
     this.productionSystem();
     this.trainingSystem();
@@ -454,7 +475,8 @@ export class World {
         const all = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
         for (const id of all) { this.leaveBoarding(id); if (this.unloadAt.has(id)) this.unloadAt.delete(id); }
         // Ships and land units form up separately on their own grids.
-        for (const ids of [all.filter((i) => !ENTITY_DEFS[e.kind[i]].naval), all.filter((i) => ENTITY_DEFS[e.kind[i]].naval)]) {
+        this.takeOff(all);
+        for (const ids of this.domains(all)) {
         if (!ids.length) continue;
         const slots = this.formationSlots(ids, cmd.x, cmd.y);
         for (const id of ids) {
@@ -480,6 +502,18 @@ export class World {
       }
       case 'stop':
         for (const id of cmd.ids.filter(owned)) {
+          const ad = ENTITY_DEFS[e.kind[id]];
+          if (ad.air && !ad.heli && !e.landed[id]) {
+            // Stop sends planes home to land.
+            const base = this.nearestAirbase(id);
+            if (base >= 0) {
+              e.returning[id] = 1;
+              e.attackTarget[id] = -1;
+              e.order[id] = Order.Move;
+              this.startMove([id], [{ x: e.x[base], y: e.y[base] }]);
+              continue;
+            }
+          }
           this.clearTask(id);
           this.halt(id);
           e.order[id] = Order.None;
@@ -492,6 +526,7 @@ export class World {
         const t = cmd.target;
         if (!(t >= 0 && t < e.count && e.alive[t] && this.isEnemy(c.player, e.owner[t]))) return;
         const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].attack && this.canHit(id, t)).sort((a, b) => a - b);
+        this.takeOff(ids);
         for (const id of ids) {
           this.leaveBoarding(id);
           this.clearTask(id);
@@ -505,7 +540,8 @@ export class World {
       case 'attackMove': {
         const all = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
         for (const id of all) this.leaveBoarding(id);
-        for (const ids of [all.filter((i) => !ENTITY_DEFS[e.kind[i]].naval), all.filter((i) => ENTITY_DEFS[e.kind[i]].naval)]) {
+        this.takeOff(all);
+        for (const ids of this.domains(all)) {
         if (!ids.length) continue;
         const slots = this.formationSlots(ids, cmd.x, cmd.y);
         ids.forEach((id, i) => {
@@ -524,7 +560,7 @@ export class World {
       case 'board': {
         const t = cmd.transport;
         if (!(t >= 0 && t < e.count && e.alive[t] && e.owner[t] === c.player && ENTITY_DEFS[e.kind[t]].capacity)) return;
-        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => !ENTITY_DEFS[e.kind[id]].naval && !e.hidden[id]).sort((a, b) => a - b);
+        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => !ENTITY_DEFS[e.kind[id]].naval && !ENTITY_DEFS[e.kind[id]].air && !e.hidden[id]).sort((a, b) => a - b);
         for (const id of ids) {
           this.clearTask(id);
           this.orders.delete(id);
@@ -643,7 +679,7 @@ export class World {
     const n = ids.length;
     const cols = Math.max(1, Math.ceil(isqrt(n * 100) / 10));
     const grid = this.gridOf(ids[0]);
-    const spacing = Math.round(FP * (ENTITY_DEFS[e.kind[ids[0]]].naval ? 1.6 : 0.9));
+    const spacing = Math.round(FP * (ENTITY_DEFS[e.kind[ids[0]]].naval ? 1.6 : ENTITY_DEFS[e.kind[ids[0]]].air ? 1.2 : 0.9));
     const slots: Waypoint[] = [];
     for (let i = 0; i < n; i++) {
       const col = i % cols;
@@ -651,7 +687,7 @@ export class World {
       const rowsTotal = Math.ceil(n / cols);
       let sx = x + (col * 2 - (cols - 1)) * (spacing >> 1);
       let sy = y + (row * 2 - (rowsTotal - 1)) * (spacing >> 1);
-      if (grid.blockedFp(sx, sy)) {
+      if (!ENTITY_DEFS[e.kind[ids[0]]].air && grid.blockedFp(sx, sy)) {
         const f = grid.nearestFree(Math.floor(sx / FP), Math.floor(sy / FP));
         if (f) { sx = f[0] * FP + FP / 2; sy = f[1] * FP + FP / 2; }
       }
@@ -668,7 +704,8 @@ export class World {
   private startMove(ids: number[], slots: Waypoint[]): void {
     const e = this.ents;
     let flow: FlowField | null = null;
-    if (ids.length >= FLOW_GROUP_MIN) {
+    const flying = ENTITY_DEFS[e.kind[ids[0]]].air;
+    if (ids.length >= FLOW_GROUP_MIN && !flying) {
       // Group center target tile; shared field.
       let cx = 0, cy = 0;
       for (const s of slots) { cx += s.x; cy += s.y; }
@@ -688,7 +725,9 @@ export class World {
       e.repaths[id] = 0;
       e.bestDist[id] = 0x7fffffff;
       e.pathIdx[id] = 0;
-      if (flow) {
+      if (flying) {
+        this.paths.set(id, [slots[i].x, slots[i].y]);
+      } else if (flow) {
         flow.refs++;
         this.flows.set(id, flow);
         this.paths.delete(id);
@@ -790,7 +829,9 @@ export class World {
       let nx: number, ny: number;
       if (dist <= sp) { nx = t[0]; ny = t[1]; }
       else { nx = e.x[id] + Math.trunc((dx * sp) / dist); ny = e.y[id] + Math.trunc((dy * sp) / dist); }
-      if (!grid.blockedFp(nx, ny)) { e.x[id] = nx; e.y[id] = ny; }
+      const max = this.map.size * FP - 1;
+      if (ENTITY_DEFS[e.kind[id]].air) { e.x[id] = Math.max(0, Math.min(max, nx)); e.y[id] = Math.max(0, Math.min(max, ny)); }
+      else if (!grid.blockedFp(nx, ny)) { e.x[id] = nx; e.y[id] = ny; }
       else if (!grid.blockedFp(nx, e.y[id])) e.x[id] = nx;
       else if (!grid.blockedFp(e.x[id], ny)) e.y[id] = ny;
 
@@ -833,7 +874,7 @@ export class World {
           const gx = cx + ox, gy = cy + oy;
           if (gx < 0 || gy < 0 || gx >= S || gy >= S) continue;
           for (let j = head[gy * S + gx]; j !== -1; j = this.cellNext[j]) {
-            if (j <= i || !ENTITY_DEFS[e.kind[i]].naval !== !ENTITY_DEFS[e.kind[j]].naval) continue;
+            if (j <= i || !ENTITY_DEFS[e.kind[i]].naval !== !ENTITY_DEFS[e.kind[j]].naval || ENTITY_DEFS[e.kind[i]].air || ENTITY_DEFS[e.kind[j]].air) continue;
             let dx = e.x[j] - e.x[i];
             let dy = e.y[j] - e.y[i];
             const minD = e.radius[i] + e.radius[j];
@@ -1126,9 +1167,11 @@ export class World {
         const spot = this.landingSpot((x0 + x1) >> 1, (y0 + y1) >> 1);
         if (spot) { ex = spot.x; ey = spot.y; }
       }
+      if (ENTITY_DEFS[kind].air && !ENTITY_DEFS[kind].heli) { ex = e.x[b]; ey = e.y[b]; }
       const u = this.spawnAt(kind, e.owner[b], ex, ey);
+      if (ENTITY_DEFS[kind].air && !ENTITY_DEFS[kind].heli) this.park(u, b);
       this.players[e.owner[b]].stats.unitsTrained++;
-      if (e.hasRally[b]) {
+      if (e.hasRally[b] && !e.landed[u]) {
         // Rally onto one of your gather buildings puts the new citizen to work.
         const rb = this.buildingAt(e.rallyX[b], e.rallyY[b], e.owner[b]);
         if (rb >= 0 && ENTITY_DEFS[kind].builder) this.assignTask(u, rb);
@@ -1146,6 +1189,101 @@ export class World {
       if (x >= x0 && x < x1 && y >= y0 && y < y1) return i;
     }
     return -1;
+  }
+
+  // ------------------------------------------------------------------ aircraft
+
+  /** Split a selection by how it moves: land, sea, air. */
+  private domains(ids: number[]): number[][] {
+    const e = this.ents;
+    const land: number[] = [], sea: number[] = [], air: number[] = [];
+    for (const id of ids) {
+      const d = ENTITY_DEFS[e.kind[id]];
+      (d.air ? air : d.naval ? sea : land).push(id);
+    }
+    return [land, sea, air];
+  }
+
+  /** Parked planes with enough fuel take off for a new order. */
+  private takeOff(ids: number[]) {
+    const e = this.ents;
+    for (const id of ids) {
+      const d = ENTITY_DEFS[e.kind[id]];
+      if (!d.air || d.heli) continue;
+      e.returning[id] = 0;
+      if (e.landed[id] && e.fuel[id] * 10 >= (d.fuel ?? 0) * TICK_HZ * 3) e.landed[id] = 0;
+    }
+  }
+
+  /** Park a plane on an airbase apron (slots in a ring). */
+  private park(id: number, base: number) {
+    const e = this.ents;
+    let n = 0;
+    for (let i = 0; i < e.count; i++) if (i !== id && e.alive[i] && e.landed[i] && e.owner[i] === e.owner[id] && Math.abs(e.x[i] - e.x[base]) + Math.abs(e.y[i] - e.y[base]) < 4 * FP) n++;
+    const ring = [[0, 2], [1, 2], [-1, 2], [2, 1], [-2, 1], [2, 0], [-2, 0], [2, -1], [-2, -1], [0, -2]];
+    const [ox, oy] = ring[n % ring.length];
+    e.x[id] = e.x[base] + ox * Math.round(FP * 0.9);
+    e.y[id] = e.y[base] + oy * Math.round(FP * 0.9);
+    e.landed[id] = 1;
+    e.returning[id] = 0;
+    e.moving[id] = 0;
+    e.order[id] = Order.None;
+    e.attackTarget[id] = -1;
+    this.paths.delete(id);
+  }
+
+  private nearestAirbase(id: number): number {
+    const e = this.ents;
+    let best = -1, bd = Infinity;
+    for (let b = 0; b < e.count; b++) {
+      if (!e.alive[b] || e.kind[b] !== EntityKind.Airbase || !e.built[b] || e.owner[b] !== e.owner[id]) continue;
+      const dx = (e.x[b] - e.x[id]) / FP, dy = (e.y[b] - e.y[id]) / FP;
+      const d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; best = b; }
+    }
+    return best;
+  }
+
+  /** Fuel, the trip home, landing and refuelling. */
+  private airSystem(): void {
+    const e = this.ents;
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id]) continue;
+      const d = ENTITY_DEFS[e.kind[id]];
+      if (!d.air || d.heli) continue;
+      const full = Math.round((d.fuel ?? 0) * TICK_HZ);
+      if (e.landed[id]) {
+        e.fuel[id] = Math.min(full, e.fuel[id] + Math.max(1, Math.floor(full / 60)));
+        continue;
+      }
+      e.fuel[id]--;
+      const base = this.nearestAirbase(id);
+      if (e.fuel[id] <= 0 && base < 0) { this.kill(id, -1); continue; } // out of fuel with nowhere to land
+      if (e.returning[id]) {
+        if (base < 0) continue;
+        const dx = e.x[base] - e.x[id], dy = e.y[base] - e.y[id];
+        if (dx * dx + dy * dy <= (2 * FP) * (2 * FP) || !e.moving[id]) {
+          if (dx * dx + dy * dy <= (3 * FP) * (3 * FP)) this.park(id, base);
+          else this.startMove([id], [{ x: e.x[base], y: e.y[base] }]);
+        }
+        continue;
+      }
+      // Planes circle over their spot (fighting whatever comes close) until fuel runs low.
+      const needed = base >= 0 ? this.flightTicks(id, base) + 20 : 0;
+      if (base >= 0 && e.fuel[id] <= needed) {
+        e.returning[id] = 1;
+        e.attackTarget[id] = -1;
+        e.order[id] = Order.Move;
+        this.startMove([id], [{ x: e.x[base], y: e.y[base] }]);
+      }
+    }
+  }
+
+  /** Ticks to fly from an aircraft to a building. */
+  private flightTicks(id: number, b: number): number {
+    const e = this.ents;
+    const dx = e.x[b] - e.x[id], dy = e.y[b] - e.y[id];
+    return Math.ceil(isqrt(dx * dx + dy * dy) / Math.max(1, e.speed[id]));
   }
 
   // ------------------------------------------------------------------ transports
@@ -1389,10 +1527,21 @@ export class World {
     return t >= 0 && t < e.count && e.alive[t] === 1 && !e.hidden[t] && this.isEnemy(e.owner[a], e.owner[t]) && this.canHit(a, t);
   }
 
-  /** Melee land units cannot reach ships. */
+  /**
+   * Who can hit whom: melee cannot reach ships; planes are hit only by
+   * anti-air (flak, fighters, SAMs, modern warships); helicopters also by
+   * any ranged unit; parked planes cannot be hit; bombers only hit the ground.
+   */
   canHit(a: number, t: number): boolean {
-    const ad = ENTITY_DEFS[this.ents.kind[a]], td = ENTITY_DEFS[this.ents.kind[t]];
-    return !(td.naval && !ad.naval && (ad.attack?.range ?? 0) < 1);
+    const e = this.ents;
+    const ad = ENTITY_DEFS[e.kind[a]], td = ENTITY_DEFS[e.kind[t]];
+    if (e.landed[t]) return false;
+    const range = ad.attack?.range ?? 0;
+    if (td.air) {
+      if (ad.antiAir) return true;
+      return !!td.heli && range >= 1 && !ad.air && ad.armor !== 'siege';
+    }
+    return !(td.naval && !ad.naval && !ad.air && range < 1);
   }
 
   /**
@@ -1455,7 +1604,7 @@ export class World {
       if (def.building && !e.built[a]) continue;
       if (e.cooldown[a] > 0) e.cooldown[a]--;
       e.attacking[a] = 0;
-      if (e.task[a] !== Task.None || e.carrier[a] >= 0) continue;
+      if (e.task[a] !== Task.None || e.carrier[a] >= 0 || e.landed[a] || e.returning[a]) continue;
 
       let t = e.attackTarget[a];
       if (t >= 0 && !this.validTarget(a, t)) {
@@ -1627,7 +1776,7 @@ export class World {
   private attritionSystem(): void {
     const e = this.ents;
     for (let id = 0; id < e.count; id++) {
-      if (!e.alive[id] || e.radius[id] === 0 || e.hidden[id]) continue;
+      if (!e.alive[id] || e.radius[id] === 0 || e.hidden[id] || ENTITY_DEFS[e.kind[id]].air) continue;
       const o = this.territory.ownerAt(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP));
       if (!this.isEnemy(e.owner[id], o)) continue;
       const pct = ATTRITION_PCT + this.players[o].levels.civic;
@@ -1679,7 +1828,7 @@ export class World {
       mix(i); mix(e.kind[i]); mix(e.owner[i]); mix(e.x[i]); mix(e.y[i]); mix(e.hp[i]); mix(e.moving[i]);
       mix(e.tx[i]); mix(e.ty[i]);
       mix(e.built[i]); mix(e.progress[i]); mix(e.task[i]); mix(e.target[i]); mix(e.slot[i]); mix(e.trainProgress[i]);
-      mix(e.order[i]); mix(e.attackTarget[i]); mix(e.cooldown[i]); mix(e.hidden[i]); mix(e.carrier[i]);
+      mix(e.order[i]); mix(e.attackTarget[i]); mix(e.cooldown[i]); mix(e.hidden[i]); mix(e.carrier[i]); mix(e.fuel[i]); mix(e.landed[i]); mix(e.returning[i]);
     }
     for (const p of this.players) {
       mix(p.age);

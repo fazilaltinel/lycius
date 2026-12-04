@@ -58,13 +58,25 @@ export const enum EntityKind {
   Ironclad = 55,
   Destroyer = 56,
   Cruiser = 57,
+  // Air
+  Airbase = 58,
+  Biplane = 59,
+  Fighter = 60,
+  JetFighter = 61,
+  Bomber = 62,
+  HeavyBomber = 63,
+  StealthBomber = 64,
+  Gunship = 65,
+  AttackHelicopter = 66,
+  AAGun = 67,
+  MobileSAM = 68,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
-export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval';
+export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval' | 'fighter' | 'bomber' | 'heli' | 'antiair';
 
 /** Combat classes for the counter table. */
-export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval' | 'citizen' | 'building';
+export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval' | 'air' | 'citizen' | 'building';
 
 export interface AttackDef {
   /** Base damage per hit. */
@@ -89,6 +101,7 @@ export const COUNTERS: Record<string, Partial<Record<ArmorClass, number>>> = {
   cavalry: { ranged: 200, siege: 250, citizen: 150, building: 40, armor: 20, naval: 30 },
   siege: { building: 400, infantry: 40, ranged: 40, cavalry: 40, citizen: 40, armor: 60, naval: 150 },
   armor: { infantry: 150, ranged: 150, cavalry: 150, citizen: 150, siege: 150, building: 80, naval: 60 },
+  air: {},
   naval: { building: 150, citizen: 120, siege: 120, infantry: 80, ranged: 80, cavalry: 80, armor: 60 },
   building: { armor: 30, naval: 60 },
 };
@@ -156,6 +169,13 @@ export interface EntityDef {
   naval?: boolean;
   /** Land units it can carry (transports). */
   capacity?: number;
+  /** Flies (ignores terrain). Planes need fuel; helicopters hover. */
+  air?: boolean;
+  heli?: boolean;
+  /** Seconds of flight before returning to an airbase (planes). */
+  fuel?: number;
+  /** Can shoot at aircraft. */
+  antiAir?: boolean;
   desc: string;
 }
 
@@ -266,7 +286,7 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
   [EntityKind.Factory]: {
     kind: EntityKind.Factory, name: 'Factory', building: true, footprint: 3, hp: 1600, speed: 0, sight: 5, radius: 0,
     cost: { timber: 300, metal: 250 }, time: 35, placement: 'territory', armor: 'building', minAge: 5,
-    trains: [EntityKind.ArmoredCar],
+    trains: [EntityKind.ArmoredCar, EntityKind.AAGun],
     desc: 'Builds armored vehicles.',
   },
   [EntityKind.ArmoredCar]: {
@@ -292,6 +312,41 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     cost: { timber: 120, metal: 40 }, time: 15, armor: 'naval', naval: true, minAge: 1,
     attack: { damage: 14, range: 6, cooldown: 2, projectile: 12, missile: 'arrow' },
     desc: 'Oared warship. Rules the water and bombards the shore.',
+  },
+  // ---------------------------------------------------------------- air
+  [EntityKind.Airbase]: {
+    kind: EntityKind.Airbase, name: 'Airbase', building: true, footprint: 3, hp: 2000, speed: 0, sight: 8, radius: 0,
+    cost: { timber: 300, metal: 250, oil: 100 }, time: 40, placement: 'territory', armor: 'building', minAge: 5,
+    trains: [EntityKind.Biplane, EntityKind.Bomber, EntityKind.Gunship],
+    desc: 'Builds and refuels aircraft. Planes return here when their fuel runs low.',
+  },
+  [EntityKind.Biplane]: {
+    kind: EntityKind.Biplane, line: 'fighter', tier: 0, name: 'Biplane', building: false, footprint: 0, hp: 220, speed: 8.5, sight: 10, radius: 0.4,
+    cost: { metal: 120, oil: 60 }, time: 14, armor: 'air', minAge: 5, air: true, fuel: 40, antiAir: true,
+    attack: { damage: 18, range: 3, cooldown: 1, projectile: 40, missile: 'shot' },
+    bonus: { air: 250, infantry: 50, ranged: 50, cavalry: 50, citizen: 60, siege: 50, armor: 25, naval: 40, building: 25 },
+    desc: 'Fighter. Hunts aircraft; weak against the ground. Needs fuel.',
+  },
+  [EntityKind.Bomber]: {
+    kind: EntityKind.Bomber, line: 'bomber', tier: 0, name: 'Bomber', building: false, footprint: 0, hp: 420, speed: 6.5, sight: 9, radius: 0.5,
+    cost: { metal: 170, oil: 100 }, time: 18, armor: 'air', minAge: 5, air: true, fuel: 50,
+    attack: { damage: 120, range: 2, cooldown: 5, projectile: 10, missile: 'shell' },
+    bonus: { building: 250, naval: 150, armor: 70, siege: 120 },
+    desc: 'Drops bombs on buildings, ships and armor. Cannot fight aircraft. Needs fuel.',
+  },
+  [EntityKind.Gunship]: {
+    kind: EntityKind.Gunship, line: 'heli', tier: 0, name: 'Gunship', building: false, footprint: 0, hp: 380, speed: 6, sight: 9, radius: 0.5,
+    cost: { metal: 160, oil: 90 }, time: 16, armor: 'air', minAge: 6, air: true, heli: true,
+    attack: { damage: 26, range: 5, cooldown: 1.4, projectile: 30, missile: 'shot' },
+    bonus: { armor: 250, infantry: 120, building: 60 },
+    desc: 'Helicopter. Hovers without fuel and kills armor; any ranged unit can shoot it down.',
+  },
+  [EntityKind.AAGun]: {
+    kind: EntityKind.AAGun, line: 'antiair', tier: 0, name: 'Anti-air gun', building: false, footprint: 0, hp: 300, speed: 2.6, sight: 10, radius: 0.45,
+    cost: { metal: 120, oil: 40 }, time: 12, armor: 'siege', minAge: 5, antiAir: true,
+    attack: { damage: 32, range: 9, cooldown: 1.2, projectile: 35, missile: 'shot' },
+    bonus: { air: 300, infantry: 30, ranged: 30, cavalry: 30, armor: 20, siege: 30, citizen: 30, building: 10, naval: 20 },
+    desc: 'Flak gun. Shreds aircraft; nearly useless against the ground.',
   },
 };
 Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
@@ -328,8 +383,8 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
       { hp: 150, speed: 2.3, attack: gun(7, 6.5, 0.35), bonus: { infantry: 200, cavalry: 150, armor: 10 }, cost: { food: 60, metal: 60 } }],
     [EntityKind.Bowman, EntityKind.AntiTank, 'Anti-tank team', 'Recoilless launchers built to kill armor.',
       { hp: 160, attack: gun(40, 6.5, 2.4, 'shell', 22), bonus: { armor: 400, infantry: 40, ranged: 40, building: 60 }, cost: { food: 60, metal: 80 } }],
-    [EntityKind.Bowman, EntityKind.MissileTeam, 'Missile team', 'Guided missiles that outrange tank guns.',
-      { hp: 180, attack: gun(55, 8, 2.6, 'shell', 26), bonus: { armor: 400, infantry: 40, ranged: 40, building: 60 }, cost: { food: 70, metal: 100, oil: 20 } }],
+    [EntityKind.Bowman, EntityKind.MissileTeam, 'Missile team', 'Guided missiles that outrange tank guns and down aircraft.',
+      { hp: 180, antiAir: true, attack: gun(55, 8, 2.6, 'shell', 26), bonus: { armor: 400, air: 200, infantry: 40, ranged: 40, building: 60 }, cost: { food: 70, metal: 100, oil: 20 } }],
     // Cavalry: last horse units
     [EntityKind.Rider, EntityKind.Horseman, 'Horseman', 'Armored cavalry raiders.'],
     [EntityKind.Rider, EntityKind.Knight, 'Knight', 'Heavy shock cavalry.'],
@@ -356,9 +411,22 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
     [EntityKind.Galley, EntityKind.Ironclad, 'Ironclad', 'Steam-driven armored warship.',
       { hp: 900, speed: 3.6, attack: gun(52, 9, 2.6, 'shell', 20), cost: { timber: 120, metal: 200, oil: 60 } }],
     [EntityKind.Galley, EntityKind.Destroyer, 'Destroyer', 'Fast escort with quick-firing guns.',
-      { hp: 1100, speed: 4.6, attack: gun(60, 10, 2.0, 'shell', 26), cost: { metal: 240, oil: 120 } }],
+      { hp: 1100, speed: 4.6, antiAir: true, attack: gun(60, 10, 2.0, 'shell', 26), cost: { metal: 240, oil: 120 } }],
     [EntityKind.Galley, EntityKind.Cruiser, 'Missile cruiser', 'Guided missiles over the horizon.',
-      { hp: 1400, speed: 4.4, attack: gun(80, 12, 2.4, 'shell', 30), cost: { metal: 300, oil: 180 } }],
+      { hp: 1400, speed: 4.4, antiAir: true, attack: gun(80, 12, 2.4, 'shell', 30), cost: { metal: 300, oil: 180 } }],
+    // Air
+    [EntityKind.Biplane, EntityKind.Fighter, 'Fighter', 'Monoplane fighter with cannon.',
+      { hp: 300, speed: 11, fuel: 45, attack: gun(26, 3, 0.9, 'shot', 40), cost: { metal: 140, oil: 80 } }],
+    [EntityKind.Biplane, EntityKind.JetFighter, 'Jet fighter', 'Supersonic interceptor with air-to-air missiles.',
+      { hp: 380, speed: 15, fuel: 50, attack: gun(38, 4, 0.9, 'shell', 50), cost: { metal: 180, oil: 120 } }],
+    [EntityKind.Bomber, EntityKind.HeavyBomber, 'Heavy bomber', 'Four engines and a huge bomb load.',
+      { hp: 600, speed: 7.5, fuel: 60, attack: gun(170, 2, 5, 'shell', 12), cost: { metal: 220, oil: 140 } }],
+    [EntityKind.Bomber, EntityKind.StealthBomber, 'Stealth bomber', 'Hard to see, hard to stop.',
+      { hp: 700, speed: 9, fuel: 70, sight: 12, attack: gun(220, 2, 5, 'shell', 14), cost: { metal: 280, oil: 180 } }],
+    [EntityKind.Gunship, EntityKind.AttackHelicopter, 'Attack helicopter', 'Guided missiles against armor.',
+      { hp: 500, speed: 7, attack: gun(36, 6, 1.3, 'shell', 30), cost: { metal: 200, oil: 120 } }],
+    [EntityKind.AAGun, EntityKind.MobileSAM, 'Mobile SAM', 'Radar-guided missiles that clear the sky.',
+      { hp: 420, speed: 3.6, attack: gun(60, 12, 1.4, 'shell', 40), cost: { metal: 200, oil: 100 } }],
     // Armor
     [EntityKind.ArmoredCar, EntityKind.Tank, 'Tank', 'Tracked armor with a turret gun.',
       { hp: 680, speed: 3.6, radius: 0.6, attack: gun(40, 6, 2.0, 'shell', 26), cost: { metal: 180, oil: 120 } }],
@@ -398,7 +466,7 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
 export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,
   EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
-  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell, EntityKind.Dock,
+  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell, EntityKind.Dock, EntityKind.Airbase,
 ];
 
 /** Damage after the counter table, at least 1. */

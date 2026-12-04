@@ -49,6 +49,11 @@ export const ICONS = {
   transport: wrap(`<path d="M3 15h18l-3 5H6z" fill="currentColor"/><rect x="7" y="9" width="4" height="4"/><rect x="13" y="9" width="4" height="4"/>`),
   dock: wrap(`<path d="M2 19c3 0 3-1.5 5-1.5S10 19 12 19s3-1.5 5-1.5 3 1.5 5 1.5"/><path d="M4 15V9l5-4 5 4v6"/><path d="M14 13h7"/>`),
   unload: wrap(`<path d="M3 13h18l-3 5H6z" fill="currentColor"/><path d="M12 3v7M9 7l3 3 3-3"/>`),
+  plane: wrap(`<path d="M12 2v20M4 11l8 2 8-2M8 20l4-2 4 2"/>`),
+  bomber: wrap(`<path d="M12 3v16M2 11l10 2 10-2M8 20l4-2 4 2"/><circle cx="7" cy="12" r="1.5" fill="currentColor"/><circle cx="17" cy="12" r="1.5" fill="currentColor"/>`),
+  heli: wrap(`<path d="M3 5h18M12 5v4"/><path d="M6 13a6 4 0 0012 0 6 4 0 00-12 0z" fill="currentColor"/><path d="M18 13h4M8 19h8"/>`),
+  flak: wrap(`<path d="M4 20h16"/><path d="M8 20v-4h8v4"/><path d="M10 16l6-11M13 16l6-9"/>`),
+  airbase: wrap(`<path d="M2 21h20"/><path d="M3 21v-6a6 6 0 0112 0v6"/><path d="M18 21V9h3v12"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

@@ -51,9 +51,10 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.OilWell]: 'oil',
   [EntityKind.Dock]: 'dock',
   [EntityKind.Transport]: 'transport',
+  [EntityKind.Airbase]: 'airbase',
 };
 
-const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult', armor: 'tank', naval: 'ship' };
+const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult', armor: 'tank', naval: 'ship', fighter: 'plane', bomber: 'bomber', heli: 'heli', antiair: 'flak' };
 const RESEARCH_ICON: Record<string, IconName> = { military: 'sword', civic: 'city', commerce: 'wealth', science: 'knowledge' };
 
 /** Icon for an entity kind or a research id. */
@@ -274,6 +275,7 @@ export class Hud {
     if (!def.building && first.task) stat('Task', first.task === 1 ? 'Building' : 'Gathering');
     if (!def.building && first.attacking) stat('Status', 'Fighting');
     if (def.capacity) stat('Cargo', `${first.aux} / ${def.capacity}`);
+    if (def.air && def.fuel) stat('Fuel', first.landed ? `${Math.floor(first.build / 10)}% · refuelling` : `${Math.floor(first.build / 10)}%`);
     stat('Sight', String(def.sight));
     this.selBody.appendChild(stats);
 

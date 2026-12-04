@@ -28,6 +28,10 @@ export interface RenderEnt {
   task: number;
   working: boolean;
   attacking: boolean;
+  /** Plane parked at an airbase. */
+  landed: boolean;
+  /** Rendered aircraft position (for picking, bars, rings). */
+  airX?: number; airY?: number; airZ?: number;
   /** Workers (buildings) or task target (units). */
   aux: number;
   /** Raw fixed-point position. */
@@ -444,6 +448,84 @@ function dockModel(parent: THREE.Object3D) {
   return model(n, [roof(1.55, 0.45, 1.35, -0.6, 0.7, 0.4)], parent);
 }
 
+// ---------------------------------------------------------------- aircraft
+
+const ALT_PLANE = 4.6;
+const ALT_HELI = 2.6;
+
+/** Planes point their nose to -z like every unit. */
+function planeModel(parent: THREE.Object3D, look: 'biplane' | 'fighter' | 'jet' | 'bomber' | 'heavy' | 'stealth') {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const body = look === 'stealth' ? '#2f3336' : look === 'jet' ? '#8d949b' : look === 'biplane' ? '#a68a5c' : OLIVE;
+  if (look === 'stealth') {
+    // Flying wing
+    n.push(part(new THREE.ConeGeometry(1.1, 0.9, 3).rotateX(-Math.PI / 2).rotateY(Math.PI).scale(1, 0.12, 1).translate(0, 0, 0.1), body));
+    team.push(new THREE.BoxGeometry(0.5, 0.03, 0.1).translate(0, 0.07, 0.3));
+    return model(n, team, parent);
+  }
+  const len = look === 'heavy' ? 1.6 : look === 'bomber' ? 1.3 : look === 'jet' ? 1.1 : 0.85;
+  const span = look === 'heavy' ? 2.4 : look === 'bomber' ? 1.9 : look === 'jet' ? 0.9 : 1.1;
+  n.push(part(new THREE.CylinderGeometry(0.09 * (len > 1.2 ? 1.5 : 1), 0.06, len, 8).rotateX(Math.PI / 2), body));
+  if (look === 'jet') {
+    n.push(part(new THREE.ConeGeometry(span / 2, 0.8, 3).rotateX(-Math.PI / 2).rotateY(Math.PI).scale(1, 0.08, 1).translate(0, 0, 0.12), body));
+  } else {
+    n.push(part(new THREE.BoxGeometry(span, 0.03, 0.22 + (len > 1.2 ? 0.1 : 0)).translate(0, 0, -0.05), body));
+    if (look === 'biplane') n.push(part(new THREE.BoxGeometry(span, 0.03, 0.2).translate(0, 0.22, -0.05), body));
+  }
+  n.push(part(new THREE.BoxGeometry(span * 0.38, 0.03, 0.12).translate(0, 0, len * 0.42), body)); // tailplane
+  n.push(part(new THREE.BoxGeometry(0.03, 0.2, 0.14).translate(0, 0.1, len * 0.44), body)); // fin
+  if (look === 'bomber' || look === 'heavy') {
+    const engines = look === 'heavy' ? [-0.75, -0.38, 0.38, 0.75] : [-0.45, 0.45];
+    for (const x of engines) n.push(part(new THREE.CylinderGeometry(0.06, 0.06, 0.3, 6).rotateX(Math.PI / 2).translate(x, -0.03, -0.18), '#3c4044'));
+  } else if (look !== 'jet') {
+    n.push(part(new THREE.CylinderGeometry(0.18, 0.18, 0.01, 10).rotateX(Math.PI / 2).translate(0, 0, -len / 2 - 0.02), '#2a2b2c')); // prop disc
+  }
+  team.push(new THREE.BoxGeometry(span * 0.22, 0.035, 0.18).translate(span * 0.34, 0.005, -0.05));
+  team.push(new THREE.BoxGeometry(span * 0.22, 0.035, 0.18).translate(-span * 0.34, 0.005, -0.05));
+  return model(n, team, parent);
+}
+
+function heliModel(parent: THREE.Object3D, look: number) {
+  const n: THREE.BufferGeometry[] = [];
+  const c = look ? '#4b5240' : OLIVE;
+  n.push(part(new THREE.SphereGeometry(0.28, 10, 8).scale(0.8, 0.8, 1.3).translate(0, 0, -0.1), c));
+  n.push(part(new THREE.BoxGeometry(0.08, 0.08, 0.9).translate(0, 0.05, 0.55), c));
+  n.push(part(new THREE.BoxGeometry(0.03, 0.22, 0.12).translate(0, 0.14, 0.98), c));
+  for (const x of [-0.2, 0.2]) n.push(part(new THREE.BoxGeometry(0.03, 0.03, 0.6).translate(x, -0.3, -0.05), '#2a2b2c'));
+  // Rotor: two thin crossed blades.
+  n.push(part(new THREE.BoxGeometry(1.5, 0.015, 0.06).translate(0, 0.3, 0), '#3c4044'));
+  n.push(part(new THREE.BoxGeometry(0.06, 0.015, 1.5).translate(0, 0.3, 0), '#3c4044'));
+  if (look) for (const x of [-0.3, 0.3]) n.push(part(new THREE.BoxGeometry(0.08, 0.06, 0.3).translate(x, -0.08, -0.05), '#3c4044'));
+  return model(n, [new THREE.BoxGeometry(0.3, 0.12, 0.05).translate(0, 0.02, 0.35)], parent);
+}
+
+function flakModel(parent: THREE.Object3D, sam: boolean) {
+  const n: THREE.BufferGeometry[] = [];
+  if (sam) {
+    n.push(part(new THREE.BoxGeometry(0.5, 0.28, 1.1).translate(0, 0.3, 0), OLIVE));
+    for (const z of [-0.35, 0.35]) for (const x of [-0.28, 0.28]) n.push(part(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10).rotateZ(Math.PI / 2).translate(x, 0.13, z), '#202224'));
+    n.push(part(new THREE.BoxGeometry(0.42, 0.26, 0.6).rotateX(0.6).translate(0, 0.62, 0.15), '#4b5240'));
+  } else {
+    n.push(part(new THREE.CylinderGeometry(0.32, 0.36, 0.14, 10).translate(0, 0.07, 0), OLIVE));
+    n.push(part(new THREE.BoxGeometry(0.3, 0.2, 0.3).translate(0, 0.24, 0), GUNMETAL));
+    for (const x of [-0.07, 0.07]) n.push(part(new THREE.CylinderGeometry(0.025, 0.025, 0.8, 6).rotateX(Math.PI / 2 - 0.9).translate(x, 0.55, -0.22), GUNMETAL));
+  }
+  return model(n, [new THREE.BoxGeometry(0.34, 0.04, 0.2).translate(0, 0.35, 0.3)], parent);
+}
+
+/** Airbase: runway, hangar (team roof) and a control tower. */
+function airbaseModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(1.0, 0.04, 3.4).translate(0.7, 0.02, 0), '#4a4d50'));
+  for (let i = 0; i < 6; i++) n.push(part(new THREE.BoxGeometry(0.06, 0.045, 0.25).translate(0.7, 0.025, -1.4 + i * 0.55), '#e4d3b2'));
+  n.push(part(new THREE.BoxGeometry(1.2, 0.04, 1.2).translate(-0.6, 0.02, 0.8), '#5d5a52'));
+  n.push(part(new THREE.CylinderGeometry(0.55, 0.55, 1.3, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(-0.6, 0, -0.6), '#8d949b'));
+  n.push(part(new THREE.BoxGeometry(0.25, 0.9, 0.25).translate(-1.15, 0.45, 0.55), '#cfc4ad'));
+  n.push(part(new THREE.BoxGeometry(0.4, 0.22, 0.4).translate(-1.15, 1.0, 0.55), '#3c4044'));
+  return model(n, [new THREE.BoxGeometry(0.42, 0.04, 0.42).translate(-1.15, 1.13, 0.55), new THREE.BoxGeometry(1.32, 0.06, 0.2).translate(-0.6, 0.56, -0.6)], parent);
+}
+
 /** Library: a small colonnaded temple of learning. */
 function libraryModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -570,6 +652,17 @@ export class EntityRenderer {
       [EntityKind.Factory]: factoryModel(this.group),
       [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.Dock]: dockModel(this.group),
+      [EntityKind.Airbase]: airbaseModel(this.group),
+      [EntityKind.Biplane]: planeModel(this.group, 'biplane'),
+      [EntityKind.Fighter]: planeModel(this.group, 'fighter'),
+      [EntityKind.JetFighter]: planeModel(this.group, 'jet'),
+      [EntityKind.Bomber]: planeModel(this.group, 'bomber'),
+      [EntityKind.HeavyBomber]: planeModel(this.group, 'heavy'),
+      [EntityKind.StealthBomber]: planeModel(this.group, 'stealth'),
+      [EntityKind.Gunship]: heliModel(this.group, 0),
+      [EntityKind.AttackHelicopter]: heliModel(this.group, 1),
+      [EntityKind.AAGun]: flakModel(this.group, false),
+      [EntityKind.MobileSAM]: flakModel(this.group, true),
       [EntityKind.Transport]: sailShip(this.group, 'transport'),
       [EntityKind.Galley]: sailShip(this.group, 'galley'),
       [EntityKind.WarGalley]: sailShip(this.group, 'wargalley'),
@@ -652,8 +745,8 @@ export class EntityRenderer {
       const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
       const h = def.building ? 0.13 : 0.09;
       const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 1.1;
-      const y = (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
-      p.set(e.rx, y, e.rz);
+      const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
+      p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
       m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
       this.barBg.setMatrixAt(n, m);
       // Fill: left-aligned, shrinks with health.
@@ -683,7 +776,7 @@ export class EntityRenderer {
       if (!e) {
         e = {
           id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
-          build: 0, task: 0, working: false, attacking: false, aux: 0, fx: 0, fy: 0,
+          build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0,
         };
         this.ents.set(id, e);
       } else {
@@ -699,6 +792,7 @@ export class EntityRenderer {
       e.task = buf[o + 7] & 3;
       e.working = (buf[o + 7] & 4) !== 0;
       e.attacking = (buf[o + 7] & 8) !== 0;
+      e.landed = (buf[o + 7] & 16) !== 0;
       e.aux = buf[o + 8];
     }
     for (const id of this.ents.keys()) if (!seen.has(id)) { this.ents.delete(id); this.selected.delete(id); }
@@ -738,6 +832,30 @@ export class EntityRenderer {
         const k = e.build >= 1000 ? 1 : 0.12 + 0.88 * (e.build / 1000);
         mat.compose(v.set(e.rx, y, e.rz), q, scl.set(1, k, 1));
         this.models[e.kind]?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
+      } else if (def.air) {
+        const ground = sampleHeight(this.map, e.rx, e.rz);
+        let ax = e.rx, az = e.rz, heading = e.heading, bank = 0;
+        let alt = def.heli ? ALT_HELI : ALT_PLANE;
+        const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
+        if (e.landed) {
+          alt = 0.25;
+        } else if (still && !def.heli) {
+          // Planes cannot hover: circle over their spot.
+          const r = 1.4, w = (def.speed / r) * 0.5;
+          const t = now / 1000 * w + e.id;
+          ax += Math.cos(t) * r;
+          az += Math.sin(t) * r;
+          heading = Math.atan2(-Math.sin(t), Math.cos(t)) + Math.PI;
+          bank = 0.35;
+        } else if (def.heli) {
+          alt += Math.sin(now / 500 + e.id) * 0.08;
+        }
+        y = Math.max(ground, WATER_Y) + alt;
+        q.setFromAxisAngle(up, heading);
+        if (bank) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bank));
+        mat.compose(v.set(ax, y, az), q, one);
+        this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+        e.airX = ax; e.airY = y; e.airZ = az;
       } else if (def.naval) {
         y = WATER_Y + Math.sin(now / 700 + e.id * 1.7) * 0.04;
         q.setFromAxisAngle(up, e.heading);
@@ -766,7 +884,10 @@ export class EntityRenderer {
       if (this.selected.has(e.id)) {
         // Rings keep a thin, constant stroke: scale the radius, not the band.
         const s = def.building ? (def.footprint * 0.62 + 0.5) / 0.4 : 1;
-        mat.compose(v.set(e.rx, y + 0.05, e.rz), q.identity(), new THREE.Vector3(s, 1, s));
+        // Aircraft get their ring on the ground beneath them.
+        const rx = def.air && e.airX !== undefined ? e.airX : e.rx, rz = def.air && e.airZ !== undefined ? e.airZ : e.rz;
+        const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) : y;
+        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(s, 1, s));
         if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
         this.rings.setMatrixAt(r++, mat);
       }

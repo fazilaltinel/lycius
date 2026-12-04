@@ -48,11 +48,11 @@ const GATHER_BUILDING: Record<string, EntityKind> = {
 const BUILD_ORDER: [EntityKind, number][] = [
   [EntityKind.Barracks, 0], [EntityKind.Library, 0], [EntityKind.Stable, 0], [EntityKind.Market, 0],
   [EntityKind.SiegeWorks, 1], [EntityKind.Barracks, 2], [EntityKind.Stable, 3], [EntityKind.Barracks, 4],
-  [EntityKind.Factory, 5], [EntityKind.Factory, 6],
+  [EntityKind.Factory, 5], [EntityKind.Airbase, 5], [EntityKind.Factory, 6], [EntityKind.Airbase, 6],
 ];
 
 /** Army mix by line (percent), before counters. */
-const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8, armor: 0, naval: 0 };
+const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8, armor: 0, naval: 0, fighter: 0, bomber: 0, heli: 0, antiair: 0 };
 
 type Mode = 'build-up' | 'attack' | 'defend' | 'load' | 'sail';
 
@@ -187,7 +187,9 @@ export class AiPlayer {
       return Math.ceil(cap / rate) + 1;
     };
     const hasKind = (k: EntityKind) => v.buildings.some((b) => e.kind[b] === k && e.built[b]);
-    const weight = (r: string) => (r === 'knowledge' && !hasKind(EntityKind.Library)) || (r === 'wealth' && !hasKind(EntityKind.Market)) || (r === 'oil' && me.age < 5) ? 0 : GATHER_WEIGHT[r];
+    // Late ages run on metal and oil.
+    const lateBoost = (r: string) => (me.age >= 5 && (r === 'metal' || r === 'oil') ? 10 : 0);
+    const weight = (r: string) => (r === 'knowledge' && !hasKind(EntityKind.Library)) || (r === 'wealth' && !hasKind(EntityKind.Market)) || (r === 'oil' && me.age < 5) ? 0 : GATHER_WEIGHT[r] + lateBoost(r);
     const wsum = Object.keys(GATHER_WEIGHT).reduce((s, r) => s + weight(r), 0);
 
     this.needGather = null;
@@ -392,7 +394,12 @@ export class AiPlayer {
     const m = { ...BASE_MIX };
     if (this.me.age < 1) m.siege = 0;
     // Armor takes over from horses in the Industrial age.
-    if (this.me.age >= 5) { m.armor = 30; m.cavalry = 6; m.siege = 12; }
+    if (this.me.age >= 5) { m.armor = 30; m.cavalry = 6; m.siege = 12; m.fighter = 8; m.bomber = 7; m.antiair = 4; }
+    if (this.me.age >= 6) { m.heli = 9; }
+    // Enemy aircraft overhead: more flak and fighters.
+    const e0 = this.w.ents;
+    const air = v.enemyUnits.filter((u) => ENTITY_DEFS[e0.kind[u]].air).length;
+    if (air >= 3 && this.me.age >= 5) { m.antiair += 14; m.fighter += 8; }
     if (!this.profile.counters || v.enemyUnits.length < 4) return m;
     const e = this.w.ents;
     const n = { infantry: 0, ranged: 0, cavalry: 0 } as Record<string, number>;
@@ -409,10 +416,10 @@ export class AiPlayer {
     const e = w.ents;
     if (w.population(this.player) >= w.popCap(this.player)) return;
     const mix = this.mix(v);
-    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0, naval: 0 };
+    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0, naval: 0, fighter: 0, bomber: 0, heli: 0, antiair: 0 };
     for (const u of v.army) { const l = ENTITY_DEFS[e.kind[u]].line; if (l) have[l]++; }
     const total = v.army.length + 1;
-    const msum = mix.heavy + mix.ranged + mix.cavalry + mix.siege + mix.armor;
+    const msum = Object.values(mix).reduce((a, b) => a + b, 0);
     const home = this.rallyPoint(v);
     for (const b of v.buildings) {
       const def = ENTITY_DEFS[e.kind[b]];
@@ -468,7 +475,7 @@ export class AiPlayer {
   private waveSize(): number {
     // Grows with the age but never past ~40% of the population cap.
     const byAge = this.profile.waveBase + this.profile.wavePerAge * this.me.age;
-    return Math.max(this.profile.waveBase, Math.min(byAge, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+    return Math.max(this.profile.waveBase, Math.min(byAge, 36, Math.floor((this.w.popCap(this.player) * 40) / 100)));
   }
 
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {

@@ -37,8 +37,10 @@ function snapshot() {
     buf[o + 4] = e.y[i];
     buf[o + 5] = e.hp[i];
     const def = ENTITY_DEFS[e.kind[i]];
-    buf[o + 6] = e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
-    buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3);
+    buf[o + 6] = def.air && def.fuel
+      ? Math.floor((e.fuel[i] * 1000) / (def.fuel * TICK_HZ))
+      : e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
+    buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3) | (e.landed[i] << 4);
     buf[o + 8] = def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }

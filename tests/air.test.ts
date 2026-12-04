@@ -1,0 +1,99 @@
+import { describe, expect, it } from 'vitest';
+import { ENTITY_DEFS, EntityKind } from '../src/data/entities';
+import { StampedCommand } from '../src/sim/commands';
+import { FP } from '../src/sim/fixed';
+import { GameSetup, TICK_HZ, World } from '../src/sim/world';
+
+const setup = (): GameSetup => ({
+  seed: 5, mapSize: 'medium', mapType: 'continental', startResources: 'deathmatch', devAge: 6,
+  players: [0, 1].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: false })),
+});
+
+function run(w: World, ticks: number, cmds: StampedCommand['cmd'][] = [], player = 0) {
+  w.step(cmds.map((cmd) => ({ tick: w.tick + 1, player, cmd })));
+  for (let t = 1; t < ticks && w.winnerTeam < 0; t++) w.step([]);
+}
+
+function airbase(w: World, p = 0): number {
+  const s = w.map.starts[p];
+  const f = w.grid.nearestFree(s.x + 7, s.y - 6)!;
+  return w.spawnAt(EntityKind.Airbase, p, f[0] * FP + 128, f[1] * FP + 128, true);
+}
+
+const alive = (w: World, id: number, kind: EntityKind) => w.ents.alive[id] === 1 && w.ents.kind[id] === kind;
+
+describe('air', () => {
+  it('planes are built parked, take off, run low on fuel and come home to refuel', () => {
+    const w = new World(setup());
+    const base = airbase(w);
+    run(w, 1, [{ type: 'train', building: base, kind: EntityKind.Biplane, count: 1 }]);
+    run(w, ENTITY_DEFS[EntityKind.Fighter].time * TICK_HZ + 5);
+    const plane = [...Array(w.ents.count).keys()].find((i) => alive(w, i, EntityKind.Fighter))!;
+    expect(w.ents.landed[plane]).toBe(1);
+    // Fly far away and loiter: it must come back before the tank is empty.
+    const far = { x: w.ents.x[base] + 30 * FP, y: w.ents.y[base] };
+    run(w, 1, [{ type: 'move', ids: [plane], x: far.x, y: far.y }]);
+    expect(w.ents.landed[plane]).toBe(0);
+    run(w, ENTITY_DEFS[EntityKind.Fighter].fuel! * TICK_HZ + 100);
+    expect(alive(w, plane, EntityKind.Fighter)).toBe(true);
+    expect(w.ents.landed[plane]).toBe(1);
+    run(w, 100);
+    expect(w.ents.fuel[plane]).toBe(ENTITY_DEFS[EntityKind.Fighter].fuel! * TICK_HZ);
+  });
+
+  it('a plane with no airbase crashes when its fuel runs out', () => {
+    const w = new World(setup());
+    const s = w.map.starts[0];
+    const p = w.spawnAt(EntityKind.Bomber, 0, s.x * FP, (s.y - 8) * FP);
+    run(w, ENTITY_DEFS[EntityKind.Bomber].fuel! * TICK_HZ + 5, [{ type: 'move', ids: [p], x: (s.x + 20) * FP, y: s.y * FP }]);
+    expect(alive(w, p, EntityKind.Bomber)).toBe(false);
+  });
+
+  it('only anti-air hits planes; helicopters also take ranged fire', () => {
+    const w = new World(setup());
+    const s = w.map.starts[0];
+    const x = (s.x + 20) * FP, y = s.y * FP;
+    const plane = w.spawnAt(EntityKind.Fighter, 1, x, y);
+    const heli = w.spawnAt(EntityKind.Gunship, 1, x + FP, y);
+    const rifle = w.spawnAt(EntityKind.Infantry, 0, x - 3 * FP, y);
+    expect(w.canHit(rifle, plane)).toBe(false);
+    expect(w.canHit(rifle, heli)).toBe(true);
+    const flak = w.spawnAt(EntityKind.AAGun, 0, x - 3 * FP, y + FP);
+    expect(w.canHit(flak, plane)).toBe(true);
+    const bomber = w.spawnAt(EntityKind.Bomber, 0, x, y - 2 * FP);
+    expect(w.canHit(bomber, plane)).toBe(false);
+    expect(w.canHit(plane, bomber)).toBe(true);
+  });
+
+  it('flak shoots down bombers; bombers flatten buildings', () => {
+    const w = new World(setup());
+    const s = w.map.starts[1];
+    const f = w.grid.nearestFree(s.x - 14, s.y)!;
+    const target = w.spawnAt(EntityKind.Barracks, 1, f[0] * FP + 128, f[1] * FP + 128, true);
+    airbase(w, 0);
+    const bombers = [0, 1, 2].map((k) => w.spawnAt(EntityKind.HeavyBomber, 0, w.ents.x[target] - 12 * FP, w.ents.y[target] + k * FP));
+    run(w, 400, [{ type: 'attack', ids: bombers, target }]);
+    expect(alive(w, target, EntityKind.Barracks)).toBe(false);
+
+    const w2 = new World(setup());
+    const c = w2.map.starts[1];
+    const flak = [0, 1, 2].map((k) => w2.spawnAt(EntityKind.MobileSAM, 1, (c.x - 14 + k) * FP, c.y * FP));
+    const b2 = w2.spawnAt(EntityKind.Bomber, 0, (c.x - 22) * FP, c.y * FP);
+    run(w2, 200, [{ type: 'move', ids: [b2], x: (c.x - 14) * FP, y: c.y * FP }]);
+    expect(alive(w2, b2, EntityKind.Bomber)).toBe(false);
+    void flak;
+  });
+
+  it('air combat is deterministic', () => {
+    const go = () => {
+      const w = new World({ ...setup(), devArmy: 3 });
+      airbase(w, 0);
+      const mine = [...Array(w.ents.count).keys()].filter((i) => w.ents.alive[i] && w.ents.owner[i] === 0 && ENTITY_DEFS[w.ents.kind[i]].attack && !ENTITY_DEFS[w.ents.kind[i]].building);
+      const planes = [0, 1, 2, 3].map((k) => w.spawnAt(k % 2 ? EntityKind.Fighter : EntityKind.HeavyBomber, 0, w.map.starts[0].x * FP, (w.map.starts[0].y - 10 + k) * FP));
+      const s = w.map.starts[1];
+      run(w, 900, [{ type: 'attackMove', ids: [...mine, ...planes], x: s.x * FP, y: s.y * FP }]);
+      return w.hash();
+    };
+    expect(go()).toBe(go());
+  });
+});

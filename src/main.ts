@@ -235,7 +235,7 @@ function refreshCommands() {
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
   if (units.length && menu === 'build') {
-    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C'];
+    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
       const locked = (d.minAge ?? 0) > (me?.age ?? 0);
@@ -654,7 +654,9 @@ function setupInput() {
       const hits: RenderEnt[] = [];
       for (const ent of s.entities.ents.values()) {
         if (ent.owner !== LOCAL) continue;
-        const p = s.toScreen(ent.rx, (ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz)) + 0.4, ent.rz);
+        const p = ent.airY !== undefined && ENTITY_DEFS[ent.kind].air
+          ? s.toScreen(ent.airX!, ent.airY, ent.airZ!)
+          : s.toScreen(ent.rx, (ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz)) + 0.4, ent.rz);
         if (p.visible && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits.push(ent);
       }
       const units = hits.filter((h) => !ENTITY_DEFS[h.kind].building);
@@ -712,7 +714,9 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
     if (!ent.seen) continue;
     const big = ENTITY_DEFS[ent.kind].building;
     const base = ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz);
-    const p = s.toScreen(ent.rx, base + (big ? 1 : 0.4), ent.rz);
+    const p = ent.airY !== undefined && ENTITY_DEFS[ent.kind].air
+      ? s.toScreen(ent.airX!, ent.airY, ent.airZ!)
+      : s.toScreen(ent.rx, base + (big ? 1 : 0.4), ent.rz);
     if (!p.visible) continue;
     const d = Math.hypot(p.x - cx, p.y - cy);
     const r = big ? 60 : 18;
