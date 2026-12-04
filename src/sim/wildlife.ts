@@ -56,8 +56,8 @@ export class Wildlife {
       if (homes.some(([x, y]) => (x - tx) ** 2 + (y - ty) ** 2 < 16 * 16)) continue;
       homes.push([tx, ty]);
       const kinds = t === Terrain.Steppe ? [AnimalKind.Zebra, AnimalKind.Horse]
-        : t === Terrain.Hill ? [AnimalKind.Llama, AnimalKind.Sheep]
-          : [AnimalKind.Boar, AnimalKind.Aurochs, AnimalKind.Horse];
+        : t === Terrain.Hill ? [AnimalKind.Llama, AnimalKind.Sheep, AnimalKind.Stag]
+          : [AnimalKind.Deer, AnimalKind.Deer, AnimalKind.Stag, AnimalKind.Boar, AnimalKind.Aurochs, AnimalKind.Horse];
       const kind = kinds[this.rng.int(kinds.length)];
       const n = 2 + this.rng.int(3);
       for (let k = 0; k < n; k++) {

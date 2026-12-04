@@ -25,11 +25,17 @@ roofs and flags, banners, sails) become the team colour.
 
 | Pack | Used for |
 | --- | --- |
+| Ultimate Fantasy RTS | Ancient–Industrial buildings: wooden fortress and First Age set, stone castle and Second Age set (team-coloured roofs and banners) |
 | Stylized Nature MegaKit | Forests (broadleaf and pine trees, textured leaves) |
-| LowPoly Animated Animals | Huntable wildlife: aurochs, boar, wild horses, zebra, guanaco, wild sheep |
+| Ultimate Animated Animals | Deer, red deer, aurochs (bull), wild horses, guanaco (alpaca) |
+| LowPoly Animated Animals | Boar (pig), zebra, wild sheep |
 
-Files live in `public/models/q/`. `scripts/quaternius.mjs` simplifies the meshes,
-removes normal maps and converts the textures to 256 px WebP:
+The Fantasy RTS and Ultimate Animated Animals files came from Quaternius's
+bundles on Poly Pizza (poly.pizza), which re-host the CC0 packs.
+
+Files live in `public/models/q/`. `scripts/quaternius.mjs` simplifies the trees
+(no normal maps, 256 px WebP textures), copies the chosen buildings under game
+names and trims the animals to the clips the game plays:
 `QUAT_DIR=/path/to/unzipped/packs node scripts/quaternius.mjs`.
 The animal FBX files are copied unchanged.
 

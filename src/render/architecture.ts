@@ -447,9 +447,60 @@ function dockEra(parent: THREE.Object3D, era: number) {
   return model(n, t, parent, 256);
 }
 
+const KIND_OF = new Map<(p: THREE.Object3D, era: number) => InstancedModel, EntityKind>([
+  [cityEra, EntityKind.City], [barracksEra, EntityKind.Barracks], [stableEra, EntityKind.Stable], [libraryEra, EntityKind.Library],
+  [marketEra, EntityKind.Market], [siegeEra, EntityKind.SiegeWorks], [farmEra, EntityKind.Farm], [woodCampEra, EntityKind.WoodCamp],
+  [mineEra, EntityKind.Mine],
+]);
+
+/**
+ * Quaternius "Ultimate Fantasy RTS" buildings: the wooden First Age set for
+ * era 0, the stone Second Age set for eras 1–2 (cities keep their own era 2
+ * look). Roofs and banners carry the team colour. Returns null to fall back.
+ */
+function rtsEra(parent: THREE.Object3D, kind: EntityKind, era: number): InstancedModel | null {
+  if (era >= 3 || (kind === EntityKind.City && era >= 2) || !has('q/rts/city0')) return null;
+  const age = era === 0 ? 0 : 1;
+  const n: G[] = [];
+  const t: G[] = [];
+  const q = (name: string, x: number, z: number, w: number, d = w, ry = 0, h = -1) => fit(n, t, `q/rts/${name}`, x, z, w, h, d, ry);
+  switch (kind) {
+    case EntityKind.City:
+      n.push(part(new THREE.CylinderGeometry(2.6, 2.7, 0.06, 24).translate(0, 0.03, 0), PAL[era].ground));
+      q(`city${age}`, 0, 0, 4.9);
+      break;
+    case EntityKind.Barracks: q(`barracks${age}`, 0, 0, 2.9); break;
+    case EntityKind.Stable: q(`stable${age}`, 0, 0, 2.9); break;
+    case EntityKind.Library: q(`library${age}`, 0, 0, 2.8); break;
+    case EntityKind.Market: q(`market${age}`, 0, 0, 2.9); break;
+    case EntityKind.SiegeWorks: q(`siege${age}`, 0, 0, 2.9); break;
+    case EntityKind.Mine: q('mine', 0, 0, 1.95); break;
+    case EntityKind.WoodCamp:
+      q(`camp${age}`, -0.25, -0.2, 1.4);
+      q('logs', 0.45, 0.55, 0.9);
+      break;
+    case EntityKind.Farm:
+      if (age === 0) {
+        q('farm0', 0, 0, 2.9, 2.9, 0, 0.08);
+        const crop = 'nature-kit/crops_wheatStageB';
+        if (has(crop)) for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) fit(n, t, crop, -1.1 + j * 0.4, -1.15 + i * 0.4, 0.36, 0.3, 0.3, (i + j) * 1.3, 0.06);
+        q('hut', 1.05, -1.05, 0.8);
+      } else q('farm1', 0, 0, 2.95);
+      break;
+    default:
+      return null;
+  }
+  if (!n.length) return null;
+  if (!t.length) t.push(new THREE.BoxGeometry(0.01, 0.01, 0.01).translate(0, -1, 0));
+  return model(n, t, parent, kind === EntityKind.Farm || kind === EntityKind.Mine || kind === EntityKind.WoodCamp ? 512 : 256);
+}
+
 /** Era variants for every building that changes with the age. */
 export function eraBuildings(parent: THREE.Object3D): Partial<Record<EntityKind, InstancedModel[]>> {
-  const four = (f: (p: THREE.Object3D, era: number) => InstancedModel) => [0, 1, 2, 3].map((era) => f(parent, era));
+  const four = (f: (p: THREE.Object3D, era: number) => InstancedModel) => [0, 1, 2, 3].map((era) => {
+    const kind = KIND_OF.get(f);
+    return (kind !== undefined ? rtsEra(parent, kind, era) : null) ?? f(parent, era);
+  });
   return {
     [EntityKind.City]: four(cityEra),
     [EntityKind.Barracks]: four(barracksEra),

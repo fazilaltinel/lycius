@@ -101,7 +101,8 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
           const v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
           col = recolor(pack, name, sample(u, v).multiply(base));
         }
-        const toTeam = whole || isAccent(pack, name, col);
+        // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
+        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main');
         for (let k = 0; k < 3; k++) {
           const i = t + k;
           if (toTeam) {
@@ -267,14 +268,17 @@ export function frame(x = 0, y = 0, z = 0, s: number | [number, number, number] 
 
 /**
  * Place a model scaled to fill a w×h×d box (non-uniformly), centred on x,z
- * with its base at y. Pass h = 0 to scale height with the footprint.
+ * with its base at y. Pass h = 0 to scale height with the footprint, or
+ * h < 0 to keep the model's proportions and fit it inside w×d.
  */
 export function fit(neutral: THREE.BufferGeometry[], team: THREE.BufferGeometry[], key: string,
   x: number, z: number, w: number, h: number, d: number, ry = 0, y = 0, parent?: THREE.Matrix4): boolean {
   const b = library.get(key);
   if (!b) return false;
   const size = b.box.getSize(new THREE.Vector3());
-  const sx = w / size.x, sz = d / size.z;
+  let sx = w / size.x, sz = d / size.z;
+  // h > 0: exact height; h = 0: height follows the footprint; h < 0: uniform scale that fits w×d.
+  if (h < 0) sx = sz = Math.min(sx, sz);
   const sy = h > 0 ? h / size.y : (sx + sz) / 2;
   const cx = (b.box.min.x + b.box.max.x) / 2, cz = (b.box.min.z + b.box.max.z) / 2;
   const inner = new THREE.Matrix4().makeTranslation(-cx, -b.box.min.y, -cz);

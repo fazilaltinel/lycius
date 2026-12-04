@@ -175,5 +175,32 @@
   "stump_round",
   "grass",
   "grass_large"
+ ],
+ "q/rts": [
+  "city0",
+  "city1",
+  "barracks0",
+  "barracks1",
+  "stable0",
+  "stable1",
+  "library0",
+  "library1",
+  "market0",
+  "market1",
+  "siege0",
+  "siege1",
+  "farm0",
+  "farm1",
+  "camp0",
+  "camp1",
+  "logs",
+  "mine",
+  "hut",
+  "huts",
+  "house1a",
+  "house1b",
+  "houses1",
+  "tower0",
+  "tower1"
  ]
 }

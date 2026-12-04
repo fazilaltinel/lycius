@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AnimalKind, ANIMALS } from '../data/animals';
 import { FP } from '../sim/fixed';
@@ -8,10 +9,12 @@ import { FogLayer } from './fog';
 import { sampleHeight } from './terrain';
 
 /** Farm-animal models recoloured as wild stock: [light, dark] coats. */
-const WILD_COAT: Record<string, [string, string]> = { Cow: ['#6a4a33', '#2e2119'], Pig: ['#6b5747', '#3a2e25'] };
+const WILD_COAT: Record<string, [string, string]> = { 'Pig.fbx': ['#6b5747', '#3a2e25'] };
 
 /** Body length in tiles for each model. */
-const LENGTH: Record<string, number> = { Cow: 1.05, Horse: 1.05, Zebra: 1.0, Llama: 0.7, Pig: 0.7, Sheep: 0.65 };
+const LENGTH: Record<string, number> = {
+  'Bull.glb': 1.1, 'Horse.glb': 1.05, 'Zebra.fbx': 1.0, 'Alpaca.glb': 0.75, 'Pig.fbx': 0.7, 'Sheep.fbx': 0.65, 'Deer.glb': 0.85, 'Stag.glb': 1.0,
+};
 
 interface Template { root: THREE.Object3D; clips: THREE.AnimationClip[]; scale: number }
 
@@ -28,6 +31,9 @@ interface Live {
   food: number;
   hunters: number;
   seen: number;
+  /** Time of death (ms), while the death animation plays. */
+  died: number;
+  death: THREE.AnimationAction | null;
 }
 
 /**
@@ -46,11 +52,18 @@ export class AnimalLayer {
   }
 
   private async load() {
-    const loader = new FBXLoader();
+    const fbx = new FBXLoader();
+    const gltf = new GLTFLoader();
     await Promise.all(Object.values(ANIMALS).map(async (d) => {
       if (this.templates.has(d.model)) return;
       try {
-        const root = await loader.loadAsync(`/models/q/animals/${d.model}.fbx`);
+        const url = `/models/q/animals/${d.model}`;
+        let root: THREE.Object3D;
+        if (d.model.endsWith('.glb')) {
+          const g = await gltf.loadAsync(url);
+          root = g.scene;
+          root.animations = g.animations;
+        } else root = await fbx.loadAsync(url);
         root.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
@@ -102,7 +115,18 @@ export class AnimalLayer {
       a.seen = this.stamp;
     }
     for (const [id, a] of this.live) {
-      if (a.seen === this.stamp) continue;
+      if (a.seen === this.stamp || a.died) continue;
+      if (a.death && a.hunters > 0 && a.obj.visible) {
+        // Brought down: play the fall, then clear the body away.
+        a.died = now;
+        a.death.reset().play();
+        if (a.idle) a.idle.weight = 0;
+        if (a.walk) a.walk.weight = 0;
+        a.x = a.px = a.rx; a.z = a.pz = a.rz;
+        this.live.set(-1 - id, a);
+        this.live.delete(id);
+        continue;
+      }
       this.group.remove(a.obj);
       this.live.delete(id);
     }
@@ -115,18 +139,30 @@ export class AnimalLayer {
     obj.scale.setScalar(tpl.scale);
     this.group.add(obj);
     let mixer: THREE.AnimationMixer | null = null, idle: THREE.AnimationAction | null = null, walk: THREE.AnimationAction | null = null;
+    let death: THREE.AnimationAction | null = null;
     if (tpl.clips.length) {
       mixer = new THREE.AnimationMixer(obj);
-      const clip = (n: string) => tpl.clips.find((c) => c.name.endsWith(`|${n}`));
-      const ic = clip('Idle'), wc = clip('WalkSlow') ?? clip('Walk');
+      const clip = (n: string) => tpl.clips.find((c) => c.name === n || c.name.endsWith(`|${n}`));
+      // Half the herd grazes, half stands about.
+      const ic = ((x * 13 + z * 7) % 2 < 1 ? clip('Eating') : null) ?? clip('Idle'), wc = clip('WalkSlow') ?? clip('Walk');
       if (ic) { idle = mixer.clipAction(ic); idle.play(); idle.time = (x * 7.3 + z) % ic.duration; }
       if (wc) { walk = mixer.clipAction(wc); walk.play(); walk.weight = 0; }
+      const dc = clip('Death');
+      if (dc) { death = mixer.clipAction(dc); death.setLoop(THREE.LoopOnce, 1); death.clampWhenFinished = true; }
     }
-    return { kind, obj, mixer, idle, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0 };
+    return { kind, obj, mixer, idle, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0, died: 0, death };
   }
 
   update(dt: number, now: number, tickMs: number) {
-    for (const a of this.live.values()) {
+    for (const [id, a] of this.live) {
+      if (a.died) {
+        a.mixer?.update(dt);
+        // Sink into the ground after lying a moment.
+        const t = (now - a.died) / 1000;
+        if (t > 2.5) a.obj.position.y -= dt * 0.3;
+        if (t > 4) { this.group.remove(a.obj); this.live.delete(id); }
+        continue;
+      }
       const k = Math.min(1, (now - a.t) / tickMs);
       a.rx = a.px + (a.x - a.px) * k;
       a.rz = a.pz + (a.z - a.pz) * k;
@@ -159,7 +195,7 @@ export class AnimalLayer {
   pick(x: number, z: number, reach = 0.8): number {
     let best = -1, bd = reach * reach;
     for (const [id, a] of this.live) {
-      if (!a.obj.visible) continue;
+      if (!a.obj.visible || a.died) continue;
       const d = (a.rx - x) ** 2 + (a.rz - z) ** 2;
       if (d < bd) { bd = d; best = id; }
     }
