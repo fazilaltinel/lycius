@@ -15,7 +15,7 @@ import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from '.
 import { PLAYER_COLORS } from './data/players';
 import { GameScene } from './render/scene';
 import { FP } from './sim/fixed';
-import { GameSetup, TICK_HZ } from './sim/world';
+import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { RenderEnt } from './render/entities';
@@ -30,6 +30,7 @@ const setup: GameSetup = {
   mapType: (params.get('map') as GameSetup['mapType']) ?? 'continental',
   startResources: 'deathmatch',
   devUnits: Number(params.get('units') ?? 0),
+  devArmy: Number(params.get('army') ?? 0),
   players: [
     { nation: 'aurelia', color: 0, team: 1, ai: false },
     { nation: 'ironmark', color: 1, team: 2, ai: true },
@@ -87,6 +88,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
       scene.borders.set(m.territory);
       minimap!.setTerritory(m.territory);
     }
+    for (const ev of m.events) handleEvent(ev);
     // Completion notices for your own buildings.
     for (const e of scene.entities.ents.values()) {
       if (e.owner !== LOCAL || !ENTITY_DEFS[e.kind].building) continue;
@@ -100,6 +102,54 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     hud.setClock(m.tick / TICK_HZ);
   }
 };
+
+const lastAlert = new Map<string, number>();
+/** Show a feed item at most once per `everyMs` for the given key. */
+function alertOnce(key: string, everyMs: number, text: string, level: 'info' | 'warn' | 'danger', x?: number, z?: number) {
+  const now = performance.now();
+  if (now - (lastAlert.get(key) ?? -1e9) < everyMs) return;
+  lastAlert.set(key, now);
+  hud!.feed(text, level, x !== undefined ? () => scene!.camera.lookAt(x, z! + 4) : undefined);
+}
+
+function handleEvent(ev: SimEvent) {
+  const s = scene!;
+  switch (ev.t) {
+    case 'shot': {
+      const x = ev.x / FP, z = ev.y / FP;
+      const t = s.entities.ents.get(ev.target);
+      if (s.fog.visibleAt(x, z) || (t && t.seen)) s.effects.shot(ev.missile, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
+      break;
+    }
+    case 'death': {
+      const x = ev.x / FP, z = ev.y / FP;
+      if (ev.owner === LOCAL || s.fog.visibleAt(x, z)) s.effects.death(ev.kind, x, z);
+      const def = ENTITY_DEFS[ev.kind];
+      if (ev.owner === LOCAL && def.building) hud!.feed(`${def.name} destroyed`, 'danger', () => s.camera.lookAt(x, z + 4));
+      break;
+    }
+    case 'capture': {
+      const x = ev.x / FP, z = ev.y / FP;
+      s.effects.capture(x, z, PLAYER_COLORS[ev.to]?.hex ?? '#ffffff');
+      if (ev.to === LOCAL) hud!.feed('City captured', 'info', () => s.camera.lookAt(x, z + 4));
+      else if (ev.from === LOCAL) hud!.feed('Your city has fallen', 'danger', () => s.camera.lookAt(x, z + 4));
+      break;
+    }
+    case 'hit': {
+      if (ev.owner !== LOCAL || ev.attackerOwner === LOCAL) break;
+      const x = ev.x / FP, z = ev.y / FP;
+      const t = s.entities.ents.get(ev.target);
+      const building = t && ENTITY_DEFS[t.kind].building;
+      // One alert per ~12 tiles area every 15 s.
+      const key = `hit:${Math.floor(x / 12)}:${Math.floor(z / 12)}`;
+      alertOnce(key, 15000, building ? `${ENTITY_DEFS[t!.kind].name} under attack` : 'Your units are under attack', 'danger', x, z);
+      break;
+    }
+    case 'attrition':
+      if (ev.owner === LOCAL) alertOnce('attrition', 20000, 'Attrition: your units are losing health in enemy territory', 'warn', ev.x / FP, ev.y / FP);
+      break;
+  }
+}
 
 function start(m: Extract<FromWorker, { t: 'ready' }>) {
   scene = new GameScene(canvas, m.map);
@@ -151,7 +201,7 @@ function refreshCommands() {
   } else if (units.length) {
     buttons.push(
       { id: 'move', key: 'Q', icon: 'move', title: 'Move', desc: 'Move to a location. Right-click does the same; Shift queues waypoints.', enabled: true },
-      { id: 'attack', key: 'W', icon: 'attack', title: 'Attack move', desc: 'Move and engage enemies on the way.', enabled: false },
+      { id: 'attack', key: 'W', icon: 'attack', title: 'Attack move', desc: 'Move and fight every enemy met on the way. Right-click an enemy to attack it.', enabled: units.some((u) => !!ENTITY_DEFS[u.kind].attack) },
       { id: 'patrol', key: 'E', icon: 'patrol', title: 'Patrol', desc: 'Walk between two points and engage enemies.', enabled: false },
       { id: 'garrison', key: 'R', icon: 'garrison', title: 'Garrison', desc: 'Enter a building for protection.', enabled: false },
       { id: 'stop', key: 'S', icon: 'stop', title: 'Stop', desc: 'Halt all current orders.', enabled: true },
@@ -180,7 +230,7 @@ function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
-  } else if (id === 'move' || id === 'rally') {
+  } else if (id === 'move' || id === 'rally' || id === 'attack') {
     armed = id;
     placing = null;
     s_hideGhost();
@@ -347,6 +397,20 @@ function selectNextIdle() {
   refreshCommands();
 }
 let idleCursor = -1;
+
+function isEnemy(owner: number): boolean {
+  return owner !== LOCAL && setup.players[owner]?.team !== setup.players[LOCAL].team;
+}
+
+function orderAttack(target: RenderEnt) {
+  const s = scene!;
+  const sel = selectedUnits();
+  const fighters = sel.filter((u) => ENTITY_DEFS[u.kind].attack).map((u) => u.id);
+  const others = sel.filter((u) => !ENTITY_DEFS[u.kind].attack).map((u) => u.id);
+  if (fighters.length) send({ t: 'cmd', cmd: { type: 'attack', ids: fighters, target: target.id } });
+  if (others.length) send({ t: 'cmd', cmd: { type: 'move', ids: others, x: Math.round(target.rx * FP), y: Math.round(target.rz * FP) } });
+  s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.attack);
+}
 let shiftDown = false;
 
 /** Own building under the cursor (for right-click work orders and rally targets). */
@@ -369,8 +433,14 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     s.markers.spawn(pt.x, s.groundY(pt.x, pt.z), pt.z, FX.rally);
     return;
   }
-  // Citizens on one of your buildings: build it or work there.
-  if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather)) {
+  // Enemy under the cursor: attack it.
+  const hit = pickEntity(cx, cy);
+  if (hit && isEnemy(hit.owner) && sel.some((u) => !ENTITY_DEFS[u.kind].building)) {
+    orderAttack(hit);
+    return;
+  }
+  // Citizens on one of your buildings: build it, repair it, or work there.
+  if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather || target.hp < ENTITY_DEFS[target.kind].hp)) {
     send({ t: 'cmd', cmd: { type: 'work', ids: citizens, target: target.id } });
     s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.work);
     const rest = sel.filter((e) => e.kind !== EntityKind.Citizen).map((e) => e.id);
@@ -411,6 +481,18 @@ function setupInput() {
           disarm();
           rightClick(e.clientX, e.clientY, false);
         }
+        return;
+      }
+      if (armed === 'attack') {
+        const p = s.pickGround(e.clientX, e.clientY);
+        const target = pickEntity(e.clientX, e.clientY);
+        if (target && target.owner !== LOCAL && isEnemy(target.owner)) orderAttack(target);
+        else if (p) {
+          const ids = selectedUnits().map((u) => u.id);
+          if (ids.length) send({ t: 'cmd', cmd: { type: 'attackMove', ids, x: Math.round(p.x * FP), y: Math.round(p.z * FP) } });
+          s.markers.spawn(p.x, s.groundY(p.x, p.z), p.z, FX.attack);
+        }
+        if (!e.shiftKey) disarm();
         return;
       }
       if (armed === 'move') {

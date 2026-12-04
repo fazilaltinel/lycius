@@ -1,4 +1,4 @@
-import { BASE_GATHER_CAP, canAfford, CITY_LIMIT_START, Cost, ENTITY_DEFS, EntityKind, FOREST_RANGE } from '../data/entities';
+import { BASE_GATHER_CAP, canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE } from '../data/entities';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
 import { StampedCommand } from './commands';
@@ -31,6 +31,8 @@ export interface GameSetup {
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;
+  /** Dev/testing: this many spearmen, bowmen and riders per player. */
+  devArmy?: number;
 }
 
 export interface PlayerState {
@@ -53,6 +55,31 @@ export const enum Task {
   Build = 1,
   Gather = 2,
 }
+
+export const enum Order {
+  None = 0,
+  Move = 1,
+  Attack = 2,
+  AttackMove = 3,
+}
+
+/** Things the client should hear about (shots, deaths, captures, hits). */
+export type SimEvent =
+  | { t: 'shot'; missile: 'arrow' | 'stone'; owner: number; x: number; y: number; target: number; ticks: number }
+  | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number }
+  | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
+  | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
+  | { t: 'attrition'; owner: number; x: number; y: number };
+
+interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
+
+/** Ticks between attrition hits, and the share of max HP lost each time (percent). */
+export const ATTRITION_EVERY = 20;
+export const ATTRITION_PCT = 3;
+/** Idle units chase at most this far (tiles) from where they stood. */
+const LEASH = 9;
+/** A city drops to this share of HP (percent) when captured. */
+const CAPTURE_HP_PCT = 30;
 
 const zeroBag = (): ResourceBag => ({ food: 0, timber: 0, metal: 0, wealth: 0, knowledge: 0, oil: 0 });
 
@@ -94,6 +121,19 @@ export class Entities {
   rallyX = new Int32Array(MAX_ENTITIES);
   rallyY = new Int32Array(MAX_ENTITIES);
   hasRally = new Uint8Array(MAX_ENTITIES);
+  // --- combat
+  order = new Uint8Array(MAX_ENTITIES);
+  attackTarget = new Int32Array(MAX_ENTITIES);
+  cooldown = new Int16Array(MAX_ENTITIES);
+  /** Where an idle unit stood when it started chasing (leash anchor). */
+  guardX = new Int32Array(MAX_ENTITIES);
+  guardY = new Int32Array(MAX_ENTITIES);
+  /** Attack-move destination. */
+  amX = new Int32Array(MAX_ENTITIES);
+  amY = new Int32Array(MAX_ENTITIES);
+  chaseTimer = new Uint8Array(MAX_ENTITIES);
+  /** 1 while in range and swinging/shooting (for client animation). */
+  attacking = new Uint8Array(MAX_ENTITIES);
   /** Current steering waypoint (progress is measured against it, not the final goal). */
   wpx = new Int32Array(MAX_ENTITIES);
   wpy = new Int32Array(MAX_ENTITIES);
@@ -130,6 +170,13 @@ export class Entities {
     this.taskRetries[id] = 0;
     this.trainProgress[id] = 0;
     this.hasRally[id] = 0;
+    this.order[id] = 0;
+    this.attackTarget[id] = -1;
+    this.cooldown[id] = 0;
+    this.guardX[id] = x;
+    this.guardY[id] = y;
+    this.chaseTimer[id] = 0;
+    this.attacking[id] = 0;
     return id;
   }
 
@@ -159,6 +206,9 @@ export class World {
   /** Standing spots at the forest edge for each woodcutter's camp. */
   private campSpots = new Map<number, number[]>();
   readonly placement: PlacementContext;
+  private projectiles: Projectile[] = [];
+  /** Events produced since the last drain (read by the worker). */
+  events: SimEvent[] = [];
   // spatial hash (1 tile cells) rebuilt every tick for separation
   private cellHead: Int32Array;
   private cellNext = new Int32Array(MAX_ENTITIES);
@@ -207,6 +257,10 @@ export class World {
       const offsets: [number, number][] = [[-4, 3], [-2, 4], [0, 4.5], [2, 4], [4, 3]];
       offsets.forEach(([ox, oy]) => this.spawnAt(EntityKind.Citizen, pid, cx + ox * FP, cy + oy * FP));
       this.spawnAt(EntityKind.Scout, pid, cx + 5 * FP, cy - 2 * FP);
+      const army = [EntityKind.Spearman, EntityKind.Bowman, EntityKind.Rider];
+      for (let k = 0; k < (setup.devArmy ?? 0) * 3; k++) {
+        this.spawnAt(army[k % 3], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
+      }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);
       }
@@ -280,10 +334,14 @@ export class World {
   step(cmds: StampedCommand[]): void {
     for (const c of cmds) this.apply(c);
     this.taskSystem();
+    this.buildHash();
+    this.combatSystem();
+    this.projectileSystem();
     this.moveSystem();
     this.separationSystem();
     this.productionSystem();
     this.trainingSystem();
+    if (this.tick % ATTRITION_EVERY === 0) this.attritionSystem();
     this.tick++;
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
   }
@@ -298,7 +356,11 @@ export class World {
         const ids = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
         if (!ids.length) return;
         const slots = this.formationSlots(ids, cmd.x, cmd.y);
-        for (const id of ids) this.clearTask(id);
+        for (const id of ids) {
+          this.clearTask(id);
+          e.order[id] = Order.Move;
+          e.attackTarget[id] = -1;
+        }
         if (cmd.queue) {
           ids.forEach((id, i) => {
             if (!e.moving[id]) this.startMove([id], [slots[i]]);
@@ -315,8 +377,44 @@ export class World {
         break;
       }
       case 'stop':
-        for (const id of cmd.ids.filter(owned)) { this.clearTask(id); this.halt(id); }
+        for (const id of cmd.ids.filter(owned)) {
+          this.clearTask(id);
+          this.halt(id);
+          e.order[id] = Order.None;
+          e.attackTarget[id] = -1;
+          e.guardX[id] = e.x[id];
+          e.guardY[id] = e.y[id];
+        }
         break;
+      case 'attack': {
+        const t = cmd.target;
+        if (!(t >= 0 && t < e.count && e.alive[t] && this.isEnemy(c.player, e.owner[t]))) return;
+        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].attack).sort((a, b) => a - b);
+        for (const id of ids) {
+          this.clearTask(id);
+          this.orders.delete(id);
+          e.order[id] = Order.Attack;
+          e.attackTarget[id] = t;
+          e.chaseTimer[id] = 0;
+        }
+        break;
+      }
+      case 'attackMove': {
+        const ids = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
+        if (!ids.length) return;
+        const slots = this.formationSlots(ids, cmd.x, cmd.y);
+        ids.forEach((id, i) => {
+          this.clearTask(id);
+          this.orders.delete(id);
+          e.attackTarget[id] = -1;
+          // Units that cannot fight just walk there.
+          e.order[id] = ENTITY_DEFS[e.kind[id]].attack ? Order.AttackMove : Order.Move;
+          e.amX[id] = slots[i].x;
+          e.amY[id] = slots[i].y;
+        });
+        this.startMove(ids, slots);
+        break;
+      }
       case 'build': {
         const def = ENTITY_DEFS[cmd.kind];
         if (!def || !def.building || !def.placement) return;
@@ -456,6 +554,13 @@ export class World {
     e.moving[id] = 0;
     this.paths.delete(id);
     this.releaseFlow(id);
+    if (e.order[id] === Order.Move || e.order[id] === Order.AttackMove) {
+      if (e.attackTarget[id] < 0) {
+        e.order[id] = Order.None;
+        e.guardX[id] = e.x[id];
+        e.guardY[id] = e.y[id];
+      }
+    }
     const q = this.orders.get(id);
     if (q && q.length) {
       const next = q.shift()!;
@@ -554,14 +659,7 @@ export class World {
     const e = this.ents;
     const S = this.map.size;
     const head = this.cellHead;
-    head.fill(-1);
-    for (let id = 0; id < e.count; id++) {
-      if (!e.alive[id] || e.radius[id] === 0) continue;
-      const c = Math.floor(e.y[id] / FP) * S + Math.floor(e.x[id] / FP);
-      if (c < 0 || c >= head.length) continue;
-      this.cellNext[id] = head[c];
-      head[c] = id;
-    }
+    this.buildHash();
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i] || e.radius[i] === 0) continue;
       const cx = Math.floor(e.x[i] / FP);
@@ -623,7 +721,8 @@ export class World {
     const e = this.ents;
     e.taskRetries[id] = 0;
     e.working[id] = 0;
-    if (!e.built[b]) {
+    if (!e.built[b] || e.hp[b] < ENTITY_DEFS[e.kind[b]].hp) {
+      // Construct, or repair a damaged building.
       e.task[id] = Task.Build;
       e.target[id] = b;
       e.slot[id] = -1;
@@ -721,8 +820,11 @@ export class World {
       if (!e.alive[id] || e.task[id] === Task.None) continue;
       const b = e.target[id];
       if (b < 0 || !e.alive[b] || e.owner[b] !== e.owner[id]) { this.clearTask(id); continue; }
-      if (e.task[id] === Task.Build && e.built[b]) {
-        this.clearTask(id);
+      if (e.task[id] === Task.Build && e.built[b] && e.hp[b] >= ENTITY_DEFS[e.kind[b]].hp) {
+        // Construction or repair finished.
+        const g = ENTITY_DEFS[e.kind[b]].gather;
+        if (g) this.assignTask(id, b);
+        else this.clearTask(id);
         continue;
       }
       if (e.moving[id]) { e.working[id] = 0; continue; }
@@ -752,7 +854,11 @@ export class World {
       if (!e.alive[id] || !e.working[id]) continue;
       const b = e.target[id];
       if (e.task[id] === Task.Gather) e.workers[b]++;
-      else if (e.task[id] === Task.Build && !e.built[b]) {
+      else if (e.task[id] === Task.Build && e.built[b]) {
+        // Repair: one builder restores the full building over its build time.
+        const def = ENTITY_DEFS[e.kind[b]];
+        e.hp[b] = Math.min(def.hp, e.hp[b] + Math.max(1, Math.floor(def.hp / (def.time * TICK_HZ))));
+      } else if (e.task[id] === Task.Build && !e.built[b]) {
         const def = ENTITY_DEFS[e.kind[b]];
         const need = def.time * TICK_HZ;
         e.progress[b]++;
@@ -865,6 +971,272 @@ export class World {
     return -1;
   }
 
+  // ------------------------------------------------------------------ combat
+
+  isEnemy(a: number, b: number): boolean {
+    if (a < 0 || b < 0 || a === b) return false;
+    return this.players[a].setup.team !== this.players[b].setup.team;
+  }
+
+  /** Spatial hash of units (1-tile cells), rebuilt every tick. */
+  private buildHash(): void {
+    const e = this.ents;
+    const S = this.map.size;
+    const head = this.cellHead;
+    head.fill(-1);
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id] || e.radius[id] === 0) continue;
+      const c = Math.floor(e.y[id] / FP) * S + Math.floor(e.x[id] / FP);
+      if (c < 0 || c >= head.length) continue;
+      this.cellNext[id] = head[c];
+      head[c] = id;
+    }
+  }
+
+  /** Edge-to-edge distance between two entities (fixed-point). */
+  private gap(a: number, b: number): number {
+    const e = this.ents;
+    if (ENTITY_DEFS[e.kind[b]].building) {
+      const [x0, y0, x1, y1] = this.footRectFp(b);
+      const dx = Math.max(x0 - e.x[a], 0, e.x[a] - x1);
+      const dy = Math.max(y0 - e.y[a], 0, e.y[a] - y1);
+      return Math.max(0, isqrt(dx * dx + dy * dy) - e.radius[a]);
+    }
+    if (ENTITY_DEFS[e.kind[a]].building) return this.gap(b, a);
+    const dx = e.x[b] - e.x[a], dy = e.y[b] - e.y[a];
+    return Math.max(0, isqrt(dx * dx + dy * dy) - e.radius[a] - e.radius[b]);
+  }
+
+  private validTarget(a: number, t: number): boolean {
+    const e = this.ents;
+    return t >= 0 && t < e.count && e.alive[t] === 1 && this.isEnemy(e.owner[a], e.owner[t]);
+  }
+
+  /**
+   * Nearest enemy within `radius` tiles. Units first (siege prefers buildings);
+   * ties broken by id so every client picks the same one.
+   */
+  private acquire(a: number, radius: number): number {
+    const e = this.ents;
+    const def = ENTITY_DEFS[e.kind[a]];
+    const S = this.map.size;
+    const r2 = radius * FP * radius * FP;
+    const cx = Math.floor(e.x[a] / FP), cy = Math.floor(e.y[a] / FP);
+    let bestU = -1, bestUD = r2 + 1;
+    const preferBuildings = def.armor === 'siege';
+    if (!preferBuildings) {
+      for (let gy = cy - radius; gy <= cy + radius; gy++) {
+        if (gy < 0 || gy >= S) continue;
+        for (let gx = cx - radius; gx <= cx + radius; gx++) {
+          if (gx < 0 || gx >= S) continue;
+          for (let j = this.cellHead[gy * S + gx]; j !== -1; j = this.cellNext[j]) {
+            if (!this.isEnemy(e.owner[a], e.owner[j])) continue;
+            const dx = e.x[j] - e.x[a], dy = e.y[j] - e.y[a];
+            const d = dx * dx + dy * dy;
+            if (d < bestUD || (d === bestUD && j < bestU)) { bestUD = d; bestU = j; }
+          }
+        }
+      }
+      if (bestU >= 0) return bestU;
+    }
+    let bestB = -1, bestBD = radius * FP + 1;
+    for (let j = 0; j < e.count; j++) {
+      if (!e.alive[j] || !ENTITY_DEFS[e.kind[j]].building || !this.isEnemy(e.owner[a], e.owner[j])) continue;
+      const d = this.gap(a, j);
+      if (d < bestBD) { bestBD = d; bestB = j; }
+    }
+    if (bestB >= 0 || !preferBuildings) return bestB;
+    // Siege with no building nearby falls back to units.
+    for (let gy = cy - radius; gy <= cy + radius; gy++) {
+      if (gy < 0 || gy >= S) continue;
+      for (let gx = cx - radius; gx <= cx + radius; gx++) {
+        if (gx < 0 || gx >= S) continue;
+        for (let j = this.cellHead[gy * S + gx]; j !== -1; j = this.cellNext[j]) {
+          if (!this.isEnemy(e.owner[a], e.owner[j])) continue;
+          const dx = e.x[j] - e.x[a], dy = e.y[j] - e.y[a];
+          const d = dx * dx + dy * dy;
+          if (d < bestUD || (d === bestUD && j < bestU)) { bestUD = d; bestU = j; }
+        }
+      }
+    }
+    return bestU;
+  }
+
+  private combatSystem(): void {
+    const e = this.ents;
+    for (let a = 0; a < e.count; a++) {
+      if (!e.alive[a]) continue;
+      const def = ENTITY_DEFS[e.kind[a]];
+      const atk = def.attack;
+      if (!atk) continue;
+      if (def.building && !e.built[a]) continue;
+      if (e.cooldown[a] > 0) e.cooldown[a]--;
+      e.attacking[a] = 0;
+      if (e.task[a] !== Task.None) continue;
+
+      let t = e.attackTarget[a];
+      if (t >= 0 && !this.validTarget(a, t)) {
+        t = -1;
+        e.attackTarget[a] = -1;
+        if (e.order[a] === Order.Attack) {
+          e.order[a] = Order.None;
+          e.guardX[a] = e.x[a];
+          e.guardY[a] = e.y[a];
+          this.halt(a);
+        }
+        if (e.order[a] === Order.AttackMove) this.startMove([a], [{ x: e.amX[a], y: e.amY[a] }]);
+      }
+      const rangeFp = Math.round(atk.range * FP);
+      // Acquire: buildings within range, idle units within sight (staggered), attack-move always.
+      if (t < 0) {
+        const idle = e.order[a] === Order.None && !e.moving[a];
+        const am = e.order[a] === Order.AttackMove;
+        if (def.building) t = (this.tick + a) % 3 === 0 ? this.acquire(a, Math.ceil(atk.range) + 1) : -1;
+        else if (am || (idle && (this.tick + a) % 4 === 0)) t = this.acquire(a, def.sight);
+        if (t >= 0) {
+          e.attackTarget[a] = t;
+          e.chaseTimer[a] = 0;
+          if (idle) { e.guardX[a] = e.x[a]; e.guardY[a] = e.y[a]; }
+        }
+      }
+      if (t < 0) continue;
+
+      const gap = this.gap(a, t);
+      if (def.building) {
+        if (gap > rangeFp) { e.attackTarget[a] = -1; continue; }
+      } else if (gap > rangeFp) {
+        // Leash idle defenders so they do not chase across the map.
+        if (e.order[a] === Order.None) {
+          const gx = e.x[a] - e.guardX[a], gy = e.y[a] - e.guardY[a];
+          if (gx * gx + gy * gy > LEASH * FP * LEASH * FP) {
+            e.attackTarget[a] = -1;
+            this.startMove([a], [{ x: e.guardX[a], y: e.guardY[a] }]);
+            e.order[a] = Order.Move;
+            continue;
+          }
+        }
+        if (e.chaseTimer[a] === 0 || !e.moving[a]) {
+          e.chaseTimer[a] = 8;
+          const goal = ENTITY_DEFS[e.kind[t]].building ? this.nearestRectPoint(a, t) : { x: e.x[t], y: e.y[t] };
+          this.startMove([a], [goal]);
+        } else e.chaseTimer[a]--;
+        continue;
+      }
+      // In range: stand and fight.
+      if (e.moving[a]) {
+        e.moving[a] = 0;
+        this.paths.delete(a);
+        this.releaseFlow(a);
+      }
+      e.attacking[a] = 1;
+      if (e.cooldown[a] > 0) continue;
+      e.cooldown[a] = Math.round(atk.cooldown * TICK_HZ);
+      const dmg = counterDamage(def, ENTITY_DEFS[e.kind[t]]);
+      if (atk.projectile) {
+        const dx = e.x[t] - e.x[a], dy = e.y[t] - e.y[a];
+        const dist = isqrt(dx * dx + dy * dy);
+        const ticks = Math.max(1, Math.round((dist * TICK_HZ) / (atk.projectile * FP)));
+        this.projectiles.push({ attacker: a, attackerOwner: e.owner[a], target: t, damage: dmg, ticks, siege: def.armor === 'siege' });
+        this.events.push({ t: 'shot', missile: atk.missile ?? 'arrow', owner: e.owner[a], x: e.x[a], y: e.y[a], target: t, ticks });
+      } else {
+        this.damage(t, dmg, a, e.owner[a], def.armor === 'siege');
+      }
+    }
+  }
+
+  private nearestRectPoint(a: number, b: number): Waypoint {
+    const e = this.ents;
+    const [x0, y0, x1, y1] = this.footRectFp(b);
+    const pad = Math.round(FP * 0.4) + e.radius[a];
+    return {
+      x: Math.min(Math.max(e.x[a], x0 - pad), x1 + pad),
+      y: Math.min(Math.max(e.y[a], y0 - pad), y1 + pad),
+    };
+  }
+
+  private projectileSystem(): void {
+    if (!this.projectiles.length) return;
+    const keep: Projectile[] = [];
+    for (const p of this.projectiles) {
+      if (--p.ticks > 0) { keep.push(p); continue; }
+      const e = this.ents;
+      if (e.alive[p.target] && this.isEnemy(p.attackerOwner, e.owner[p.target])) {
+        this.damage(p.target, p.damage, p.attacker, p.attackerOwner, p.siege);
+      }
+    }
+    this.projectiles = keep;
+  }
+
+  /** Apply damage; handles death, building destruction and city capture. */
+  private damage(t: number, dmg: number, attacker: number, attackerOwner: number, siege: boolean): void {
+    const e = this.ents;
+    e.hp[t] -= dmg;
+    this.events.push({ t: 'hit', target: t, owner: e.owner[t], attackerOwner, x: e.x[t], y: e.y[t] });
+    // Struck idle units fight back.
+    if (attacker >= 0 && e.alive[attacker] && ENTITY_DEFS[e.kind[t]].attack && !ENTITY_DEFS[e.kind[t]].building &&
+        e.order[t] === Order.None && e.attackTarget[t] < 0 && e.task[t] === Task.None) {
+      e.attackTarget[t] = attacker;
+      e.guardX[t] = e.x[t];
+      e.guardY[t] = e.y[t];
+    }
+    if (e.hp[t] > 0) return;
+    if (e.kind[t] === EntityKind.City && e.built[t] && !siege && attackerOwner >= 0) this.capture(t, attackerOwner);
+    else this.kill(t);
+  }
+
+  private capture(city: number, to: number): void {
+    const e = this.ents;
+    const from = e.owner[city];
+    e.owner[city] = to;
+    e.hp[city] = Math.floor((ENTITY_DEFS[e.kind[city]].hp * CAPTURE_HP_PCT) / 100);
+    e.hasRally[city] = 0;
+    const q = this.trainQueues.get(city);
+    if (q) this.trainQueues.delete(city);
+    e.trainProgress[city] = 0;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i]) continue;
+      if (e.target[i] === city && e.owner[i] !== to) this.clearTask(i);
+      if (e.attackTarget[i] === city && !this.isEnemy(e.owner[i], to)) e.attackTarget[i] = -1;
+    }
+    this.recomputeTerritory();
+    this.events.push({ t: 'capture', id: city, from, to, x: e.x[city], y: e.y[city] });
+  }
+
+  private kill(id: number): void {
+    const e = this.ents;
+    const def = ENTITY_DEFS[e.kind[id]];
+    this.events.push({ t: 'death', id, kind: e.kind[id], owner: e.owner[id], x: e.x[id], y: e.y[id] });
+    if (def.building) {
+      this.grid.stampBuilding(e.x[id], e.y[id], def.footprint, -1, e.kind[id] !== EntityKind.Farm);
+      this.trainQueues.delete(id);
+      this.campSpots.delete(id);
+    }
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || i === id) continue;
+      if (e.target[i] === id) this.clearTask(i);
+      if (e.attackTarget[i] === id) e.attackTarget[i] = -1;
+    }
+    this.paths.delete(id);
+    this.releaseFlow(id);
+    this.orders.delete(id);
+    e.remove(id);
+    if (def.border) this.recomputeTerritory();
+  }
+
+  /** Units inside enemy borders slowly lose health. */
+  private attritionSystem(): void {
+    const e = this.ents;
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id] || e.radius[id] === 0) continue;
+      const o = this.territory.ownerAt(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP));
+      if (!this.isEnemy(e.owner[id], o)) continue;
+      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * ATTRITION_PCT) / 100));
+      e.hp[id] -= loss;
+      this.events.push({ t: 'attrition', owner: e.owner[id], x: e.x[id], y: e.y[id] });
+      if (e.hp[id] <= 0) this.kill(id);
+    }
+  }
+
   private updateVisibility(): void {
     const e = this.ents;
     this.vis.clear();
@@ -899,12 +1271,14 @@ export class World {
       h ^= (v >>> 24) & 0xff; h = Math.imul(h, 0x01000193);
     };
     mix(this.tick);
+    for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
     const e = this.ents;
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i]) continue;
       mix(i); mix(e.kind[i]); mix(e.owner[i]); mix(e.x[i]); mix(e.y[i]); mix(e.hp[i]); mix(e.moving[i]);
       mix(e.tx[i]); mix(e.ty[i]);
       mix(e.built[i]); mix(e.progress[i]); mix(e.task[i]); mix(e.target[i]); mix(e.slot[i]); mix(e.trainProgress[i]);
+      mix(e.order[i]); mix(e.attackTarget[i]); mix(e.cooldown[i]);
     }
     for (const p of this.players) {
       mix(p.age);

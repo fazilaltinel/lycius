@@ -7,6 +7,7 @@ import { FogLayer } from './fog';
 import { MoveMarkers } from './markers';
 import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
+import { Effects } from './effects';
 import { buildTerrain, sampleHeight, WATER_Y } from './terrain';
 
 export class GameScene {
@@ -19,6 +20,7 @@ export class GameScene {
   readonly borders: BorderLayer;
   readonly ghost: PlacementGhost;
   readonly rally: THREE.Group;
+  readonly effects: Effects;
   private sun: THREE.DirectionalLight;
   private water: THREE.Object3D | undefined;
   private clockStart = performance.now();
@@ -58,6 +60,8 @@ export class GameScene {
     this.scene.add(this.borders.group);
     this.ghost = new PlacementGhost(map);
     this.scene.add(this.ghost.group);
+    this.effects = new Effects(map, this.entities);
+    this.scene.add(this.effects.group);
     this.rally = rallyFlag();
     this.rally.visible = false;
     this.scene.add(this.rally);
@@ -90,8 +94,9 @@ export class GameScene {
     this.sun.target.position.copy(t);
     if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
     this.fog.update(dt);
-    this.entities.update(now, tickMs);
+    this.entities.update(now, tickMs, this.camera.cam);
     this.markers.update(dt);
+    this.effects.update(dt);
     this.renderer.render(this.scene, this.camera.cam);
   }
 

@@ -30,4 +30,8 @@ export const FX = {
   rally: BRAND.limestone,
   placeOk: UI.good,
   placeBad: UI.danger,
+  attack: UI.danger,
+  barOwn: UI.good,
+  barEnemy: '#D96B5A',
+  barLow: UI.warn,
 } as const;

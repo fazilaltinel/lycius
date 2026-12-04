@@ -1,12 +1,12 @@
 import { Command } from './sim/commands';
 import { MapData } from './sim/mapgen';
-import { GameSetup } from './sim/world';
+import { GameSetup, SimEvent } from './sim/world';
 import { ResourceBag } from './data/resources';
 
 /**
  * Entity snapshot layout per entity:
- * [id, kind, owner, x, y, hp, build‰ (1000 = finished), task | working << 2, aux]
- * aux = working gatherers for buildings, task target for units.
+ * [id, kind, owner, x, y, hp, build‰ (1000 = finished), task | working << 2 | attacking << 3, aux]
+ * aux = working gatherers for buildings; attack target (when attacking) or task target for units.
  */
 export const SNAP_STRIDE = 9;
 
@@ -43,4 +43,6 @@ export type FromWorker =
       territory?: Int8Array;
       /** Local player's training queues and rally points. */
       queues: QueueSnap[];
+      /** Sim events since the previous snapshot. */
+      events: SimEvent[];
     };

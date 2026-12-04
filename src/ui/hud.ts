@@ -37,6 +37,13 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Farm]: 'farm',
   [EntityKind.WoodCamp]: 'woodcamp',
   [EntityKind.Mine]: 'mine',
+  [EntityKind.Barracks]: 'barracks',
+  [EntityKind.Stable]: 'stable',
+  [EntityKind.SiegeWorks]: 'siege',
+  [EntityKind.Spearman]: 'spearman',
+  [EntityKind.Bowman]: 'bowman',
+  [EntityKind.Rider]: 'rider',
+  [EntityKind.Catapult]: 'catapult',
 };
 
 export interface EconomyView {
@@ -237,8 +244,12 @@ export class Hud {
       stat('Workers', `${first.aux} / ${def.gather.slots}`);
       stat(RESOURCE_LABEL[def.gather.resource], `+${first.aux * def.gather.rate}/min`);
     }
+    if (def.attack) {
+      stat('Attack', `${def.attack.damage}${def.attack.range >= 1 ? ` · range ${def.attack.range}` : ''}`);
+    }
     if (!def.building) stat('Speed', def.speed.toFixed(1));
     if (!def.building && first.task) stat('Task', first.task === 1 ? 'Building' : 'Gathering');
+    if (!def.building && first.attacking) stat('Status', 'Fighting');
     stat('Sight', String(def.sight));
     this.selBody.appendChild(stats);
 

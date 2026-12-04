@@ -27,6 +27,7 @@ export interface RenderEnt {
   build: number;
   task: number;
   working: boolean;
+  attacking: boolean;
   /** Workers (buildings) or task target (units). */
   aux: number;
   /** Raw fixed-point position. */
@@ -167,6 +168,101 @@ function mineModel(parent: THREE.Object3D) {
   return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
 }
 
+const WOOD = '#8a6a4a', DARK_WOOD = '#5d4330', SKIN = '#e2bf9c', IRON = '#9aa1a6', BRONZE = '#b8925a', STONE = '#b4ab99';
+
+/** Roof prism: a 4-sided cone stretched to a rectangle. */
+const roof = (w: number, h: number, d: number, x: number, y: number, z: number) =>
+  new THREE.ConeGeometry(Math.SQRT1_2, h, 4).rotateY(Math.PI / 4).scale(w, 1, d).translate(x, y + h / 2, z);
+
+const nonIdx = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
+const model = (neutral: THREE.BufferGeometry[], team: THREE.BufferGeometry[], parent: THREE.Object3D) =>
+  new InstancedModel(mergeGeometries(neutral)!, mergeGeometries(team.map(nonIdx))!, parent);
+
+function footSoldier(parent: THREE.Object3D, weapon: 'spear' | 'bow') {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.CylinderGeometry(0.09, 0.1, 0.28, 6).translate(0, 0.14, 0), '#4d3f33'));
+  n.push(part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 0.68, 0), SKIN));
+  if (weapon === 'spear') {
+    n.push(part(new THREE.SphereGeometry(0.115, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 0.7, 0), BRONZE)); // helmet
+    n.push(part(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 10).rotateX(Math.PI / 2).translate(-0.17, 0.44, 0.06), BRONZE)); // shield
+    n.push(part(new THREE.CylinderGeometry(0.015, 0.015, 1.15, 4).translate(0.17, 0.62, 0.02), WOOD));
+    n.push(part(new THREE.ConeGeometry(0.035, 0.12, 4).translate(0.17, 1.25, 0.02), IRON));
+  } else {
+    n.push(part(new THREE.TorusGeometry(0.22, 0.015, 4, 10, Math.PI).rotateZ(-Math.PI / 2).translate(0.16, 0.5, 0.06), WOOD));
+    n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 0.3, 6).rotateX(0.3).translate(-0.06, 0.52, -0.13), DARK_WOOD));
+  }
+  const body = new THREE.CylinderGeometry(0.115, 0.145, 0.34, 6).translate(0, 0.45, 0);
+  return model(n, [body], parent);
+}
+
+function riderModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(0.26, 0.28, 0.78).translate(0, 0.42, 0), '#5e4431'));
+  n.push(part(new THREE.BoxGeometry(0.16, 0.36, 0.16).rotateX(-0.5).translate(0, 0.66, -0.36), '#5e4431'));
+  n.push(part(new THREE.BoxGeometry(0.24, 0.3, 0.66).translate(0, 0.15, 0), '#3f2d21'));
+  n.push(part(new THREE.SphereGeometry(0.085, 8, 6).translate(0, 1.07, 0.02), SKIN));
+  n.push(part(new THREE.SphereGeometry(0.095, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.09, 0.02), IRON));
+  n.push(part(new THREE.CylinderGeometry(0.014, 0.014, 1.3, 4).rotateX(Math.PI / 2 - 0.25).translate(0.16, 0.95, -0.2), WOOD));
+  const team = [
+    new THREE.CylinderGeometry(0.1, 0.13, 0.36, 6).translate(0, 0.8, 0.04),
+    new THREE.BoxGeometry(0.32, 0.06, 0.4).translate(0, 0.58, 0.05), // saddle cloth
+  ];
+  return model(n, team, parent);
+}
+
+function catapultModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  for (const x of [-0.28, 0.28]) {
+    n.push(part(new THREE.BoxGeometry(0.08, 0.1, 1.0).translate(x, 0.2, 0), WOOD));
+    for (const z of [-0.35, 0.35]) n.push(part(new THREE.CylinderGeometry(0.15, 0.15, 0.06, 10).rotateZ(Math.PI / 2).translate(x * 1.25, 0.15, z), DARK_WOOD));
+  }
+  n.push(part(new THREE.BoxGeometry(0.64, 0.08, 0.08).translate(0, 0.25, 0.3), WOOD));
+  n.push(part(new THREE.BoxGeometry(0.64, 0.4, 0.08).translate(0, 0.42, 0.05), WOOD));
+  n.push(part(new THREE.BoxGeometry(0.06, 0.06, 0.95).rotateX(0.55).translate(0, 0.52, -0.15), DARK_WOOD));
+  n.push(part(new THREE.SphereGeometry(0.1, 6, 4).translate(0, 0.78, -0.55), STONE));
+  const team = [new THREE.BoxGeometry(0.5, 0.18, 0.02).translate(0, 0.52, 0.1)];
+  return model(n, team, parent);
+}
+
+function barracksModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.4, 0.75, 1.2).translate(0, 0.375, -0.45), STONE));
+  n.push(part(new THREE.BoxGeometry(0.35, 0.5, 0.06).translate(0, 0.25, 0.16), DARK_WOOD));
+  // training yard posts and a weapon rack
+  for (const x of [-1.0, -0.3, 0.4, 1.1]) n.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.35, 5).translate(x, 0.17, 1.15), WOOD));
+  n.push(part(new THREE.BoxGeometry(2.1, 0.04, 0.05).translate(0.05, 0.32, 1.15), WOOD));
+  n.push(part(new THREE.CylinderGeometry(0.08, 0.1, 0.5, 6).translate(0.9, 0.25, 0.55), '#a88a5e'));
+  for (const x of [-0.95, -0.85, -0.75]) n.push(part(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 4).translate(x, 0.4, 0.5), WOOD));
+  const team = [roof(2.6, 0.55, 1.4, 0, 0.75, -0.45), new THREE.BoxGeometry(0.32, 0.22, 0.02).translate(0.5, 1.25, 0.25)];
+  n.push(part(new THREE.CylinderGeometry(0.015, 0.015, 0.9, 4).translate(0.3, 0.95, 0.25), DARK_WOOD));
+  return model(n, team, parent);
+}
+
+function stableModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(1.8, 0.7, 1.1).translate(-0.25, 0.35, -0.55), '#8f6c4a'));
+  n.push(part(new THREE.BoxGeometry(0.5, 0.45, 0.05).translate(-0.25, 0.23, 0.01), DARK_WOOD));
+  // paddock fence
+  for (let i = 0; i < 6; i++) n.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 5).translate(-1.2 + i * 0.5, 0.15, 1.2), WOOD));
+  n.push(part(new THREE.BoxGeometry(2.6, 0.04, 0.04).translate(0.05, 0.25, 1.2), WOOD));
+  n.push(part(new THREE.BoxGeometry(0.04, 0.04, 1.0).translate(1.25, 0.25, 0.7), WOOD));
+  n.push(part(new THREE.CylinderGeometry(0.22, 0.24, 0.3, 8).rotateZ(Math.PI / 2).translate(1.0, 0.24, -0.6), '#d0b36a'));
+  return model(n, [roof(2.0, 0.5, 1.3, -0.25, 0.7, -0.55)], parent);
+}
+
+function siegeWorksModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  for (const [x, z] of [[-1.1, -0.9], [1.1, -0.9], [-1.1, 0.3], [1.1, 0.3]]) n.push(part(new THREE.BoxGeometry(0.12, 0.9, 0.12).translate(x, 0.45, z), DARK_WOOD));
+  n.push(part(new THREE.BoxGeometry(2.4, 0.5, 0.1).translate(0, 0.25, -0.95), STONE));
+  // crane
+  n.push(part(new THREE.BoxGeometry(0.1, 1.5, 0.1).translate(0.9, 0.75, 0.95), WOOD));
+  n.push(part(new THREE.BoxGeometry(0.08, 0.08, 1.0).rotateX(0.35).translate(0.9, 1.4, 0.6), WOOD));
+  // logs and a half-built frame
+  for (let i = 0; i < 3; i++) n.push(part(new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6).rotateZ(Math.PI / 2).translate(-0.5, 0.08 + (i === 2 ? 0.14 : 0), 0.9 + (i === 2 ? 0.08 : i * 0.16)), '#a07a52'));
+  n.push(part(new THREE.BoxGeometry(0.7, 0.08, 0.08).translate(-0.3, 0.3, -0.3), WOOD));
+  return model(n, [roof(2.6, 0.4, 1.6, 0, 0.9, -0.3)], parent);
+}
+
 export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
@@ -177,6 +273,9 @@ export class EntityRenderer {
   private colors = PLAYER_COLORS.map((c) => new THREE.Color(c.hex));
   private scaffold = new THREE.Color('#9b8f7a');
   selected = new Set<number>();
+  private barBg: THREE.InstancedMesh;
+  private barFg: THREE.InstancedMesh;
+  private barColor = new THREE.Color();
 
   /** The local player; other players' units are hidden outside your vision. */
   localPlayer = 0;
@@ -189,7 +288,25 @@ export class EntityRenderer {
       [EntityKind.Farm]: farmModel(this.group),
       [EntityKind.WoodCamp]: woodCampModel(this.group),
       [EntityKind.Mine]: mineModel(this.group),
+      [EntityKind.Barracks]: barracksModel(this.group),
+      [EntityKind.Stable]: stableModel(this.group),
+      [EntityKind.SiegeWorks]: siegeWorksModel(this.group),
+      [EntityKind.Spearman]: footSoldier(this.group, 'spear'),
+      [EntityKind.Bowman]: footSoldier(this.group, 'bow'),
+      [EntityKind.Rider]: riderModel(this.group),
+      [EntityKind.Catapult]: catapultModel(this.group),
     };
+    // Health bars: camera-facing quads, shown for damaged or selected entities.
+    const quad = new THREE.PlaneGeometry(1, 1);
+    this.barBg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#0d1110', depthTest: false, transparent: true, opacity: 0.85 }), CAP);
+    this.barFg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false }), CAP);
+    for (const b of [this.barBg, this.barFg]) {
+      b.frustumCulled = false;
+      b.count = 0;
+      this.group.add(b);
+    }
+    this.barBg.renderOrder = 10;
+    this.barFg.renderOrder = 11;
     const ringGeo = new THREE.RingGeometry(0.34, 0.42, 24).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(
       ringGeo,
@@ -210,6 +327,41 @@ export class EntityRenderer {
     this.group.add(this.bigRings);
   }
 
+  private updateBars(camera: THREE.Camera) {
+    const m = new THREE.Matrix4();
+    const p = new THREE.Vector3();
+    const sc = new THREE.Vector3();
+    const q = camera.quaternion;
+    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
+    let n = 0;
+    for (const e of this.ents.values()) {
+      if (!e.seen) continue;
+      const def = ENTITY_DEFS[e.kind];
+      const frac = Math.max(0, Math.min(1, e.hp / def.hp));
+      if (frac >= 1 && !this.selected.has(e.id)) continue;
+      if (def.building && e.build < 1000 && !this.selected.has(e.id)) continue;
+      const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
+      const h = def.building ? 0.13 : 0.09;
+      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 1.1;
+      const y = sampleHeight(this.map, e.rx, e.rz) + above;
+      p.set(e.rx, y, e.rz);
+      m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
+      this.barBg.setMatrixAt(n, m);
+      // Fill: left-aligned, shrinks with health.
+      const off = right.clone().multiplyScalar(-(w * (1 - frac)) / 2);
+      m.compose(p.clone().add(off), q, sc.set(Math.max(0.001, w * frac), h, 1));
+      this.barFg.setMatrixAt(n, m);
+      const own = e.owner === this.localPlayer;
+      this.barColor.set(frac < 0.3 ? FX.barLow : own ? FX.barOwn : FX.barEnemy);
+      this.barFg.setColorAt(n, this.barColor);
+      n++;
+    }
+    this.barBg.count = this.barFg.count = n;
+    this.barBg.instanceMatrix.needsUpdate = true;
+    this.barFg.instanceMatrix.needsUpdate = true;
+    if (this.barFg.instanceColor) this.barFg.instanceColor.needsUpdate = true;
+  }
+
   applySnapshot(buf: Int32Array, count: number, now: number) {
     const seen = new Set<number>();
     for (let n = 0; n < count; n++) {
@@ -222,7 +374,7 @@ export class EntityRenderer {
       if (!e) {
         e = {
           id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
-          build: 0, task: 0, working: false, aux: 0, fx: 0, fy: 0,
+          build: 0, task: 0, working: false, attacking: false, aux: 0, fx: 0, fy: 0,
         };
         this.ents.set(id, e);
       } else {
@@ -237,13 +389,14 @@ export class EntityRenderer {
       e.build = buf[o + 6];
       e.task = buf[o + 7] & 3;
       e.working = (buf[o + 7] & 4) !== 0;
+      e.attacking = (buf[o + 7] & 8) !== 0;
       e.aux = buf[o + 8];
     }
     for (const id of this.ents.keys()) if (!seen.has(id)) { this.ents.delete(id); this.selected.delete(id); }
     this.lastSnapTime = now;
   }
 
-  update(now: number, tickMs: number) {
+  update(now: number, tickMs: number, camera: THREE.Camera) {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     for (const m of Object.values(this.models)) m.begin();
     const mat = new THREE.Matrix4();
@@ -277,8 +430,18 @@ export class EntityRenderer {
         y = sampleHeight(this.map, e.rx, e.rz);
         // Working citizens bob gently so the economy looks alive.
         const bob = e.working ? Math.abs(Math.sin(now / 180 + e.id)) * 0.06 : 0;
+        let lx = 0, lz = 0;
+        if (e.attacking) {
+          const t = this.ents.get(e.aux);
+          if (t) e.heading = Math.atan2(t.rx - e.rx, t.rz - e.rz);
+          // Melee units lunge; ranged and siege recoil slightly.
+          const melee = (def.attack?.range ?? 0) < 1;
+          const k = Math.max(0, Math.sin(now / (melee ? 90 : 160) + e.id)) * (melee ? 0.16 : 0.05);
+          lx = Math.sin(e.heading) * k * (melee ? 1 : -1);
+          lz = Math.cos(e.heading) * k * (melee ? 1 : -1);
+        }
         q.setFromAxisAngle(up, e.heading);
-        mat.compose(v.set(e.rx, y + bob, e.rz), q, one);
+        mat.compose(v.set(e.rx + lx, y + bob, e.rz + lz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       }
       if (this.selected.has(e.id)) {
@@ -290,6 +453,7 @@ export class EntityRenderer {
       }
     }
     for (const m of Object.values(this.models)) m.end();
+    this.updateBars(camera);
     this.rings.count = r;
     this.bigRings.count = br;
     this.bigRings.instanceMatrix.needsUpdate = true;

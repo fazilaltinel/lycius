@@ -2,7 +2,7 @@
 import { LocalCommandQueue } from './net/commandQueue';
 import { ENTITY_DEFS } from './data/entities';
 import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
-import { TICK_HZ, World } from './sim/world';
+import { SimEvent, TICK_HZ, World } from './sim/world';
 
 declare const self: DedicatedWorkerGlobalScope;
 
@@ -15,6 +15,7 @@ let timer: ReturnType<typeof setInterval> | null = null;
 let acc = 0;
 let fogDirty = true;
 let territoryVersion = -1;
+let pendingEvents: SimEvent[] = [];
 let last = 0;
 
 function post(msg: FromWorker, transfer: Transferable[] = []) {
@@ -37,8 +38,8 @@ function snapshot() {
     buf[o + 5] = e.hp[i];
     const def = ENTITY_DEFS[e.kind[i]];
     buf[o + 6] = e.built[i] ? 1000 : Math.floor((e.progress[i] * 1000) / (def.time * TICK_HZ));
-    buf[o + 7] = e.task[i] | (e.working[i] << 2);
-    buf[o + 8] = def.building ? e.workers[i] : e.target[i];
+    buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3);
+    buf[o + 8] = def.building ? e.workers[i] : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }
   let fog: Uint8Array | undefined;
@@ -73,6 +74,7 @@ function snapshot() {
       fog,
       territory,
       queues,
+      events: pendingEvents,
       tick: w.tick,
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
       ents: buf,
@@ -88,6 +90,7 @@ function snapshot() {
     },
     transfer,
   );
+  pendingEvents = [];
 }
 
 function loop() {
@@ -100,6 +103,8 @@ function loop() {
   while (acc >= dt && steps < 5) {
     const cmds = queue.take(world!.tick + 1) ?? [];
     world!.step(cmds);
+    for (const ev of world!.events) pendingEvents.push(ev);
+    world!.events = [];
     acc -= dt;
     steps++;
   }

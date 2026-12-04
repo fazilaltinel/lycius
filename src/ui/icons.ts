@@ -34,6 +34,14 @@ export const ICONS = {
   back: wrap(`<path d="M10 6l-6 6 6 6"/><path d="M4 12h16"/>`),
   rally: wrap(`<path d="M6 21V3"/><path d="M6 4h12l-3 4 3 4H6z" fill="currentColor"/>`),
   hammer: wrap(`<path d="M4 20l9-9"/><path d="M11 5l4-2 6 6-2 4z" fill="currentColor"/>`),
+  spearman: wrap(`<path d="M17 3v18"/><path d="M15 6l2-4 2 4z" fill="currentColor"/><circle cx="9" cy="5.5" r="2.5" fill="currentColor"/><path d="M5 21v-6l2-5h4l2 5v6"/>`),
+  bowman: wrap(`<path d="M15 3c5 4 5 14 0 18"/><path d="M15 3v18" stroke-width="1"/><path d="M6 12h12"/><circle cx="7" cy="5.5" r="2.5" fill="currentColor"/>`),
+  rider: wrap(`<path d="M3 17l3-6h9l3-3 3 1-2 4v4"/><path d="M6 17v3M15 17v3"/><path d="M10 9l8-7"/><circle cx="10" cy="5" r="2.2" fill="currentColor"/>`),
+  catapult: wrap(`<path d="M3 17h14"/><circle cx="6" cy="19" r="2"/><circle cx="14" cy="19" r="2"/><path d="M8 17l9-12"/><circle cx="18.5" cy="4" r="2" fill="currentColor"/>`),
+  barracks: wrap(`<path d="M2 20h20"/><path d="M3 20v-8h18v8"/><path d="M2 12l10-6 10 6z" fill="currentColor"/><path d="M10 20v-4h4v4"/>`),
+  stable: wrap(`<path d="M2 20h20"/><path d="M4 20V11l6-4 6 4v9"/><path d="M8 20v-5h4v5"/><path d="M16 15h6M16 18h6"/>`),
+  siege: wrap(`<path d="M2 20h20"/><path d="M4 20V10h10v10"/><path d="M14 12l7-8"/><path d="M3 10l6-4 6 4z" fill="currentColor"/>`),
+  sword: wrap(`<path d="M5 19L18 6V3h3v3L8 19"/><path d="M4 16l4 4"/><path d="M3 21l2-2"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

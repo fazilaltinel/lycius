@@ -9,7 +9,9 @@ export type Command =
   | { type: 'work'; ids: number[]; target: number }
   | { type: 'train'; building: number; kind: number; count: number }
   | { type: 'cancelTrain'; building: number; index: number }
-  | { type: 'rally'; building: number; x: number; y: number };
+  | { type: 'rally'; building: number; x: number; y: number }
+  | { type: 'attack'; ids: number[]; target: number }
+  | { type: 'attackMove'; ids: number[]; x: number; y: number };
 
 export interface StampedCommand {
   tick: number;
