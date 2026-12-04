@@ -54,6 +54,28 @@ const TANK_PAINT: Record<string, string> = { Main: '#5d6648', Main_Dark: '#40472
 /** Zsky vehicles: yellow bodywork repainted army olive. */
 const ZSKY_PAINT: Record<string, string> = { DarkYellow_Aircraft: '#5d6648', Yellow_LightTank: '#5d6648' };
 
+/** Poly Pizza models (various authors): per-model repaints and team parts. */
+const PP_PAINT: Record<string, string> = { 'flyingwing/mat21': '#3b3e42' };
+/** The field gun comes in toy teal and orange: wood carriage, dark wheels, bronze barrel. */
+function fieldGunPaint(c: THREE.Color): THREE.Color {
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  const h = hsl.h * 360;
+  if (h > 150 && h < 200 && hsl.s > 0.2) return new THREE.Color('#5f5038');
+  if (h > 15 && h < 50 && hsl.s > 0.3) return new THREE.Color('#4a3a2a');
+  if (hsl.l > 0.7) return new THREE.Color('#8c7a52');
+  return c;
+}
+
+function ppTeam(name: string, mat: string, c: THREE.Color): boolean {
+  if (/^Red/.test(mat)) return true; // Zsky turrets: red trim
+  if (name === 'jet') return mat === '78909C';
+  const hsl = { h: 0, s: 0, l: 0 };
+  c.getHSL(hsl);
+  const red = (hsl.h < 0.04 || hsl.h > 0.95) && hsl.s > 0.45;
+  return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser') && red;
+}
+
 /** Fantasy town banners are team cloth whatever their colour. */
 const TEAM_WHOLE = new Set(['fantasy-town-kit/banner-red', 'fantasy-town-kit/banner-green']);
 
@@ -93,7 +115,8 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
     const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
     for (const g of groups) {
       const mat = mats[g.materialIndex ?? 0] as THREE.MeshStandardMaterial;
-      const paint = pack === 'q/tanks' ? TANK_PAINT[mat.name] : pack === 'zsky' ? ZSKY_PAINT[mat.name] : undefined;
+      const paint = pack === 'q/tanks' ? TANK_PAINT[mat.name] : pack === 'zsky' ? ZSKY_PAINT[mat.name]
+        : pack === 'pp' ? PP_PAINT[`${name}/${mat.name}`] ?? (/^Yellow/.test(mat.name) ? '#5d6648' : undefined) : undefined;
       const base = paint ? new THREE.Color(paint) : mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
       let sample: ReturnType<typeof sampler> = null;
       if (mat.map) {
@@ -109,8 +132,11 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
           col = recolor(pack, name, sample(u, v).multiply(base));
         }
         // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
+        if (pack === 'pp' && name === 'fieldgun') col = fieldGunPaint(col);
+        if (pack === 'pp' && name === 'howitzer') { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; if (l > 0.25) col = new THREE.Color('#5d6648').multiplyScalar(0.8 + l * 0.4); }
         const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light')
-          || (pack === 'zsky' && /^(Orange|Red|DarkRed|DarkBlue|Yellow_SuperTank|Yellow_LightTank)/.test(mat.name));
+          || (pack === 'zsky' && /^(Orange|Red|DarkRed|DarkBlue|Yellow_SuperTank|Yellow_LightTank)/.test(mat.name))
+          || (pack === 'pp' && ppTeam(name, mat.name, col));
         for (let k = 0; k < 3; k++) {
           const i = t + k;
           if (toTeam) {
@@ -218,7 +244,7 @@ function keepTextured(root: THREE.Object3D): TexturedPart[] {
 }
 
 /** Skinned, animated models kept whole (characters and their animation library). */
-export const SKINNED: Record<string, string[]> = { 'q/chars': ['peasant', 'peasantF', 'ranger', 'anims', 'baseM', 'baseF', 'hairM', 'hairF'] };
+export const SKINNED: Record<string, string[]> = { 'q/animals': ['Horse'], 'q/chars': ['peasant', 'peasantF', 'ranger', 'anims', 'baseM', 'baseF', 'hairM', 'hairF'] };
 const skinned = new Map<string, { scene: THREE.Object3D; clips: THREE.AnimationClip[] }>();
 export const skinnedOf = (key: string) => skinned.get(key);
 

@@ -215,5 +215,18 @@
   "jeep",
   "lighttank",
   "tank"
+ ],
+ "pp": [
+  "biplane",
+  "fighter",
+  "jet",
+  "flyingwing",
+  "cruiser",
+  "destroyer",
+  "fieldgun",
+  "howitzer",
+  "bombard",
+  "aagun",
+  "sam"
  ]
 }

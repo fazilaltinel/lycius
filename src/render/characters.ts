@@ -26,6 +26,12 @@ type G = THREE.BufferGeometry;
 
 interface Rig {
   body: string;
+  /** Asset key when the body is not a q/chars model (the horse). */
+  src?: string;
+  /** World height (default: a person). */
+  height?: number;
+  /** Poses per state (default FRAMES). */
+  frames?: number[];
   /** More skinned parts on the same skeleton: a base body (only its head is kept) and hair. */
   extras?: string[];
   /** Clip per pose, from the animation library (or the body's own clips). */
@@ -50,6 +56,11 @@ const RIGS: Record<string, Rig> = {
   melee: { body: 'ranger', extras: ['baseM'], clips: ['Sword_Idle', 'Walk_Loop', 'Sword_Attack', 'Interact'], team: UAL_TEAM.ranger },
   archer: { body: 'ranger', extras: ['baseM'], clips: ['Idle_Loop', 'Walk_Loop', 'Spell_Simple_Shoot', 'Interact'], team: UAL_TEAM.ranger },
   gunner: { body: 'ranger', extras: ['baseM'], clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'], team: UAL_TEAM.ranger },
+  horse: {
+    body: 'Horse', src: 'q/animals/Horse', ownClips: true, height: 1.12, frames: [1, 8, 1, 6],
+    clips: ['Idle', 'Gallop', 'Idle', 'Eating'], team: () => false,
+  },
+  riderSit: { body: 'ranger', extras: ['baseM'], clips: ['Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop'], team: UAL_TEAM.ranger },
   modern: {
     // The base body is a fitted suit: it becomes the uniform, in team colour; skin stays.
     body: 'baseM', clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'],
@@ -159,7 +170,7 @@ const SHIELD: Gear = (n, t) => {
   n.push(col(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8).rotateZ(Math.PI / 2).translate(-0.065, 0, 0), BRONZE));
 };
 
-interface Look { rig: string; hand?: string; head?: string; shield?: boolean }
+interface Look { rig: string; hand?: string; head?: string; shield?: boolean; /** Mounted: rig is the horse, a seated rider rides on it. */ mount?: boolean }
 
 /** Which look each foot unit uses. Kinds not listed keep their hand-built model. */
 export const LOOKS: Partial<Record<EntityKind, Look>> = {
@@ -174,6 +185,12 @@ export const LOOKS: Partial<Record<EntityKind, Look>> = {
   [EntityKind.Musketeer]: { rig: 'gunner', hand: 'musket', head: 'broad' },
   [EntityKind.Fusilier]: { rig: 'gunner', hand: 'musket', head: 'tricorne' },
   [EntityKind.Grenadier]: { rig: 'gunner', hand: 'musket', head: 'mitre' },
+  [EntityKind.Scout]: { rig: 'horse', mount: true },
+  [EntityKind.Rider]: { rig: 'horse', mount: true, hand: 'spear' },
+  [EntityKind.Horseman]: { rig: 'horse', mount: true, hand: 'spear', head: 'crest' },
+  [EntityKind.Knight]: { rig: 'horse', mount: true, hand: 'sword', head: 'kettle', shield: true },
+  [EntityKind.Cuirassier]: { rig: 'horse', mount: true, hand: 'sword', head: 'morion' },
+  [EntityKind.Dragoon]: { rig: 'horse', mount: true, hand: 'musket', head: 'tricorne' },
   [EntityKind.Rifleman]: { rig: 'gunner', hand: 'rifle', head: 'kettle' },
   [EntityKind.Infantry]: { rig: 'modern', hand: 'rifle', head: 'combat' },
   [EntityKind.AssaultInfantry]: { rig: 'modern', hand: 'rifle', head: 'combat' },
@@ -185,6 +202,11 @@ export const LOOKS: Partial<Record<EntityKind, Look>> = {
 interface Baked {
   /** models[pose][frame] */
   models: InstancedModel[][];
+  frames: number[];
+  /** Saddle bone (horse) per pose/frame. */
+  back: THREE.Matrix4[][];
+  /** A single posed copy (rawClip bakes): geometry instead of instanced models. */
+  raw?: { n: G; t: G; pelvis: THREE.Vector3 };
   durations: number[];
   /** Bone frames per pose/frame for gear: right hand, head, left forearm. */
   hand: THREE.Matrix4[][];
@@ -225,7 +247,7 @@ export class CharacterBank {
     const look = LOOKS[kind]!;
     const rigName = look.rig === 'citizen' && id % 3 === 1 ? 'citizenF' : look.rig;
     const r = this.rigs.get(rigName)!;
-    const F = FRAMES[pose];
+    const F = r.frames[pose];
     const t = now / 1000 / r.durations[pose] + (id * 0.37) % 1;
     const f = Math.floor((t - Math.floor(t)) * F) % F;
     r.models[pose][f].push(mat, color);
@@ -241,8 +263,10 @@ export class CharacterBank {
     return b;
   }
 
-  private bake(rig: Rig): Baked {
-    const src = skinnedOf(`q/chars/${rig.body}`)!;
+  private bake(rig: Rig, rawClip?: string): Baked {
+    const src = skinnedOf(rig.src ?? `q/chars/${rig.body}`)!;
+    const height = rig.height ?? HEIGHT;
+    const frames = rig.frames ?? FRAMES;
     const clipsFrom = rig.ownClips ? src.clips : skinnedOf('q/chars/anims')!.clips;
     const obj = cloneSkinned(src.scene);
     const roots = [obj, ...(rig.extras ?? []).map((k) => skinnedOf(`q/chars/${k}`)).filter((x) => !!x).map((x) => cloneSkinned(x!.scene))];
@@ -258,6 +282,7 @@ export class CharacterBank {
     }));
     const bone = (re: RegExp) => { let found: THREE.Object3D | null = null; obj.traverse((o) => { if (!found && (o as THREE.Bone).isBone && re.test(o.name)) found = o; }); return found as THREE.Object3D | null; };
     const handR = bone(/^hand_r$|^Fist\.?R|LowerArm\.R/i), head = bone(/^head$/i), handL = bone(/^hand_l$|^Fist\.?L|LowerArm\.L/i);
+    const back = bone(/^Torso$/) ?? bone(/^Back$/), pelvis = bone(/^pelvis$/i);
     const headVertex = (m: THREE.SkinnedMesh, i: number) => {
       const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
       let best = 0, bw = -1;
@@ -338,21 +363,38 @@ export class CharacterBank {
       const p = sampleFrame();
       let minY = Infinity, maxY = -Infinity, cx = 0, cz = 0;
       for (let i = 0; i < base; i++) { minY = Math.min(minY, p[i * 3 + 1]); maxY = Math.max(maxY, p[i * 3 + 1]); cx += p[i * 3]; cz += p[i * 3 + 2]; }
-      const s = HEIGHT / (maxY - minY);
+      const s = height / (maxY - minY);
       fix.makeRotationY(Math.PI).premultiply(new THREE.Matrix4().makeScale(s, s, s));
       fix.premultiply(new THREE.Matrix4().makeTranslation((-cx / base) * -s, -minY * s, (-cz / base) * -s));
       for (const a of acts) a.stop();
     }
     const neutralIndex = new THREE.BufferAttribute(new Uint32Array(neutralIdx), 1);
     const teamIndex = new THREE.BufferAttribute(new Uint32Array(teamIdx.length ? teamIdx : [0, 0, 0]), 1);
-    const b: Baked = { models: [], durations: [], hand: [], head: [], lhand: [] };
+    const boneMat = (bn: THREE.Object3D | null) => (bn ? bn.matrixWorld.clone().premultiply(fix) : fix.clone());
+    if (rawClip) {
+      // One still pose as plain geometry (the seated rider).
+      const c = clip(rawClip);
+      mixers.forEach((mx, i) => { mx.stopAllAction(); mx.clipAction(c, roots[i]).reset().play(); mx.setTime(0); });
+      const posAttr = new THREE.BufferAttribute(sampleFrame(), 3);
+      const n = new THREE.BufferGeometry();
+      n.setAttribute('position', posAttr); n.setAttribute('color', colorAttr); n.setIndex(neutralIndex);
+      const t = new THREE.BufferGeometry();
+      t.setAttribute('position', posAttr); t.setIndex(teamIndex);
+      for (const mx of mixers) mx.stopAllAction();
+      return {
+        models: [], frames: [1, 1, 1, 1], durations: [1, 1, 1, 1], back: [[boneMat(back)]],
+        hand: [[boneMat(handR)]], head: [[boneMat(head)]], lhand: [[boneMat(handL)]],
+        raw: { n: n.toNonIndexed(), t: t.toNonIndexed(), pelvis: new THREE.Vector3().setFromMatrixPosition(boneMat(pelvis)) },
+      };
+    }
+    const b: Baked = { models: [], frames, durations: [], hand: [], head: [], lhand: [], back: [] };
     rig.clips.forEach((name, pose) => {
       const c = clip(name);
       mixers.forEach((mx, i) => { mx.stopAllAction(); mx.clipAction(c, roots[i]).reset().play(); });
       b.durations[pose] = Math.max(0.3, c.duration);
-      b.models[pose] = []; b.hand[pose] = []; b.head[pose] = []; b.lhand[pose] = [];
-      for (let f = 0; f < FRAMES[pose]; f++) {
-        for (const mx of mixers) mx.setTime((f / FRAMES[pose]) * c.duration);
+      b.models[pose] = []; b.hand[pose] = []; b.head[pose] = []; b.lhand[pose] = []; b.back[pose] = [];
+      for (let f = 0; f < frames[pose]; f++) {
+        for (const mx of mixers) mx.setTime((f / frames[pose]) * c.duration);
         const p = sampleFrame();
         const posAttr = new THREE.BufferAttribute(p, 3);
         const n = new THREE.BufferGeometry();
@@ -366,7 +408,7 @@ export class CharacterBank {
         const m = new InstancedModel(n, t, this.parent, CAP);
         this.all.push(m);
         b.models[pose].push(m);
-        const boneMat = (bn: THREE.Object3D | null) => (bn ? bn.matrixWorld.clone().premultiply(fix) : fix.clone());
+        b.back[pose].push(boneMat(back));
         b.hand[pose].push(boneMat(handR));
         b.head[pose].push(boneMat(head));
         b.lhand[pose].push(boneMat(handL));
@@ -374,6 +416,13 @@ export class CharacterBank {
     });
     for (const mx of mixers) mx.stopAllAction();
     return b;
+  }
+
+  private seat: Baked | null = null;
+  /** The seated rider, baked once as plain geometry. */
+  private seated(): Baked {
+    if (!this.seat) this.seat = this.bake(RIGS.riderSit, 'Sitting_Idle_Loop');
+    return this.seat;
   }
 
   /** Weapons, hats and shields for one look, baked per pose and frame against its rig's bones. */
@@ -387,10 +436,23 @@ export class CharacterBank {
       const k = HEIGHT / 1.75; // gear is modelled for a 1.75-unit person
       return new THREE.Matrix4().compose(p, q, new THREE.Vector3(k, k, k));
     };
+    const seat = look.mount ? this.seated() : null;
     for (let pose = 0; pose < 4; pose++) {
       out[pose] = [];
-      for (let f = 0; f < FRAMES[pose]; f++) {
+      for (let f = 0; f < r.frames[pose]; f++) {
         const n: G[] = [], t: G[] = [];
+        // Mounted: the seated rider rides the horse's back bone in this frame; gear follows the rider.
+        let hand = r.hand[pose][f], head = r.head[pose][f], lhand = r.lhand[pose][f];
+        if (seat?.raw) {
+          const saddle = new THREE.Vector3().setFromMatrixPosition(r.back[pose][f]);
+          const P = new THREE.Matrix4().makeTranslation(saddle.x - seat.raw.pelvis.x, saddle.y - seat.raw.pelvis.y + 0.03, saddle.z - seat.raw.pelvis.z + 0.02);
+          n.push(seat.raw.n.clone().applyMatrix4(P));
+          t.push(seat.raw.t.clone().applyMatrix4(P));
+          t.push(new THREE.BoxGeometry(0.24, 0.02, 0.28).translate(saddle.x, saddle.y + 0.005, saddle.z + 0.02)); // saddle cloth
+          hand = P.clone().multiply(seat.hand[0][0]);
+          head = P.clone().multiply(seat.head[0][0]);
+          lhand = P.clone().multiply(seat.lhand[0][0]);
+        }
         const add = (gear: Gear | undefined, m: THREE.Matrix4) => {
           if (!gear) return;
           const nn: G[] = [], tt: G[] = [];
@@ -399,17 +461,17 @@ export class CharacterBank {
           for (const g of tt) t.push(g.applyMatrix4(m));
         };
         // Hand bone: +Z runs through the fist (blades and shafts), +Y along the fingers (barrels).
-        add(look.hand && look.hand !== 'bow' ? HAND[look.hand] : undefined, strip(r.hand[pose][f]).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)));
+        add(look.hand && look.hand !== 'bow' ? HAND[look.hand] : undefined, strip(hand).multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2)));
         // Head bone sits at the base of the skull: hats go on top.
-        add(look.head ? HEAD[look.head] : undefined, strip(r.head[pose][f]).multiply(new THREE.Matrix4().makeTranslation(0, 0.14, 0)));
+        add(look.head ? HEAD[look.head] : undefined, strip(head).multiply(new THREE.Matrix4().makeTranslation(0, 0.14, 0)));
         // Shield: at the left forearm, facing out and a little forward whatever the arm does.
         if (look.hand === 'bow') {
-          const p = new THREE.Vector3().setFromMatrixPosition(r.lhand[pose][f]);
+          const p = new THREE.Vector3().setFromMatrixPosition(lhand);
           const k = HEIGHT / 1.75;
           add(BOW, new THREE.Matrix4().compose(p, new THREE.Quaternion(), new THREE.Vector3(k, k, k)));
         }
         if (look.shield) {
-          const p = new THREE.Vector3().setFromMatrixPosition(r.lhand[pose][f]);
+          const p = new THREE.Vector3().setFromMatrixPosition(lhand);
           const k = HEIGHT / 1.75;
           add(SHIELD, new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.5), new THREE.Vector3(k, k, k)));
         }
@@ -427,7 +489,7 @@ export class CharacterBank {
   }
 }
 
-const gearKey = (l: Look) => (l.hand || l.head || l.shield ? `${l.rig}:${l.hand ?? ''}:${l.head ?? ''}:${l.shield ? 1 : 0}` : '');
+const gearKey = (l: Look) => (l.hand || l.head || l.shield || l.mount ? `${l.rig}:${l.hand ?? ''}:${l.head ?? ''}:${l.shield ? 1 : 0}:${l.mount ? 1 : 0}` : '');
 
 function mergeAll(gs: G[]): G {
   let count = 0;

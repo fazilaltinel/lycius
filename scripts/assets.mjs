@@ -14,7 +14,7 @@ const src = process.env.KENNEY_DIR;
   const out = path.resolve('public/models');
   let n = 0, bytes = 0;
   for (const [pack, names] of Object.entries(MANIFEST)) {
-    if (pack.startsWith('q/') || pack === 'zsky') continue; // Quaternius models: scripts/quaternius.mjs; Zsky: copied as-is
+    if (pack.startsWith('q/') || pack === 'zsky' || pack === 'pp') continue; // Quaternius models: scripts/quaternius.mjs; Zsky: copied as-is
     const base = path.join(src, pack, 'x', 'Models');
     const fmt = fs.existsSync(path.join(base, 'GLB format')) ? 'GLB format' : 'GLTF format';
     const dir = path.join(out, pack);

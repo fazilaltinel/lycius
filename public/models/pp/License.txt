@@ -1,0 +1,16 @@
+Models downloaded from Poly Pizza (https://poly.pizza). Recoloured, rotated and rescaled for Lycius.
+
+CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), attribution:
+  biplane.glb     "plane 2" by Jake Blakeley — https://poly.pizza/m/amIu9ua-L0A
+  fighter.glb     "Aeroplane" by Gilang Romadhan — https://poly.pizza/m/9VeIc0cybp4
+  jet.glb         "Jet" by jeremy — https://poly.pizza/m/6fyLMORhgGK
+  flyingwing.glb  "Low poly Fighter" by Stephen Graybill — https://poly.pizza/m/1fi8ZIDdFCP
+  cruiser.glb     "low poly battleship" by angelo raffaele Catalano — https://poly.pizza/m/cqV6mUkn7Ow
+  destroyer.glb   "Simple Battleship" by Thomas de Rivaz — https://poly.pizza/m/aYAmfkUYZjg
+  fieldgun.glb    "artileria" by Andreev Evgeny — https://poly.pizza/m/1VfiCTmbc8_
+  howitzer.glb    "CANON.LONG.FAR.AWAY" by Семён Хазам — https://poly.pizza/m/b4woGhCexLm
+  aagun.glb       "Gun Cannon Turret" by Zsky — https://poly.pizza/m/rxgAVyYKh6
+  sam.glb         "Missile Turret" by Zsky — https://poly.pizza/m/RqnAj5N9fL
+
+CC0 1.0 (public domain):
+  bombard.glb     "Cannon" by Quaternius — https://poly.pizza/m/J15vlPVvKK

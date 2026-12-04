@@ -53,6 +53,25 @@ Used for the gunship and attack helicopter and the armoured car (scout car).
 Changes: recoloured (olive bodywork, team-coloured trim) and rescaled.
 The files and a licence note are in `public/models/zsky/`.
 
+### Individual models from Poly Pizza, CC BY 3.0 (attribution required)
+
+| Model | Author | Used for |
+| --- | --- | --- |
+| "plane 2" | Jake Blakeley | Biplane |
+| "Aeroplane" | Gilang Romadhan | Fighter |
+| "Jet" | jeremy | Jet fighter |
+| "Low poly Fighter" | Stephen Graybill | Stealth bomber |
+| "low poly battleship" | angelo raffaele Catalano | Cruiser |
+| "Simple Battleship" | Thomas de Rivaz | Destroyer |
+| "artileria" | Andreev Evgeny | Field gun |
+| "CANON.LONG.FAR.AWAY" | Семён Хазам | Howitzer |
+| "Gun Cannon Turret", "Missile Turret" | Zsky | AA gun, mobile SAM |
+
+All licensed CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); recoloured,
+rotated and rescaled. Links to each model are in `public/models/pp/License.txt`.
+The bombard is Quaternius's "Cannon" (CC0). Cavalry and scouts ride Quaternius's
+animated horse with a seated rider baked from the character set.
+
 No assets from 0 A.D. are included. Their art is CC BY-SA 3.0, so using it would
 require attribution and share-alike terms on those files.
 
