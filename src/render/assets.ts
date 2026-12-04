@@ -48,6 +48,9 @@ function recolor(pack: string, name: string, c: THREE.Color): THREE.Color {
   return c;
 }
 
+/** Quaternius tanks come in bright toy colours: repaint them as army vehicles. */
+const TANK_PAINT: Record<string, string> = { Main: '#5d6648', Main_Dark: '#40472f', Main_Details: '#33342f', Wheels: '#262725' };
+
 /** Fantasy town banners are team cloth whatever their colour. */
 const TEAM_WHOLE = new Set(['fantasy-town-kit/banner-red', 'fantasy-town-kit/banner-green']);
 
@@ -87,7 +90,7 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
     const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
     for (const g of groups) {
       const mat = mats[g.materialIndex ?? 0] as THREE.MeshStandardMaterial;
-      const base = mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
+      const base = pack === 'q/tanks' && TANK_PAINT[mat.name] ? new THREE.Color(TANK_PAINT[mat.name]) : mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
       let sample: ReturnType<typeof sampler> = null;
       if (mat.map) {
         if (!samplers.has(mat.map)) samplers.set(mat.map, sampler(mat.map));
@@ -102,7 +105,7 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
           col = recolor(pack, name, sample(u, v).multiply(base));
         }
         // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
-        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main');
+        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light');
         for (let k = 0; k < 3; k++) {
           const i = t + k;
           if (toTeam) {
@@ -209,6 +212,11 @@ function keepTextured(root: THREE.Object3D): TexturedPart[] {
   return parts;
 }
 
+/** Skinned, animated models kept whole (characters and their animation library). */
+export const SKINNED: Record<string, string[]> = { 'q/chars': ['peasant', 'peasantF', 'ranger', 'anims', 'baseM', 'baseF', 'hairM', 'hairF'] };
+const skinned = new Map<string, { scene: THREE.Object3D; clips: THREE.AnimationClip[] }>();
+export const skinnedOf = (key: string) => skinned.get(key);
+
 /** Load and bake every model in the manifest. Resolves even if some fail (callers fall back). */
 export async function loadAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (ready) return;
@@ -218,7 +226,18 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   let done = 0;
   const tjobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(TEXTURED)) for (const n of names) tjobs.push([pack, n]);
-  const all = jobs.length + tjobs.length;
+  const sjobs: [string, string][] = [];
+  for (const [pack, names] of Object.entries(SKINNED)) for (const n of names) sjobs.push([pack, n]);
+  const all = jobs.length + tjobs.length + sjobs.length;
+  await Promise.all(sjobs.map(async ([pack, name]) => {
+    try {
+      const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
+      skinned.set(`${pack}/${name}`, { scene: gltf.scene, clips: gltf.animations });
+    } catch (err) {
+      console.warn(`model ${pack}/${name} failed to load`, err);
+    }
+    onProgress?.(++done, all);
+  }));
   await Promise.all(tjobs.map(async ([pack, name]) => {
     try {
       const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);

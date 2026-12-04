@@ -11,6 +11,7 @@ import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
 import { eraBuildings, eraOf } from './architecture';
 import { fit } from './assets';
+import { CharacterBank, Pose } from './characters';
 
 type G = THREE.BufferGeometry;
 /** A model from the Kenney kits when they are loaded, else the hand-built fallback. */
@@ -645,6 +646,8 @@ export class EntityRenderer {
   readonly ents = new Map<number, RenderEnt>();
   private models: Record<number, InstancedModel>;
   private eraModels: Partial<Record<number, InstancedModel[]>>;
+  /** Animated people (baked poses); kinds without a look keep their hand-built model. */
+  private chars: CharacterBank;
   /** Each player's current age (drives building architecture). */
   playerAges: number[] = [];
   private rings: THREE.InstancedMesh;
@@ -667,6 +670,7 @@ export class EntityRenderer {
 
   constructor(private map: MapData, private fog: FogLayer) {
     this.eraModels = eraBuildings(this.group);
+    this.chars = new CharacterBank(this.group);
     this.models = {
       [EntityKind.City]: cityModel(this.group),
       [EntityKind.Citizen]: citizenModel(this.group),
@@ -710,8 +714,8 @@ export class EntityRenderer {
       [EntityKind.Howitzer]: artilleryModel(this.group, 5),
       [EntityKind.RocketArtillery]: artilleryModel(this.group, 6),
       [EntityKind.ArmoredCar]: armorModel(this.group, 0),
-      [EntityKind.Tank]: armorModel(this.group, 1),
-      [EntityKind.BattleTank]: armorModel(this.group, 2),
+      [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.3, -1, 0.85, Math.PI / 2), (p) => armorModel(p, 1)),
+      [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.45, -1, 0.95, Math.PI / 2), (p) => armorModel(p, 2)),
       [EntityKind.Factory]: kitOr(this.group, (n, t) => fit(n, t, 'city-kit-industrial/building-a', -0.15, -0.3, 2.5, 1.3, 1.6)
         && fit(n, t, 'city-kit-industrial/chimney-large', 1.0, -0.8, 0.6, 1.9, 0.6)
         && fit(n, t, 'city-kit-industrial/detail-tank', 0.9, 0.85, 0.8, 0.4, 0.5)
@@ -909,6 +913,7 @@ export class EntityRenderer {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     for (const m of Object.values(this.models)) m.begin();
     for (const set of Object.values(this.eraModels)) for (const m of set!) m.begin();
+    this.chars.begin();
     const mat = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
@@ -971,6 +976,17 @@ export class EntityRenderer {
         q.multiply(roll);
         mat.compose(v.set(e.rx, y, e.rz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+      } else if (this.chars.has(e.kind)) {
+        y = sampleHeight(this.map, e.rx, e.rz);
+        if (e.attacking) {
+          const t = this.ents.get(e.aux);
+          if (t) e.heading = Math.atan2(t.rx - e.rx, t.rz - e.rz);
+        }
+        const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 1e-3;
+        const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
+        q.setFromAxisAngle(up, e.heading);
+        mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
+        this.chars.push(e.kind, e.id, pose, now, mat, this.colors[e.owner] ?? this.colors[0]);
       } else {
         y = sampleHeight(this.map, e.rx, e.rz);
         // Working citizens bob gently so the economy looks alive.
@@ -1010,6 +1026,7 @@ export class EntityRenderer {
     }
     for (const m of Object.values(this.models)) m.end();
     for (const set of Object.values(this.eraModels)) for (const m of set!) m.end();
+    this.chars.end();
     this.updateBars(camera);
     this.updateIdle(now);
     this.rings.count = r;

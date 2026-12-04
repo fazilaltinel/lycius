@@ -29,9 +29,14 @@ roofs and flags, banners, sails) become the team colour.
 | Stylized Nature MegaKit | Forests (broadleaf and pine trees, textured leaves) |
 | Ultimate Animated Animals | Deer, red deer, aurochs (bull), wild horses, guanaco (alpaca) |
 | LowPoly Animated Animals | Boar (pig), zebra, wild sheep |
+| Modular Character Outfits – Fantasy | Citizens (peasant outfits) and Ancient–Industrial soldiers (ranger outfit) |
+| Universal Base Characters | Heads, hair and the Modern infantry body |
+| Universal Animation Library | Idle, walk, attack, work and shooting animations (baked into poses at load) |
+| Animated Tank Pack | Tanks and battle tanks (repainted olive) |
 
-The Fantasy RTS and Ultimate Animated Animals files came from Quaternius's
-bundles on Poly Pizza (poly.pizza), which re-host the CC0 packs.
+The Fantasy RTS, Ultimate Animated Animals and Animated Tank Pack files came
+from Quaternius's bundles on Poly Pizza (poly.pizza), which re-host the CC0 packs.
+Weapons, shields and hats on the soldiers are original procedural models.
 
 Files live in `public/models/q/`. `scripts/quaternius.mjs` simplifies the trees
 (no normal maps, 256 px WebP textures), copies the chosen buildings under game
