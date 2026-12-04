@@ -1,8 +1,11 @@
 import '@fontsource/inter/400.css';
+import { FX } from './data/palette';
 import '@fontsource/inter/600.css';
 import '@fontsource/barlow-condensed/500.css';
 import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
+import '@fontsource/cinzel/600.css';
+import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
 import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind } from './data/entities';
@@ -286,7 +289,7 @@ function orderMove(x: number, z: number, queue: boolean) {
   const ids = selectedUnits().map((e) => e.id);
   if (!ids.length) return;
   send({ t: 'cmd', cmd: { type: 'move', ids, x: Math.round(x * FP), y: Math.round(z * FP), queue } });
-  scene!.markers.spawn(x, scene!.groundY(x, z), z, queue ? '#f9e2af' : '#a6e3a1');
+  scene!.markers.spawn(x, scene!.groundY(x, z), z, queue ? FX.moveQueued : FX.move);
 }
 
 /** Select every unit of the given kind that is on screen (double-click / Ctrl+click). */
@@ -363,13 +366,13 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     const pt = target ? { x: target.rx, z: target.rz } : p ? { x: p.x, z: p.z } : null;
     if (!pt) return;
     for (const b of sel) if (ENTITY_DEFS[b.kind].trains) send({ t: 'cmd', cmd: { type: 'rally', building: b.id, x: Math.round(pt.x * FP), y: Math.round(pt.z * FP) } });
-    s.markers.spawn(pt.x, s.groundY(pt.x, pt.z), pt.z, '#89b4fa');
+    s.markers.spawn(pt.x, s.groundY(pt.x, pt.z), pt.z, FX.rally);
     return;
   }
   // Citizens on one of your buildings: build it or work there.
   if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather)) {
     send({ t: 'cmd', cmd: { type: 'work', ids: citizens, target: target.id } });
-    s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, '#fab387');
+    s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.work);
     const rest = sel.filter((e) => e.kind !== EntityKind.Citizen).map((e) => e.id);
     if (rest.length && p) send({ t: 'cmd', cmd: { type: 'move', ids: rest, x: Math.round(p.x * FP), y: Math.round(p.z * FP), queue: shift } });
     return;

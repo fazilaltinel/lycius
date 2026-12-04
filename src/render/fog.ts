@@ -98,9 +98,9 @@ export class FogLayer {
             float vis = clamp(fv * 2.0 - 1.0, 0.0, 1.0);
             vec3 c = gl_FragColor.rgb;
             float l = dot(c, vec3(0.299, 0.587, 0.114));
-            vec3 dim = mix(c, vec3(l), 0.45) * 0.5 + vec3(0.02, 0.02, 0.04);
+            vec3 dim = mix(c, vec3(l), 0.45) * 0.5 + vec3(0.02, 0.025, 0.024);
             c = mix(dim, c, vis);
-            c = mix(vec3(0.067, 0.067, 0.106), c, explored);
+            c = mix(vec3(0.051, 0.067, 0.063), c, explored);
             gl_FragColor.rgb = c;
           }
           #include <dithering_fragment>`,

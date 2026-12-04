@@ -1,11 +1,12 @@
-// Player colors from the Catppuccin Mocha palette (shared by UI and 3D tints).
+// Player colors: saturated enough to read on terrain, tuned to sit with the
+// Lycius palette. Shared by the UI and the 3D team tints.
 export const PLAYER_COLORS = [
-  { name: 'Blue', hex: '#89b4fa' },
-  { name: 'Red', hex: '#f38ba8' },
-  { name: 'Green', hex: '#a6e3a1' },
-  { name: 'Yellow', hex: '#f9e2af' },
-  { name: 'Mauve', hex: '#cba6f7' },
-  { name: 'Teal', hex: '#94e2d5' },
-  { name: 'Peach', hex: '#fab387' },
-  { name: 'Pink', hex: '#f5c2e7' },
+  { name: 'Aegean', hex: '#4E8FD4' },
+  { name: 'Lycian red', hex: '#C9503F' },
+  { name: 'Olive', hex: '#86AE4C' },
+  { name: 'Gold', hex: '#DDB24C' },
+  { name: 'Tyrian', hex: '#9466C4' },
+  { name: 'Teal', hex: '#2FA39B' },
+  { name: 'Terracotta', hex: '#DA7F3E' },
+  { name: 'Rose', hex: '#CC6F96' },
 ] as const;

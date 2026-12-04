@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FX } from '../data/palette';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { MapData } from '../sim/mapgen';
 import { sampleHeight } from './terrain';
@@ -8,8 +9,8 @@ export class PlacementGhost {
   readonly group = new THREE.Group();
   private tiles: THREE.Mesh;
   private outline: THREE.LineLoop;
-  private fill = new THREE.MeshBasicMaterial({ color: '#a6e3a1', transparent: true, opacity: 0.35, depthWrite: false });
-  private line = new THREE.LineBasicMaterial({ color: '#a6e3a1' });
+  private fill = new THREE.MeshBasicMaterial({ color: FX.placeOk, transparent: true, opacity: 0.35, depthWrite: false });
+  private line = new THREE.LineBasicMaterial({ color: FX.placeOk });
 
   constructor(private map: MapData) {
     this.tiles = new THREE.Mesh(new THREE.BufferGeometry(), this.fill);
@@ -45,7 +46,7 @@ export class PlacementGhost {
     this.outline.geometry.dispose();
     this.outline.geometry = new THREE.BufferGeometry();
     this.outline.geometry.setAttribute('position', new THREE.Float32BufferAttribute(ring, 3));
-    const color = ok ? '#a6e3a1' : '#f38ba8';
+    const color = ok ? FX.placeOk : FX.placeBad;
     this.fill.color.set(color);
     this.line.color.set(color);
     this.group.visible = true;

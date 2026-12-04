@@ -1,4 +1,5 @@
 import { PLAYER_COLORS } from '../data/players';
+import { UI } from '../data/palette';
 import { EntityKind } from '../data/entities';
 import { MapData } from '../sim/mapgen';
 import { TERRAIN_COLORS } from '../render/terrain';
@@ -105,7 +106,7 @@ export class Minimap {
     const d = this.fogImg.data;
     for (let i = 0; i < this.map.size * this.map.size; i++) {
       const v = state ? state[i] : 2;
-      d[i * 4] = 17; d[i * 4 + 1] = 17; d[i * 4 + 2] = 27;
+      d[i * 4] = 13; d[i * 4 + 1] = 17; d[i * 4 + 2] = 16;
       d[i * 4 + 3] = v === 2 ? 0 : v === 1 ? 140 : 255;
     }
     this.fogCanvas.getContext('2d')!.putImageData(this.fogImg, 0, 0);
@@ -126,7 +127,7 @@ export class Minimap {
       ctx.fillStyle = col;
       if (e.kind === EntityKind.City) {
         ctx.fillRect(e.rx * p - 5, e.rz * p - 5, 10, 10);
-        ctx.strokeStyle = '#11111b';
+        ctx.strokeStyle = UI.void;
         ctx.lineWidth = 1;
         ctx.strokeRect(e.rx * p - 5.5, e.rz * p - 5.5, 11, 11);
       } else {
@@ -134,7 +135,7 @@ export class Minimap {
       }
     }
     if (view) {
-      ctx.strokeStyle = '#cdd6f4';
+      ctx.strokeStyle = UI.text;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       view.forEach((v, i) => (i ? ctx.lineTo(v.x * p, v.y * p) : ctx.moveTo(v.x * p, v.y * p)));

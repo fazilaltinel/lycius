@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FX } from '../data/palette';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { PLAYER_COLORS } from '../data/players';
@@ -192,7 +193,7 @@ export class EntityRenderer {
     const ringGeo = new THREE.RingGeometry(0.34, 0.42, 24).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(
       ringGeo,
-      new THREE.MeshBasicMaterial({ color: '#89b4fa', transparent: true, opacity: 0.95, depthWrite: false }),
+      new THREE.MeshBasicMaterial({ color: FX.select, transparent: true, opacity: 0.95, depthWrite: false }),
       CAP,
     );
     this.rings.frustumCulled = false;

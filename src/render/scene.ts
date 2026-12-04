@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FX, UI } from '../data/palette';
 import { MapData } from '../sim/mapgen';
 import { RtsCamera } from './camera';
 import { EntityRenderer } from './entities';
@@ -29,7 +30,7 @@ export class GameScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
-    this.scene.background = new THREE.Color('#11111b');
+    this.scene.background = new THREE.Color(UI.void);
 
     const hemi = new THREE.HemisphereLight('#e4ecff', '#6b5a44', 1.6);
     this.scene.add(hemi);
@@ -66,7 +67,7 @@ export class GameScene {
     window.addEventListener('resize', () => this.resize());
   }
 
-  showRally(x: number | null, z = 0, color = '#89b4fa') {
+  showRally(x: number | null, z = 0, color: string = FX.rally) {
     if (x === null) { this.rally.visible = false; return; }
     this.rally.visible = true;
     this.rally.position.set(x, this.groundY(x, z), z);
@@ -132,8 +133,8 @@ export class GameScene {
 
 function rallyFlag(): THREE.Group {
   const g = new THREE.Group();
-  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6).translate(0, 0.65, 0), new THREE.MeshLambertMaterial({ color: '#cdd6f4' }));
-  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.03).translate(0.26, 1.12, 0), new THREE.MeshLambertMaterial({ color: '#89b4fa' }));
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 1.3, 6).translate(0, 0.65, 0), new THREE.MeshLambertMaterial({ color: '#cfc4ad' }));
+  const flag = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.3, 0.03).translate(0.26, 1.12, 0), new THREE.MeshLambertMaterial({ color: FX.rally }));
   g.add(pole, flag);
   return g;
 }

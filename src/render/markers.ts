@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FX } from '../data/palette';
 
 /** Short-lived ground rings that confirm a move order. */
 export class MoveMarkers {
@@ -6,7 +7,7 @@ export class MoveMarkers {
   private items: { mesh: THREE.Mesh; t: number }[] = [];
   private geo = new THREE.RingGeometry(0.5, 0.62, 32).rotateX(-Math.PI / 2);
 
-  spawn(x: number, y: number, z: number, color = '#a6e3a1') {
+  spawn(x: number, y: number, z: number, color: string = FX.move) {
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, depthWrite: false });
     const mesh = new THREE.Mesh(this.geo, mat);
     mesh.position.set(x, y + 0.06, z);

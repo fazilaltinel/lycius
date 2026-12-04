@@ -83,6 +83,8 @@ export class Hud {
   constructor(root: HTMLElement) {
     // --- top bar
     const top = el('div', 'topbar');
+    const brand = el('div', 'brand-cell', '<img src="/brand/lycius-mark.svg" alt="Lycius" />');
+    top.appendChild(brand);
     const list = el('div', 'res-list');
     for (const r of RESOURCES) {
       const box = el('div', 'res');
