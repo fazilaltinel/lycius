@@ -44,6 +44,15 @@ names and trims the animals to the clips the game plays:
 `QUAT_DIR=/path/to/unzipped/packs node scripts/quaternius.mjs`.
 The animal FBX files are copied unchanged.
 
+### Zsky, CC BY 3.0 (attribution required)
+
+"Low Poly Military Vehicles" by **Zsky**
+(https://poly.pizza/bundle/Low-Poly-Military-Vehicles-lSgBuYh48X), licensed under
+Creative Commons Attribution 3.0 (https://creativecommons.org/licenses/by/3.0/).
+Used for the gunship and attack helicopter and the armoured car (scout car).
+Changes: recoloured (olive bodywork, team-coloured trim) and rescaled.
+The files and a licence note are in `public/models/zsky/`.
+
 No assets from 0 A.D. are included. Their art is CC BY-SA 3.0, so using it would
 require attribution and share-alike terms on those files.
 

@@ -16,7 +16,8 @@ import { InstancedModel } from './kit';
  * takes the player colour.
  */
 export const enum Pose { Idle = 0, Walk = 1, Attack = 2, Work = 3 }
-const FRAMES = [4, 8, 6, 6];
+/** Poses per state. Idle is a single still pose: looping idles looked fidgety in crowds. */
+const FRAMES = [1, 8, 6, 6];
 /** World height of a character before the land-unit scale. */
 const HEIGHT = 0.82;
 const CAP = 384;
@@ -32,10 +33,11 @@ interface Rig {
   ownClips?: boolean;
   team: (mat: string, h: number, s: number, l: number) => boolean;
   /** Repaint by bone (e.g. a uniform over a bare body): 'team', a colour, or null to keep the texture. */
-  paint?: (bone: string) => 'team' | THREE.Color | null;
+  paint?: (bone: string, weight: number) => 'team' | THREE.Color | null;
 }
 
 const HAIR = [new THREE.Color('#6b4a2e')];
+const JACKET = new THREE.Color('#58623f'), TROUSERS = new THREE.Color('#4a5238'), BOOTS = new THREE.Color('#2b2a26');
 
 const UAL_TEAM = {
   ranger: (_m: string, h: number, s: number) => h > 70 && h < 170 && s > 0.18,
@@ -52,8 +54,13 @@ const RIGS: Record<string, Rig> = {
     // The base body is a fitted suit: it becomes the uniform, in team colour; skin stays.
     body: 'baseM', clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'],
     team: () => false,
-    paint: (b) => /head|neck|hand|index|middle|ring|pinky|thumb/i.test(b) ? null
-      : /thigh|calf|foot|ball|pelvis/i.test(b) ? new THREE.Color('#4f5540') : 'team',
+    paint: (b, w) => {
+      if ((/^head$/i.test(b) && w > 0.97) || /hand|index|middle|ring|pinky|thumb/i.test(b)) return null; // face and hands stay skin
+      if (/foot|ball/i.test(b)) return BOOTS;
+      if (/thigh|calf|pelvis/i.test(b)) return TROUSERS;
+      if (/upperarm|clavicle/i.test(b)) return 'team'; // national colour on the shoulders, like vehicle trim
+      return JACKET; // torso, collar, forearms
+    },
   },
 };
 
@@ -261,11 +268,11 @@ export class CharacterBank {
     // Per-vertex colours from the texture, and which triangles are team cloth.
     const colors: Float32Array[] = [];
     const teamVert = new Set<number>();
-    const boneOf = (m: THREE.SkinnedMesh, i: number) => {
+    const boneOf = (m: THREE.SkinnedMesh, i: number): [string, number] => {
       const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
       let best = 0, bw = -1;
       for (let k = 0; k < 4; k++) if (sw.getComponent(i, k) > bw) { bw = sw.getComponent(i, k); best = si.getComponent(i, k); }
-      return m.skeleton.bones[best]?.name ?? '';
+      return [m.skeleton.bones[best]?.name ?? '', bw];
     };
     const neutralIdx: number[] = [], teamIdx: number[] = [];
     let base = 0;
@@ -279,7 +286,7 @@ export class CharacterBank {
         if (sample && uv) sample(uv.getX(i), uv.getY(i), tmp); else tmp.setRGB(1, 1, 1);
         tmp.multiply(mat.color);
         if (rig.paint && /Superhero/.test(mat.name)) {
-          const p = rig.paint(boneOf(m, i));
+          const p = rig.paint(...boneOf(m, i));
           if (p === 'team') teamVert.add(base + i);
           else if (p) tmp.copy(p);
         }

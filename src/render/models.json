@@ -208,5 +208,12 @@
   "tank1",
   "tank2",
   "tank3"
+ ],
+ "zsky": [
+  "helicopter",
+  "scoutcar",
+  "jeep",
+  "lighttank",
+  "tank"
  ]
 }

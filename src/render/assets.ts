@@ -51,6 +51,9 @@ function recolor(pack: string, name: string, c: THREE.Color): THREE.Color {
 /** Quaternius tanks come in bright toy colours: repaint them as army vehicles. */
 const TANK_PAINT: Record<string, string> = { Main: '#5d6648', Main_Dark: '#40472f', Main_Details: '#33342f', Wheels: '#262725' };
 
+/** Zsky vehicles: yellow bodywork repainted army olive. */
+const ZSKY_PAINT: Record<string, string> = { DarkYellow_Aircraft: '#5d6648', Yellow_LightTank: '#5d6648' };
+
 /** Fantasy town banners are team cloth whatever their colour. */
 const TEAM_WHOLE = new Set(['fantasy-town-kit/banner-red', 'fantasy-town-kit/banner-green']);
 
@@ -90,7 +93,8 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
     const pos = geo.attributes.position, nor = geo.attributes.normal, uv = geo.attributes.uv;
     for (const g of groups) {
       const mat = mats[g.materialIndex ?? 0] as THREE.MeshStandardMaterial;
-      const base = pack === 'q/tanks' && TANK_PAINT[mat.name] ? new THREE.Color(TANK_PAINT[mat.name]) : mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
+      const paint = pack === 'q/tanks' ? TANK_PAINT[mat.name] : pack === 'zsky' ? ZSKY_PAINT[mat.name] : undefined;
+      const base = paint ? new THREE.Color(paint) : mat.color ? mat.color.clone() : new THREE.Color(1, 1, 1);
       let sample: ReturnType<typeof sampler> = null;
       if (mat.map) {
         if (!samplers.has(mat.map)) samplers.set(mat.map, sampler(mat.map));
@@ -105,7 +109,8 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
           col = recolor(pack, name, sample(u, v).multiply(base));
         }
         // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
-        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light');
+        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light')
+          || (pack === 'zsky' && /^(Orange|Red|DarkRed|DarkBlue|Yellow_SuperTank|Yellow_LightTank)/.test(mat.name));
         for (let k = 0; k < 3; k++) {
           const i = t + k;
           if (toTeam) {
