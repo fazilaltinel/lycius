@@ -49,8 +49,10 @@ export interface GameSetup {
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;
-  /** Dev/testing: this many spearmen, bowmen and riders per player. */
+  /** Dev/testing: this many units of each line per player. */
   devArmy?: number;
+  /** Dev/testing: everyone starts in this age with every unit upgrade for it. */
+  devAge?: number;
 }
 
 export interface PlayerState {
@@ -92,7 +94,7 @@ export const enum Order {
 
 /** Things the client should hear about (shots, deaths, captures, hits). */
 export type SimEvent =
-  | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot'; owner: number; x: number; y: number; target: number; ticks: number }
+  | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot' | 'shell'; owner: number; x: number; y: number; target: number; ticks: number }
   | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number }
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
@@ -288,7 +290,7 @@ export class World {
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
       defeated: false,
       stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
-      tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult },
+      tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar },
     }));
     this.map.starts.forEach((s, pid) => {
       // Even footprint: anchor on a tile corner so the model centers on its footprint.
@@ -298,9 +300,21 @@ export class World {
       const offsets: [number, number][] = [[-4, 3], [-2, 4], [0, 4.5], [2, 4], [4, 3]];
       offsets.forEach(([ox, oy]) => this.spawnAt(EntityKind.Citizen, pid, cx + ox * FP, cy + oy * FP));
       this.spawnAt(EntityKind.Scout, pid, cx + 5 * FP, cy - 2 * FP);
-      const army = [EntityKind.Spearman, EntityKind.Bowman, EntityKind.Rider];
-      for (let k = 0; k < (setup.devArmy ?? 0) * 3; k++) {
-        this.spawnAt(army[k % 3], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
+      const pl = this.players[pid];
+      if (setup.devAge) {
+        pl.age = setup.devAge;
+        for (const line of Object.keys(pl.tiers) as UnitLine[]) {
+          let best: EntityKind | null = null;
+          for (const d of Object.values(ENTITY_DEFS)) {
+            if (d.line === line && (d.minAge ?? 0) <= pl.age && (best === null || (d.tier ?? 0) > (ENTITY_DEFS[best].tier ?? 0))) best = d.kind;
+          }
+          if (best !== null) pl.tiers[line] = best;
+        }
+      }
+      const lines: UnitLine[] = pl.age >= 5 ? ['heavy', 'ranged', 'armor', 'siege'] : pl.age >= 1 ? ['heavy', 'ranged', 'cavalry', 'siege'] : ['heavy', 'ranged', 'cavalry'];
+      const army = lines.map((l) => pl.tiers[l]);
+      for (let k = 0; k < (setup.devArmy ?? 0) * army.length; k++) {
+        this.spawnAt(army[k % army.length], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
       }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);

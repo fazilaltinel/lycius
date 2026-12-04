@@ -75,7 +75,8 @@ export class Minimap {
     }
     for (const d of m.deposits) {
       const i = (d.y * m.size + d.x) * 4;
-      img.data[i] = 205; img.data[i + 1] = 214; img.data[i + 2] = 244;
+      const oil = d.kind === 2;
+      img.data[i] = oil ? 20 : 205; img.data[i + 1] = oil ? 22 : 214; img.data[i + 2] = oil ? 26 : 244;
     }
     ctx.putImageData(img, 0, 0);
   }

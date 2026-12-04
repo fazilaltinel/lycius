@@ -199,7 +199,8 @@ const RARE_COLORS: Partial<Record<DepositKind, string>> = {
 function buildDeposits(map: MapData): THREE.Group {
   const group = new THREE.Group();
   const ores = map.deposits.filter((d) => d.kind === DepositKind.Ore);
-  const rares = map.deposits.filter((d) => d.kind !== DepositKind.Ore);
+  const rares = map.deposits.filter((d) => d.kind !== DepositKind.Ore && d.kind !== DepositKind.Oil);
+  const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil);
 
   const rockGeo = new THREE.DodecahedronGeometry(0.35, 0);
   const rocks = new THREE.InstancedMesh(
@@ -242,5 +243,21 @@ function buildDeposits(map: MapData): THREE.Group {
   });
   crates.castShadow = true;
   group.add(crates);
+
+  // Oil: dark glossy seep pools.
+  const poolGeo = new THREE.CircleGeometry(0.55, 18).rotateX(-Math.PI / 2);
+  const poolMat = new THREE.MeshPhongMaterial({
+    color: '#22262a', shininess: 140, specular: new THREE.Color('#8a92a0'),
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+  });
+  const pools = new THREE.InstancedMesh(poolGeo, poolMat, Math.max(1, oils.length));
+  oils.forEach((d, i) => {
+    const px = d.x + 0.5, pz = d.y + 0.5;
+    m.compose(v.set(px, sampleHeight(map, px, pz) + 0.08, pz), q.identity(), sc.set(1.2, 1, 0.9));
+    pools.setMatrixAt(i, m);
+  });
+  pools.count = oils.length;
+  pools.receiveShadow = true;
+  group.add(pools);
   return group;
 }

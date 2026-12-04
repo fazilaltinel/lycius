@@ -38,20 +38,21 @@ export const DIFFICULTY: Record<Difficulty, DifficultyProfile> = {
 };
 
 /** Share of citizens per resource (before gather caps). */
-const GATHER_WEIGHT: Record<string, number> = { food: 40, timber: 26, metal: 16, knowledge: 10, wealth: 8 };
+const GATHER_WEIGHT: Record<string, number> = { food: 40, timber: 26, metal: 16, knowledge: 10, wealth: 8, oil: 14 };
 const GATHER_BUILDING: Record<string, EntityKind> = {
   food: EntityKind.Farm, timber: EntityKind.WoodCamp, metal: EntityKind.Mine,
-  knowledge: EntityKind.Library, wealth: EntityKind.Market,
+  knowledge: EntityKind.Library, wealth: EntityKind.Market, oil: EntityKind.OilWell,
 };
 
 /** Non-economic buildings in the order the AI wants them, with the age each needs. */
 const BUILD_ORDER: [EntityKind, number][] = [
   [EntityKind.Barracks, 0], [EntityKind.Library, 0], [EntityKind.Stable, 0], [EntityKind.Market, 0],
   [EntityKind.SiegeWorks, 1], [EntityKind.Barracks, 2], [EntityKind.Stable, 3], [EntityKind.Barracks, 4],
+  [EntityKind.Factory, 5], [EntityKind.Factory, 6],
 ];
 
 /** Army mix by line (percent), before counters. */
-const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8 };
+const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8, armor: 0 };
 
 type Mode = 'build-up' | 'attack' | 'defend';
 
@@ -166,12 +167,13 @@ export class AiPlayer {
     }
 
     // Who works where.
-    const assigned: Record<string, number> = { food: 0, timber: 0, metal: 0, knowledge: 0, wealth: 0 };
+    const assigned: Record<string, number> = { food: 0, timber: 0, metal: 0, knowledge: 0, wealth: 0, oil: 0 };
+    const byRes: Record<string, number[]> = { food: [], timber: [], metal: [], knowledge: [], wealth: [], oil: [] };
     const idle: number[] = [];
     for (const c of v.citizens) {
       if (e.task[c] === 2 /* Gather */ && e.target[c] >= 0) {
         const g = ENTITY_DEFS[e.kind[e.target[c]]].gather;
-        if (g) assigned[g.resource]++;
+        if (g) { assigned[g.resource]++; byRes[g.resource].push(c); }
       } else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
     }
     const total = v.citizens.length;
@@ -181,7 +183,7 @@ export class AiPlayer {
       return Math.ceil(cap / rate) + 1;
     };
     const hasKind = (k: EntityKind) => v.buildings.some((b) => e.kind[b] === k && e.built[b]);
-    const weight = (r: string) => (r === 'knowledge' && !hasKind(EntityKind.Library)) || (r === 'wealth' && !hasKind(EntityKind.Market)) ? 0 : GATHER_WEIGHT[r];
+    const weight = (r: string) => (r === 'knowledge' && !hasKind(EntityKind.Library)) || (r === 'wealth' && !hasKind(EntityKind.Market)) || (r === 'oil' && me.age < 5) ? 0 : GATHER_WEIGHT[r];
     const wsum = Object.keys(GATHER_WEIGHT).reduce((s, r) => s + weight(r), 0);
 
     this.needGather = null;
@@ -206,9 +208,19 @@ export class AiPlayer {
         assigned[bestR]++;
       } else if (!this.needGather) this.needGather = bestR;
     }
+    // Workers beyond a gather cap are wasted: free a couple so they get reassigned next time.
+    if (!idle.length) {
+      for (const r of Object.keys(byRes)) {
+        const extra = assigned[r] - useful(r);
+        if (extra > 0) {
+          issue({ type: 'stop', ids: byRes[r].slice(-Math.min(extra, 3)) });
+          break;
+        }
+      }
+    }
     // Any gather building short of workers while others idle? Also queue a new one if all are full.
     if (!this.needGather) {
-      for (const r of ['food', 'timber', 'metal']) {
+      for (const r of me.age >= 5 ? ['food', 'timber', 'metal', 'oil'] : ['food', 'timber', 'metal']) {
         const kind = GATHER_BUILDING[r];
         const slotsFree = v.buildings.some((b) => e.kind[b] === kind && (!e.built[b] || w.freeSlot(b) >= 0));
         if (!slotsFree && assigned[r] < useful(r)) { this.needGather = r; break; }
@@ -283,12 +295,13 @@ export class AiPlayer {
   private findSpot(kind: EntityKind, v: ReturnType<AiPlayer['view']>, near?: { x: number; y: number }): [number, number] | null {
     const w = this.w;
     const e = w.ents;
-    if (kind === EntityKind.Mine) {
-      // Closest free ore in our territory.
+    if (kind === EntityKind.Mine || kind === EntityKind.OilWell) {
+      // Closest free ore (or oil) in our territory.
+      const want = kind === EntityKind.Mine ? DepositKind.Ore : DepositKind.Oil;
       let best: [number, number] | null = null, bd = Infinity;
       const c0 = v.cities[0];
       for (const d of w.map.deposits) {
-        if (d.kind !== DepositKind.Ore || w.territory.ownerAt(d.x, d.y) !== this.player) continue;
+        if (d.kind !== want || w.territory.ownerAt(d.x, d.y) !== this.player) continue;
         for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
           const [x, y] = snapBuilding(kind, (d.x + ox) * FP, (d.y + oy) * FP);
           if (!checkPlacement(w.placement, this.player, kind, x, y).ok) continue;
@@ -355,7 +368,8 @@ export class AiPlayer {
     // Unit upgrades at idle military buildings.
     for (const b of v.buildings) {
       const def = ENTITY_DEFS[e.kind[b]];
-      if (!def.trains || !e.built[b] || e.kind[b] === EntityKind.City || w.trainQueues.get(b)?.length) continue;
+      // Queue the upgrade behind current training, once per building.
+      if (!def.trains || !e.built[b] || e.kind[b] === EntityKind.City || w.trainQueues.get(b)?.some((k) => k >= 1000)) continue;
       for (const base of def.trains) {
         const line = ENTITY_DEFS[base].line;
         if (!line) continue;
@@ -371,6 +385,8 @@ export class AiPlayer {
   private mix(v: ReturnType<AiPlayer['view']>): Record<UnitLine, number> {
     const m = { ...BASE_MIX };
     if (this.me.age < 1) m.siege = 0;
+    // Armor takes over from horses in the Industrial age.
+    if (this.me.age >= 5) { m.armor = 30; m.cavalry = 6; m.siege = 12; }
     if (!this.profile.counters || v.enemyUnits.length < 4) return m;
     const e = this.w.ents;
     const n = { infantry: 0, ranged: 0, cavalry: 0 } as Record<string, number>;
@@ -387,10 +403,10 @@ export class AiPlayer {
     const e = w.ents;
     if (w.population(this.player) >= w.popCap(this.player)) return;
     const mix = this.mix(v);
-    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0 };
+    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0 };
     for (const u of v.army) { const l = ENTITY_DEFS[e.kind[u]].line; if (l) have[l]++; }
     const total = v.army.length + 1;
-    const msum = mix.heavy + mix.ranged + mix.cavalry + mix.siege;
+    const msum = mix.heavy + mix.ranged + mix.cavalry + mix.siege + mix.armor;
     const home = this.rallyPoint(v);
     for (const b of v.buildings) {
       const def = ENTITY_DEFS[e.kind[b]];

@@ -29,13 +29,32 @@ export const enum EntityKind {
   Cuirassier = 28,
   Trebuchet = 29,
   Bombard = 30,
+  // Enlightenment → Information
+  Fusilier = 31,
+  Rifleman = 32,
+  Infantry = 33,
+  AssaultInfantry = 34,
+  Grenadier = 35,
+  MachineGunner = 36,
+  AntiTank = 37,
+  MissileTeam = 38,
+  Dragoon = 39,
+  Cannon = 40,
+  FieldGun = 41,
+  Howitzer = 42,
+  RocketArtillery = 43,
+  ArmoredCar = 44,
+  Tank = 45,
+  BattleTank = 46,
+  Factory = 47,
+  OilWell = 48,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
-export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege';
+export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege' | 'armor';
 
 /** Combat classes for the counter table. */
-export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'citizen' | 'building';
+export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'citizen' | 'building';
 
 export interface AttackDef {
   /** Base damage per hit. */
@@ -47,7 +66,7 @@ export interface AttackDef {
   /** Projectile flight speed in tiles/second; omitted = melee (instant). */
   projectile?: number;
   /** Projectile look on the client. */
-  missile?: 'arrow' | 'stone' | 'shot';
+  missile?: 'arrow' | 'stone' | 'shot' | 'shell';
 }
 
 /**
@@ -55,11 +74,12 @@ export interface AttackDef {
  * Missing entries are 100%.
  */
 export const COUNTERS: Record<string, Partial<Record<ArmorClass, number>>> = {
-  infantry: { cavalry: 250, siege: 150, building: 50 },
-  ranged: { infantry: 150, siege: 60, building: 20 },
-  cavalry: { ranged: 200, siege: 250, citizen: 150, building: 40 },
-  siege: { building: 400, infantry: 40, ranged: 40, cavalry: 40, citizen: 40 },
-  building: {},
+  infantry: { cavalry: 250, siege: 150, building: 50, armor: 30 },
+  ranged: { infantry: 150, siege: 60, building: 20, armor: 25 },
+  cavalry: { ranged: 200, siege: 250, citizen: 150, building: 40, armor: 20 },
+  siege: { building: 400, infantry: 40, ranged: 40, cavalry: 40, citizen: 40, armor: 60 },
+  armor: { infantry: 150, ranged: 150, cavalry: 150, citizen: 150, siege: 150, building: 80 },
+  building: { armor: 30 },
 };
 
 export type Cost = Partial<ResourceBag>;
@@ -72,7 +92,9 @@ export type PlacementRule =
   /** Forest within `forestRange` tiles. */
   | 'nearForest'
   /** Footprint must cover an ore deposit that has no mine yet. */
-  | 'onOre';
+  | 'onOre'
+  /** Footprint must cover an oil deposit. */
+  | 'onOil';
 
 export interface GatherDef {
   resource: ResourceId;
@@ -115,6 +137,8 @@ export interface EntityDef {
   tier?: number;
   /** Look variant for the renderer (higher tiers add armor, longer weapons…). */
   look?: number;
+  /** Per-unit damage multipliers (percent) that override the counter table. */
+  bonus?: Partial<Record<ArmorClass, number>>;
   desc: string;
 }
 
@@ -215,6 +239,25 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     gather: { resource: 'wealth', rate: 24, slots: 5 },
     desc: 'Traders working here produce wealth.',
   },
+  // ---------------------------------------------------------------- industry
+  [EntityKind.OilWell]: {
+    kind: EntityKind.OilWell, name: 'Oil well', building: true, footprint: 2, hp: 700, speed: 0, sight: 4, radius: 0,
+    cost: { timber: 150, metal: 100 }, time: 20, placement: 'onOil', armor: 'building', minAge: 5,
+    gather: { resource: 'oil', rate: 30, slots: 4 },
+    desc: 'Pumps oil from a deposit. Oil fuels armor and modern artillery.',
+  },
+  [EntityKind.Factory]: {
+    kind: EntityKind.Factory, name: 'Factory', building: true, footprint: 3, hp: 1600, speed: 0, sight: 5, radius: 0,
+    cost: { timber: 300, metal: 250 }, time: 35, placement: 'territory', armor: 'building', minAge: 5,
+    trains: [EntityKind.ArmoredCar],
+    desc: 'Builds armored vehicles.',
+  },
+  [EntityKind.ArmoredCar]: {
+    kind: EntityKind.ArmoredCar, line: 'armor', tier: 0, name: 'Armored car', building: false, footprint: 0, hp: 420, speed: 4.4, sight: 9, radius: 0.5,
+    cost: { metal: 120, oil: 60 }, time: 14, armor: 'armor', minAge: 5,
+    attack: { damage: 20, range: 5, cooldown: 1.2, projectile: 30, missile: 'shot' },
+    desc: 'Fast wheeled armor. Shreds infantry; fears anti-tank teams.',
+  },
 };
 Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
 
@@ -222,23 +265,62 @@ Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
  * Upgrade tiers, built from each line's base unit: +22% HP and damage per tier,
  * slightly higher cost. Ages: tier n needs age n (Classical = 1).
  */
+type TierSpec = [EntityKind, EntityKind, string, string, Partial<EntityDef>?];
+
 function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, EntityDef> {
-  const tiers: [EntityKind, EntityKind, string, string][] = [
+  const gun = (damage: number, range: number, cooldown: number, missile: AttackDef['missile'] = 'shot', projectile = 30): AttackDef =>
+    ({ damage, range, cooldown, missile, projectile });
+  const tiers: TierSpec[] = [
+    // Heavy infantry: spears into line infantry
     [EntityKind.Spearman, EntityKind.Hoplite, 'Hoplite', 'Disciplined spear infantry in close order.'],
     [EntityKind.Spearman, EntityKind.Pikeman, 'Pikeman', 'Long pikes that stop any cavalry charge.'],
     [EntityKind.Spearman, EntityKind.Halberdier, 'Halberdier', 'Pole-arm infantry of the gunpowder era.'],
+    [EntityKind.Spearman, EntityKind.Fusilier, 'Fusilier', 'Line infantry with flintlocks and bayonets.',
+      { hp: 160, attack: gun(14, 4.5, 1.8), cost: { food: 60, metal: 40 } }],
+    [EntityKind.Spearman, EntityKind.Rifleman, 'Rifleman', 'Breech-loading rifles with long reach.',
+      { hp: 190, attack: gun(18, 6, 1.5), cost: { food: 70, metal: 50 } }],
+    [EntityKind.Spearman, EntityKind.Infantry, 'Infantry', 'Modern riflemen in steel helmets.',
+      { hp: 230, attack: gun(22, 6.5, 1.2), cost: { food: 80, metal: 60 } }],
+    [EntityKind.Spearman, EntityKind.AssaultInfantry, 'Assault infantry', 'Body armor and assault rifles.',
+      { hp: 270, attack: gun(26, 7, 1.0), cost: { food: 90, metal: 70 } }],
+    // Ranged: bows into specialist support
     [EntityKind.Bowman, EntityKind.CompositeBowman, 'Composite bowman', 'Recurved bows with longer reach.'],
     [EntityKind.Bowman, EntityKind.Crossbowman, 'Crossbowman', 'Heavy bolts that punch through armor.'],
     [EntityKind.Bowman, EntityKind.Musketeer, 'Musketeer', 'Massed musket fire.'],
+    [EntityKind.Bowman, EntityKind.Grenadier, 'Grenadier', 'Hand grenades that also crack buildings.',
+      { hp: 130, attack: gun(22, 4, 2.2, 'stone', 10), bonus: { building: 120, infantry: 150 }, cost: { food: 50, timber: 30, metal: 40 } }],
+    [EntityKind.Bowman, EntityKind.MachineGunner, 'Machine gunner', 'Belt-fed fire that mows down infantry.',
+      { hp: 150, speed: 2.3, attack: gun(7, 6.5, 0.35), bonus: { infantry: 200, cavalry: 150, armor: 10 }, cost: { food: 60, metal: 60 } }],
+    [EntityKind.Bowman, EntityKind.AntiTank, 'Anti-tank team', 'Recoilless launchers built to kill armor.',
+      { hp: 160, attack: gun(40, 6.5, 2.4, 'shell', 22), bonus: { armor: 400, infantry: 40, ranged: 40, building: 60 }, cost: { food: 60, metal: 80 } }],
+    [EntityKind.Bowman, EntityKind.MissileTeam, 'Missile team', 'Guided missiles that outrange tank guns.',
+      { hp: 180, attack: gun(55, 8, 2.6, 'shell', 26), bonus: { armor: 400, infantry: 40, ranged: 40, building: 60 }, cost: { food: 70, metal: 100, oil: 20 } }],
+    // Cavalry: last horse units
     [EntityKind.Rider, EntityKind.Horseman, 'Horseman', 'Armored cavalry raiders.'],
     [EntityKind.Rider, EntityKind.Knight, 'Knight', 'Heavy shock cavalry.'],
     [EntityKind.Rider, EntityKind.Cuirassier, 'Cuirassier', 'Breastplated cavalry with sabres and pistols.'],
+    [EntityKind.Rider, EntityKind.Dragoon, 'Dragoon', 'Mounted infantry with carbines.',
+      { hp: 230, attack: gun(17, 3.5, 1.4), cost: { food: 90, metal: 70 } }],
+    // Siege: catapults into artillery
     [EntityKind.Catapult, EntityKind.Trebuchet, 'Trebuchet', 'Counterweight siege engine with long reach.'],
     [EntityKind.Catapult, EntityKind.Bombard, 'Bombard', 'Early cannon that shatters walls.'],
+    [EntityKind.Catapult, EntityKind.Cannon, 'Cannon', 'Field cannon on a horse-drawn carriage.',
+      { hp: 220, speed: 1.9, attack: gun(70, 9, 3.6, 'shell', 14), cost: { timber: 140, metal: 120 } }],
+    [EntityKind.Catapult, EntityKind.FieldGun, 'Field gun', 'Quick-firing artillery with explosive shells.',
+      { hp: 260, speed: 2.2, attack: gun(90, 10, 3.2, 'shell', 18), cost: { timber: 120, metal: 150, oil: 40 } }],
+    [EntityKind.Catapult, EntityKind.Howitzer, 'Howitzer', 'Heavy guns that flatten fortifications.',
+      { hp: 300, speed: 2.4, attack: gun(120, 12, 3.4, 'shell', 20), cost: { metal: 200, oil: 80 } }],
+    [EntityKind.Catapult, EntityKind.RocketArtillery, 'Rocket artillery', 'Truck-mounted rocket salvoes.',
+      { hp: 320, speed: 3.4, attack: gun(150, 12, 4, 'shell', 26), cost: { metal: 220, oil: 120 } }],
+    // Armor
+    [EntityKind.ArmoredCar, EntityKind.Tank, 'Tank', 'Tracked armor with a turret gun.',
+      { hp: 680, speed: 3.6, radius: 0.6, attack: gun(40, 6, 2.0, 'shell', 26), cost: { metal: 180, oil: 120 } }],
+    [EntityKind.ArmoredCar, EntityKind.BattleTank, 'Main battle tank', 'Composite armor and a stabilized gun.',
+      { hp: 950, speed: 3.9, radius: 0.62, attack: gun(55, 7, 1.8, 'shell', 30), cost: { metal: 230, oil: 160 } }],
   ];
   const out: Record<number, EntityDef> = {};
   const count: Record<string, number> = {};
-  for (const [baseKind, kind, name, blurb] of tiers) {
+  for (const [baseKind, kind, name, blurb, over] of tiers) {
     const base = BASE_UNITS[baseKind];
     count[base.line!] = (count[base.line!] ?? 0) + 1;
     const tier = count[base.line!];
@@ -255,9 +337,10 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
         ...base.attack,
         damage: Math.round(base.attack.damage * k),
         range: base.attack.range >= 1 ? base.attack.range + tier * 0.5 : base.attack.range,
-        missile: kind === EntityKind.Musketeer || kind === EntityKind.Bombard ? 'shot' : base.attack.missile,
+        missile: kind === EntityKind.Musketeer ? 'shot' : kind === EntityKind.Bombard ? 'shell' : base.attack.missile,
         projectile: kind === EntityKind.Musketeer ? 30 : kind === EntityKind.Bombard ? 12 : base.attack.projectile,
       },
+      ...over,
       desc: `${blurb} ${base.desc.split('. ').slice(1).join('. ')}`.trim(),
     };
   }
@@ -268,12 +351,12 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
 export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,
   EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
-  EntityKind.Library, EntityKind.Market,
+  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell,
 ];
 
 /** Damage after the counter table, at least 1. */
 export function counterDamage(attacker: EntityDef, target: EntityDef): number {
-  const pct = COUNTERS[attacker.armor]?.[target.armor] ?? 100;
+  const pct = attacker.bonus?.[target.armor] ?? COUNTERS[attacker.armor]?.[target.armor] ?? 100;
   return Math.max(1, Math.floor((attacker.attack!.damage * pct) / 100));
 }
 

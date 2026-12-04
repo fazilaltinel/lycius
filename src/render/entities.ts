@@ -266,6 +266,109 @@ function bombardModel(parent: THREE.Object3D) {
   return model(n, [new THREE.BoxGeometry(0.42, 0.05, 0.3).translate(0, 0.31, 0.32)], parent);
 }
 
+const KHAKI = '#7d7457', OLIVE = '#5e6447', GUNMETAL = '#3c4044';
+
+/** Gunpowder-to-modern infantry. `role` picks the weapon; `look` 4..7 the era. */
+function modernSoldier(parent: THREE.Object3D, role: 'line' | 'grenadier' | 'mg' | 'at' | 'missile', look: number) {
+  const n: THREE.BufferGeometry[] = [];
+  const trousers = look >= 6 ? OLIVE : look === 5 ? KHAKI : '#e2d6c0';
+  n.push(part(new THREE.CylinderGeometry(0.09, 0.1, 0.28, 6).translate(0, 0.14, 0), trousers));
+  n.push(part(new THREE.SphereGeometry(0.1, 8, 6).translate(0, 0.68, 0), SKIN));
+  // Headgear by era: tricorne, kepi, steel helmet, modern helmet.
+  if (look === 4) {
+    n.push(part(new THREE.CylinderGeometry(0.17, 0.17, 0.04, 3).translate(0, 0.77, 0), '#2b2622'));
+  } else if (look === 5) {
+    n.push(part(new THREE.CylinderGeometry(0.1, 0.11, 0.1, 8).translate(0, 0.79, 0), '#3b3a33'));
+    n.push(part(new THREE.BoxGeometry(0.14, 0.02, 0.08).translate(0, 0.74, -0.09), '#2b2622'));
+  } else {
+    n.push(part(new THREE.SphereGeometry(0.13, 8, 4, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.85, 1).translate(0, 0.71, 0), look >= 7 ? '#55594a' : OLIVE));
+  }
+  if (look >= 7) n.push(part(new THREE.BoxGeometry(0.26, 0.22, 0.2).translate(0, 0.46, 0), '#4b4f3e')); // body armor
+  if (role === 'line' || role === 'grenadier') {
+    n.push(part(new THREE.CylinderGeometry(0.016, 0.016, look >= 6 ? 0.6 : 0.85, 5).rotateX(Math.PI / 2 - 0.4).translate(0.12, 0.55, -0.12), look >= 6 ? GUNMETAL : '#4a3a2c'));
+    if (role === 'grenadier') n.push(part(new THREE.BoxGeometry(0.12, 0.1, 0.06).translate(-0.12, 0.38, 0.1), '#6b4f3a'));
+  } else if (role === 'mg') {
+    n.push(part(new THREE.BoxGeometry(0.06, 0.07, 0.55).translate(0, 0.24, -0.35), GUNMETAL));
+    for (const a of [-0.5, 0.5]) n.push(part(new THREE.CylinderGeometry(0.01, 0.01, 0.26, 4).rotateZ(a).translate(Math.sin(a) * 0.1, 0.11, -0.5), GUNMETAL));
+  } else {
+    // Shoulder-fired tube (thicker for guided missiles).
+    const r = role === 'missile' ? 0.06 : 0.045;
+    n.push(part(new THREE.CylinderGeometry(r, r, 0.7, 8).rotateX(Math.PI / 2).translate(0.13, 0.66, -0.05), role === 'missile' ? '#4b5240' : OLIVE));
+    if (role === 'missile') n.push(part(new THREE.BoxGeometry(0.12, 0.09, 0.12).translate(0.13, 0.58, 0.18), GUNMETAL));
+  }
+  const body = new THREE.CylinderGeometry(0.115, 0.145, 0.34, 6).translate(0, 0.45, 0);
+  return model(n, [body], parent);
+}
+
+/** Field gun family: carriage, wheels, barrel; rocket artillery is a truck. */
+function artilleryModel(parent: THREE.Object3D, look: number) {
+  const n: THREE.BufferGeometry[] = [];
+  if (look === 6) {
+    // Rocket truck
+    n.push(part(new THREE.BoxGeometry(0.5, 0.3, 1.2).translate(0, 0.35, 0), OLIVE));
+    n.push(part(new THREE.BoxGeometry(0.46, 0.3, 0.35).translate(0, 0.62, -0.42), OLIVE));
+    for (const z of [-0.4, 0.05, 0.4]) for (const x of [-0.28, 0.28]) n.push(part(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 10).rotateZ(Math.PI / 2).translate(x, 0.14, z), '#202224'));
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) n.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.8, 6).rotateX(Math.PI / 2 - 0.5).translate(-0.12 + i * 0.08, 0.72 + j * 0.08, 0.2), GUNMETAL));
+    return model(n, [new THREE.BoxGeometry(0.52, 0.04, 0.5).translate(0, 0.51, 0.2)], parent);
+  }
+  const big = look >= 5;
+  const wheel = big ? 0.24 : 0.2;
+  for (const x of [-0.3, 0.3]) n.push(part(new THREE.CylinderGeometry(wheel, wheel, 0.06, 12).rotateZ(Math.PI / 2).translate(x, wheel, 0.05), big ? '#2a2b2c' : DARK_WOOD));
+  n.push(part(new THREE.BoxGeometry(0.12, 0.08, 0.9).rotateX(-0.15).translate(0, 0.18, 0.45), big ? OLIVE : WOOD));
+  if (look >= 4) n.push(part(new THREE.BoxGeometry(0.62, 0.32, 0.04).translate(0, 0.42, -0.08), big ? OLIVE : WOOD)); // shield
+  const len = look === 5 ? 1.4 : look === 4 ? 1.05 : 0.9;
+  const tilt = look === 5 ? 0.45 : 0.18;
+  n.push(part(new THREE.CylinderGeometry(0.06, 0.09, len, 10).rotateX(Math.PI / 2 - tilt).translate(0, 0.38 + Math.sin(tilt) * len * 0.3, -len * 0.4), big ? GUNMETAL : '#3f3a33'));
+  return model(n, [new THREE.BoxGeometry(0.3, 0.05, 0.3).translate(0, 0.3, 0.3)], parent);
+}
+
+/** Armor: wheeled car (0), tank (1), main battle tank (2). */
+function armorModel(parent: THREE.Object3D, look: number) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const hullC = look === 2 ? '#7a7461' : OLIVE;
+  if (look === 0) {
+    n.push(part(new THREE.BoxGeometry(0.6, 0.32, 1.05).translate(0, 0.36, 0), hullC));
+    for (const z of [-0.33, 0.33]) for (const x of [-0.34, 0.34]) n.push(part(new THREE.CylinderGeometry(0.16, 0.16, 0.1, 10).rotateZ(Math.PI / 2).translate(x, 0.16, z), '#202224'));
+    n.push(part(new THREE.CylinderGeometry(0.17, 0.2, 0.18, 8).translate(0, 0.61, 0.05), hullC));
+    n.push(part(new THREE.CylinderGeometry(0.025, 0.025, 0.45, 6).rotateX(Math.PI / 2).translate(0, 0.63, -0.3), GUNMETAL));
+    team.push(new THREE.BoxGeometry(0.62, 0.04, 0.3).translate(0, 0.53, 0.32));
+  } else {
+    const L = look === 2 ? 1.35 : 1.2, W = look === 2 ? 0.82 : 0.76;
+    n.push(part(new THREE.BoxGeometry(W, 0.28, L).translate(0, 0.32, 0), hullC));
+    for (const x of [-W / 2 + 0.07, W / 2 - 0.07]) n.push(part(new THREE.BoxGeometry(0.16, 0.24, L + 0.06).translate(x, 0.14, 0), '#2a2b2c'));
+    const turret = look === 2 ? new THREE.BoxGeometry(0.56, 0.2, 0.62) : new THREE.CylinderGeometry(0.26, 0.3, 0.22, 10);
+    n.push(part(turret.translate(0, 0.57, 0.08), hullC));
+    n.push(part(new THREE.CylinderGeometry(0.035, 0.04, look === 2 ? 0.95 : 0.75, 8).rotateX(Math.PI / 2).translate(0, 0.58, -0.55), GUNMETAL));
+    team.push(new THREE.BoxGeometry(W + 0.02, 0.04, 0.25).translate(0, 0.47, L / 2 - 0.15));
+  }
+  return model(n, team, parent);
+}
+
+function factoryModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.6, 0.9, 1.8).translate(0, 0.45, -0.3), '#8b5a45'));
+  for (let i = 0; i < 3; i++) {
+    n.push(part(new THREE.BoxGeometry(0.85, 0.35, 1.8).translate(-0.85 + i * 0.85, 1.07, -0.3), '#6d6a64'));
+  }
+  for (const x of [-0.9, -0.4]) n.push(part(new THREE.CylinderGeometry(0.12, 0.15, 1.4, 10).translate(x, 1.2, -0.95), '#7a4c3a'));
+  n.push(part(new THREE.BoxGeometry(0.9, 0.6, 0.06).translate(0.6, 0.3, 0.61), '#3c4044'));
+  return model(n, [roof(0.9, 0.2, 1.85, 0.85, 1.25, -0.3)], parent);
+}
+
+/** Oil well: pumpjack beside a storage tank. */
+function oilWellModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(1.8, 0.06, 1.8).translate(0, 0.03, 0), '#5d5a52'));
+  n.push(part(new THREE.BoxGeometry(0.1, 0.7, 0.1).rotateZ(0.25).translate(-0.15, 0.38, 0), '#3c4044'));
+  n.push(part(new THREE.BoxGeometry(0.1, 0.7, 0.1).rotateZ(-0.25).translate(0.15, 0.38, 0), '#3c4044'));
+  n.push(part(new THREE.BoxGeometry(1.1, 0.1, 0.1).rotateZ(0.15).translate(0, 0.78, 0), '#c8a36a'));
+  n.push(part(new THREE.BoxGeometry(0.2, 0.3, 0.12).translate(-0.58, 0.74, 0), '#3c4044'));
+  n.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.7, 6).translate(-0.6, 0.35, 0), '#2a2b2c'));
+  n.push(part(new THREE.CylinderGeometry(0.32, 0.32, 0.6, 14).translate(0.45, 0.3, 0.5), '#b9b4a6'));
+  return model(n, [new THREE.CylinderGeometry(0.33, 0.33, 0.08, 14).translate(0.45, 0.6, 0.5)], parent);
+}
+
 /** Library: a small colonnaded temple of learning. */
 function libraryModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -373,6 +476,24 @@ export class EntityRenderer {
       [EntityKind.Trebuchet]: trebuchetModel(this.group),
       [EntityKind.Bombard]: bombardModel(this.group),
       [EntityKind.Library]: libraryModel(this.group),
+      [EntityKind.Fusilier]: modernSoldier(this.group, 'line', 4),
+      [EntityKind.Rifleman]: modernSoldier(this.group, 'line', 5),
+      [EntityKind.Infantry]: modernSoldier(this.group, 'line', 6),
+      [EntityKind.AssaultInfantry]: modernSoldier(this.group, 'line', 7),
+      [EntityKind.Grenadier]: modernSoldier(this.group, 'grenadier', 4),
+      [EntityKind.MachineGunner]: modernSoldier(this.group, 'mg', 5),
+      [EntityKind.AntiTank]: modernSoldier(this.group, 'at', 6),
+      [EntityKind.MissileTeam]: modernSoldier(this.group, 'missile', 7),
+      [EntityKind.Dragoon]: riderModel(this.group, 3),
+      [EntityKind.Cannon]: artilleryModel(this.group, 3),
+      [EntityKind.FieldGun]: artilleryModel(this.group, 4),
+      [EntityKind.Howitzer]: artilleryModel(this.group, 5),
+      [EntityKind.RocketArtillery]: artilleryModel(this.group, 6),
+      [EntityKind.ArmoredCar]: armorModel(this.group, 0),
+      [EntityKind.Tank]: armorModel(this.group, 1),
+      [EntityKind.BattleTank]: armorModel(this.group, 2),
+      [EntityKind.Factory]: factoryModel(this.group),
+      [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.Market]: marketModel(this.group),
     };
     // Health bars: camera-facing quads, shown for damaged or selected entities.

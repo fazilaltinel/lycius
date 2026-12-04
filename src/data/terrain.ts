@@ -29,6 +29,7 @@ export const TERRAIN: Record<Terrain, TerrainInfo> = {
 
 export const enum DepositKind {
   Ore = 1,
+  Oil = 2,
   // Rare resources (merchants), placed from milestone 3 onward.
   Spices = 10,
   Silk = 11,

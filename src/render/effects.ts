@@ -5,6 +5,7 @@ import { EntityRenderer } from './entities';
 import { sampleHeight } from './terrain';
 
 interface Missile {
+  kind: 'arrow' | 'stone' | 'shot' | 'shell';
   mesh: THREE.Mesh;
   from: THREE.Vector3;
   target: number;
@@ -32,6 +33,7 @@ export class Effects {
   private stoneMat = new THREE.MeshLambertMaterial({ color: '#8d8578', flatShading: true });
   private shotGeo = new THREE.SphereGeometry(0.04, 6, 4);
   private shotMat = new THREE.MeshBasicMaterial({ color: '#f3e2a8' });
+  private shellMat = new THREE.MeshBasicMaterial({ color: '#2b2622' });
   private puffGeo = new THREE.SphereGeometry(1, 10, 8);
   private ringGeo = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
 
@@ -41,22 +43,39 @@ export class Effects {
     return sampleHeight(this.map, x, z);
   }
 
-  shot(missile: 'arrow' | 'stone' | 'shot', x: number, z: number, target: number, ticks: number, tickMs: number) {
+  shot(missile: 'arrow' | 'stone' | 'shot' | 'shell', x: number, z: number, target: number, ticks: number, tickMs: number) {
     const t = this.ents.ents.get(target);
     if (!t) return;
-    const mesh = missile === 'shot'
-      ? new THREE.Mesh(this.shotGeo, this.shotMat)
+    const mesh = missile === 'shot' || missile === 'shell'
+      ? new THREE.Mesh(this.shotGeo, missile === 'shell' ? this.shellMat : this.shotMat)
       : new THREE.Mesh(missile === 'arrow' ? this.arrowGeo : this.stoneGeo, missile === 'arrow' ? this.arrowMat : this.stoneMat);
-    if (missile === 'shot') this.smoke(x, z);
+    if (missile === 'shot' || missile === 'shell') this.smoke(x, z);
     const from = new THREE.Vector3(x, this.ground(x, z) + 0.7, z);
     mesh.position.copy(from);
     this.group.add(mesh);
     const dist = Math.hypot(t.rx - x, t.rz - z);
     this.missiles.push({
+      kind: missile,
       mesh, from, target, t: 0, dur: (ticks * tickMs) / 1000,
       last: new THREE.Vector3(t.rx, this.ground(t.rx, t.rz) + 0.5, t.rz),
-      arc: missile === 'stone' ? 0.35 * dist : missile === 'shot' ? 0.02 * dist : 0.12 * dist,
+      arc: missile === 'stone' ? 0.35 * dist : missile === 'shot' ? 0.02 * dist : missile === 'shell' ? 0.18 * dist : 0.12 * dist,
     });
+  }
+
+  /** Shell impact: a quick orange flash inside a dark dust cloud. */
+  explosion(x: number, z: number) {
+    const flash = new THREE.MeshBasicMaterial({ color: '#e8a34f', transparent: true, opacity: 0.9, depthWrite: false });
+    const fm = new THREE.Mesh(this.puffGeo, flash);
+    fm.position.set(x, this.ground(x, z) + 0.2, z);
+    fm.scale.setScalar(0.01);
+    this.group.add(fm);
+    this.puffs.push({ mesh: fm, t: 0, dur: 0.35, grow: 0.5 });
+    const dust = new THREE.MeshLambertMaterial({ color: '#6e6658', transparent: true, opacity: 0.6, depthWrite: false });
+    const dm = new THREE.Mesh(this.puffGeo, dust);
+    dm.position.set(x, this.ground(x, z) + 0.3, z);
+    dm.scale.setScalar(0.01);
+    this.group.add(dm);
+    this.puffs.push({ mesh: dm, t: 0, dur: 1.1, grow: 0.8 });
   }
 
   /** Small powder-smoke puff at a musket or cannon. */
@@ -103,6 +122,7 @@ export class Effects {
       if (m.mesh.position.distanceToSquared(prev) > 1e-6) m.mesh.lookAt(m.mesh.position.clone().add(m.mesh.position.clone().sub(prev)));
       if (k >= 1) {
         this.group.remove(m.mesh);
+        if (m.kind === 'shell') this.explosion(m.last.x, m.last.z);
         return false;
       }
       return true;

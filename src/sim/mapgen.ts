@@ -167,8 +167,18 @@ export function generateMap(opts: MapOptions): MapData {
     return t === Terrain.Grass || t === Terrain.Steppe || t === Terrain.Hill || t === Terrain.Beach;
   };
 
+  /** A 2×2 block of buildable land with (x, y) as one corner, cleared of trees. */
+  const clearPad = (x: number, y: number): boolean => {
+    for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [-1, -1], [1, -1], [-1, 1]]) {
+      if (!isLand(x + dx, y + dy) || terrain[(y + dy) * size + x + dx] === Terrain.Beach) return false;
+    }
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) forest[(y + dy) * size + x + dx] = 0;
+    return true;
+  };
+
   // --- guaranteed fair resources per start (same offsets, rotated per slot)
   const fairOre: [number, number][] = [[11, 3], [-4, 12]];
+  const fairOil: [number, number][] = [[-9, -8]];
   const fairWood: [number, number][] = [[-12, -2], [3, -12]];
   starts.forEach((s, idx) => {
     const r = (rot + idx) & 3;
@@ -178,9 +188,18 @@ export function generateMap(opts: MapOptions): MapData {
       for (let step = 10; step >= 6; step--) {
         const x = s.x + Math.trunc((rx * step) / 10);
         const y = s.y + Math.trunc((ry * step) / 10);
-        if (!isLand(x, y)) continue;
-        forest[y * size + x] = 0;
+        if (!clearPad(x, y)) continue;
         deposits.push({ kind: DepositKind.Ore, x, y });
+        break;
+      }
+    }
+    for (const [ox, oy] of fairOil) {
+      const [rx, ry] = rotOffset(ox, oy, r);
+      for (let step = 10; step >= 6; step--) {
+        const x = s.x + Math.trunc((rx * step) / 10);
+        const y = s.y + Math.trunc((ry * step) / 10);
+        if (deposits.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) < 4) || !clearPad(x, y)) continue;
+        deposits.push({ kind: DepositKind.Oil, x, y });
         break;
       }
     }
@@ -209,10 +228,10 @@ export function generateMap(opts: MapOptions): MapData {
     const i = y * size + x;
     if (forest[i]) continue;
     if (deposits.some((d) => Math.abs(d.x - x) + Math.abs(d.y - y) < 8)) continue;
-    const rare = rng.int(3) === 0;
-    const kind = rare
+    const roll = rng.int(6);
+    const kind = roll < 2
       ? [DepositKind.Spices, DepositKind.Silk, DepositKind.Gems, DepositKind.Horses][rng.int(4)]
-      : DepositKind.Ore;
+      : roll < 4 ? DepositKind.Ore : DepositKind.Oil;
     deposits.push({ kind, x, y });
     k++;
   }

@@ -55,8 +55,8 @@ const LINE_INFO: Record<LibraryLine, { names: string[]; effect: (lvl: number) =>
 
 export const POP_BASE = 60;
 export const POP_PER_MILITARY = 30;
-export const CAP_STEP = { food: 80, timber: 80, metal: 60, wealth: 40, knowledge: 40 } as const;
-export const BASE_CAPS = { food: 240, timber: 240, metal: 180, wealth: 120, knowledge: 120 } as const;
+export const CAP_STEP = { food: 80, timber: 80, metal: 60, wealth: 40, knowledge: 40, oil: 60 } as const;
+export const BASE_CAPS = { food: 240, timber: 240, metal: 180, wealth: 120, knowledge: 120, oil: 180 } as const;
 export const SCIENCE_DISCOUNT_PCT = 8;
 export const SCIENCE_BUILD_PCT = 10;
 

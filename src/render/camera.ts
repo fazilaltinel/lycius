@@ -8,7 +8,7 @@ export class RtsCamera {
   readonly cam: THREE.PerspectiveCamera;
   target = new THREE.Vector3();
   private dist = 42;
-  private minDist = 16;
+  private minDist = 12;
   private maxDist = 95;
   private keys = new Set<string>();
   private mouse = { x: -1, y: -1, inside: false };

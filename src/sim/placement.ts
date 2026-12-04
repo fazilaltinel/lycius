@@ -42,6 +42,7 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
   const m = ctx.map;
   const [x0, y0, x1, y1] = footprintRect(kind, x, y);
   let coversOre = false;
+  let coversOil = false;
   for (let ty = y0; ty <= y1; ty++) {
     for (let tx = x0; tx <= x1; tx++) {
       if (tx < 0 || ty < 0 || tx >= m.size || ty >= m.size) return { ok: false, reason: 'Outside the map' };
@@ -56,10 +57,12 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
   for (const d of m.deposits) {
     if (d.x >= x0 && d.x <= x1 && d.y >= y0 && d.y <= y1) {
       if (d.kind === DepositKind.Ore) coversOre = true;
+      else if (d.kind === DepositKind.Oil) coversOil = true;
       else return { ok: false, reason: 'Blocked by a rare resource' };
     }
   }
   if (coversOre && def.placement !== 'onOre') return { ok: false, reason: 'Ore deposits are for mines' };
+  if (coversOil && def.placement !== 'onOil') return { ok: false, reason: 'Oil deposits are for oil wells' };
 
   const cx = x / FP, cy = y / FP;
   switch (def.placement) {
@@ -100,6 +103,9 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
     }
     case 'onOre':
       if (!coversOre) return { ok: false, reason: 'Must be built on an ore deposit' };
+      break;
+    case 'onOil':
+      if (!coversOil) return { ok: false, reason: 'Must be built on an oil deposit' };
       break;
     case 'territory':
       if (kind === EntityKind.City) {

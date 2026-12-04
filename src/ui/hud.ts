@@ -47,9 +47,11 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Catapult]: 'catapult',
   [EntityKind.Library]: 'knowledge',
   [EntityKind.Market]: 'wealth',
+  [EntityKind.Factory]: 'factory',
+  [EntityKind.OilWell]: 'oil',
 };
 
-const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult' };
+const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult', armor: 'tank' };
 const RESEARCH_ICON: Record<string, IconName> = { military: 'sword', civic: 'city', commerce: 'wealth', science: 'knowledge' };
 
 /** Icon for an entity kind or a research id. */

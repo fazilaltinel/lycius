@@ -29,7 +29,7 @@ const LOCAL = 0;
 
 // Dev shortcut: URL parameters (?seed=…, ?army=…) skip the menu and start a game directly.
 const params = new URLSearchParams(location.search);
-const devStart = ['seed', 'army', 'units', 'map', 'reveal'].some((k) => params.has(k));
+const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age'].some((k) => params.has(k));
 let setup: GameSetup = {
   seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e9)),
   mapSize: (params.get('size') as GameSetup['mapSize']) ?? 'medium',
@@ -37,6 +37,7 @@ let setup: GameSetup = {
   startResources: 'deathmatch',
   devUnits: Number(params.get('units') ?? 0),
   devArmy: Number(params.get('army') ?? 0),
+  devAge: Number(params.get('age') ?? 0),
   players: [
     { nation: 'aurelia', color: 0, team: 1, ai: false },
     { nation: 'ironmark', color: 1, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
@@ -233,7 +234,7 @@ function refreshCommands() {
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
   if (units.length && menu === 'build') {
-    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G'];
+    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
       const locked = (d.minAge ?? 0) > (me?.age ?? 0);
