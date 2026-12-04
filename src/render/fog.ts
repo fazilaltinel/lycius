@@ -72,7 +72,9 @@ export class FogLayer {
   /** Patch a material so it darkens with the fog. Safe to call once per material. */
   apply(mat: THREE.Material) {
     const u = this.uniforms;
-    mat.onBeforeCompile = (shader) => {
+    const prev = mat.onBeforeCompile;
+    mat.onBeforeCompile = (shader, renderer) => {
+      prev.call(mat, shader, renderer); // keep any patch the material already had (e.g. foliage)
       Object.assign(shader.uniforms, u);
       shader.vertexShader = shader.vertexShader
         .replace('#include <common>', '#include <common>\nuniform float fogMapSize;\nvarying vec2 vFogUv;')

@@ -192,7 +192,16 @@ function keepTextured(root: THREE.Object3D): TexturedPart[] {
       map: std.map ?? null, color: std.color ?? new THREE.Color(1, 1, 1),
       alphaTest: cutout ? 0.5 : 0, side: cutout ? THREE.DoubleSide : THREE.FrontSide,
     });
-    if (cutout && /leaf|leaves/i.test(std.name)) material.color.multiplyScalar(1.3); // flat lighting reads darker than the PBR original
+    if (cutout && /leaf|leaves/i.test(std.name)) {
+      material.color.multiplyScalar(1.15);
+      // Leaf cards are double-sided: three.js flips the normal on back faces,
+      // which turns our outward canopy normals inward and the leaves black.
+      material.onBeforeCompile = (shader) => {
+        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
+          THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
+      };
+      material.customProgramCacheKey = () => 'foliage';
+    }
     const geometry = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)))!;
     if (cutout) foliageNormals(geometry);
     parts.push({ geometry, material });
@@ -230,6 +239,7 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   }));
   ready = true;
 }
+
 
 export interface Place {
   x?: number; y?: number; z?: number;
