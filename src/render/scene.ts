@@ -76,7 +76,7 @@ export class GameScene {
     this.scene.add(this.borders.group);
     this.ghost = new PlacementGhost(map);
     this.scene.add(this.ghost.group);
-    this.roads = new RoadLayer(map, (m) => this.fog.apply(m));
+    this.roads = new RoadLayer(map, (m) => this.fog.apply(m), ground);
     this.scene.add(this.roads.group);
     this.effects = new Effects(map, this.entities);
     this.scene.add(this.effects.group);

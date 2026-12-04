@@ -5,7 +5,6 @@ import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
 import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
-import { sampleHeight } from './terrain';
 
 /**
  * Roads, as in RoN: each player's settlements grow a road network. Cities are
@@ -16,58 +15,15 @@ import { sampleHeight } from './terrain';
  * drawn as soft-edged ribbons with capped joints. The surface follows the age:
  * dirt path, dirt track, cobbles, paved, asphalt with lane marks. Purely visual.
  */
-interface Style { width: number; texture: () => THREE.Texture }
+/** Per era: road width (tiles) and paint: shoulder, surface, optional edge lines and centre dashes. */
+interface Style { width: number; shoulder: string; surface: string; edge?: string; dash?: string }
 
-const STYLES: (Style | null)[] = [
-  { width: 0.5, texture: () => roadTexture('#a8916f', '#927b5c', null, null) },
-  { width: 0.62, texture: () => roadTexture('#a08767', '#8a7356', null, null) },
-  { width: 0.72, texture: () => roadTexture('#9b968c', '#7d786f', '#b5afa3', null) },
-  { width: 0.82, texture: () => roadTexture('#4b4e51', '#3e4144', '#d9d4c7', '#e4d3b2') },
+const STYLES: Style[] = [
+  { width: 0.42, shoulder: 'rgba(120,100,70,0.35)', surface: '#a98f6b' },
+  { width: 0.55, shoulder: 'rgba(110,92,66,0.4)', surface: '#9c8463' },
+  { width: 0.62, shoulder: 'rgba(90,86,80,0.45)', surface: '#8f8a80', edge: '#b4ad9f' },
+  { width: 0.7, shoulder: 'rgba(60,62,64,0.5)', surface: '#4a4d50', edge: '#d6d0c2', dash: '#e4d3b2' },
 ];
-
-/** Across-width texture: soft shoulders, a darker wheel-worn middle, optional edge and centre lines. */
-function roadTexture(base: string, worn: string, edge: string | null, centre: string | null): THREE.Texture {
-  const W = 64, H = 64;
-  const c = document.createElement('canvas');
-  c.width = W; c.height = H;
-  const g = c.getContext('2d')!;
-  g.fillStyle = base;
-  g.fillRect(0, 0, W, H);
-  // Ruts / wear in two bands.
-  g.fillStyle = worn;
-  g.globalAlpha = 0.5;
-  g.fillRect(0, H * 0.28, W, H * 0.1);
-  g.fillRect(0, H * 0.62, W, H * 0.1);
-  g.globalAlpha = 1;
-  // Speckle so it does not read as flat paint.
-  for (let i = 0; i < 260; i++) {
-    g.fillStyle = Math.random() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)';
-    g.fillRect(Math.random() * W, Math.random() * H, 2, 2);
-  }
-  if (edge) {
-    g.fillStyle = edge;
-    g.fillRect(0, H * 0.1, W, H * 0.04);
-    g.fillRect(0, H * 0.86, W, H * 0.04);
-  }
-  if (centre) {
-    g.fillStyle = centre;
-    g.fillRect(0, H * 0.48, W * 0.55, H * 0.04); // dash along u
-  }
-  // Soft shoulders: alpha falls off at both edges (v = 0 and v = 1).
-  const img = g.getImageData(0, 0, W, H);
-  for (let y = 0; y < H; y++) {
-    const v = y / (H - 1);
-    const a = Math.min(1, Math.min(v, 1 - v) / 0.14);
-    for (let x = 0; x < W; x++) img.data[(y * W + x) * 4 + 3] = Math.round(255 * a * a);
-  }
-  g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.wrapS = THREE.RepeatWrapping;
-  t.wrapT = THREE.ClampToEdgeWrapping;
-  t.anisotropy = 4;
-  return t;
-}
 
 /** Keep roads outside the city walls. */
 const CITY_CLEAR = 2.7;
@@ -75,18 +31,47 @@ const CITY_CLEAR = 2.7;
 export class RoadLayer {
   readonly group = new THREE.Group();
   private key = '';
-  private materials: (THREE.Material | null)[];
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private texture: THREE.CanvasTexture;
+  /** Canvas pixels per tile. */
+  private px: number;
 
-  constructor(private map: MapData, private applyFog: (m: THREE.Material) => void) {
-    this.materials = STYLES.map((s) => {
-      if (!s) return null;
-      const m = new THREE.MeshLambertMaterial({
-        map: s.texture(), transparent: true, depthWrite: false,
-        polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-      });
-      this.applyFog(m);
-      return m;
+  /**
+   * Roads are painted into a texture draped over a copy of the ground mesh
+   * (same vertices, so flattened building pads carry over): canvas strokes give
+   * clean round joins and turns, and the roads blend into the terrain like RoN's.
+   */
+  constructor(private map: MapData, applyFog: (m: THREE.Material) => void, ground?: THREE.Mesh) {
+    const S = map.size;
+    this.px = Math.max(6, Math.min(12, Math.floor(2048 / S)));
+    this.canvas = document.createElement('canvas');
+    this.canvas.width = this.canvas.height = S * this.px;
+    this.ctx = this.canvas.getContext('2d')!;
+    this.texture = new THREE.CanvasTexture(this.canvas);
+    this.texture.colorSpace = THREE.SRGBColorSpace;
+    this.texture.flipY = false;
+    this.texture.anisotropy = 4;
+    if (!ground) return;
+    const g = ground.geometry as THREE.BufferGeometry;
+    const pos = g.attributes.position;
+    const uv = new Float32Array(pos.count * 2);
+    for (let i = 0; i < pos.count; i++) { uv[i * 2] = pos.getX(i) / S; uv[i * 2 + 1] = pos.getZ(i) / S; }
+    const overlay = new THREE.BufferGeometry();
+    overlay.setAttribute('position', pos); // shared: building pads flatten both
+    overlay.setAttribute('normal', g.attributes.normal ?? new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
+    overlay.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
+    if (g.index) overlay.setIndex(g.index);
+    const mat = new THREE.MeshLambertMaterial({
+      map: this.texture, transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
     });
+    applyFog(mat);
+    const mesh = new THREE.Mesh(overlay, mat);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 1;
+    mesh.frustumCulled = false;
+    this.group.add(mesh);
   }
 
   update(ents: Iterable<RenderEnt>, ages: number[]) {
@@ -104,17 +89,14 @@ export class RoadLayer {
     const key = blocks.map((b) => `${b.id}:${b.build >= 1000 ? 1 : 0}`).sort().join('.') + '|' + [...byOwner.keys()].map((o) => eraOf(ages[o] ?? 0)).join(',');
     if (key === this.key) return;
     this.key = key;
-    for (const c of [...this.group.children]) {
-      this.group.remove(c);
-      (c as THREE.Mesh).geometry.dispose();
-    }
     const cost = this.costField(blocks);
+    const ctx = this.ctx, P = this.px, S = this.map.size;
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const allCities: RenderEnt[] = [];
     for (const [owner, { cities, others }] of byOwner) {
-      const era = eraOf(ages[owner] ?? 0);
-      const style = STYLES[era];
-      if (!style || !cities.length) continue;
-      const S = this.map.size;
-      /** Tiles already on this player's network (cheap to reuse, so roads merge). */
+      allCities.push(...cities);
+      if (!cities.length) continue;
+      const style = STYLES[eraOf(ages[owner] ?? 0)];
       const onNet = new Uint8Array(S * S);
       const netPts: [number, number][] = [];
       const lines: [number, number][][] = [];
@@ -123,7 +105,6 @@ export class RoadLayer {
         lines.push(straighten(tiles.map((i) => [(i % S) + 0.5, ((i / S) | 0) + 0.5] as [number, number])));
       };
       for (const c of cities) {
-        // City centres count as network so branches can run straight in.
         const ci = Math.floor(c.z) * S + Math.floor(c.x);
         if (!onNet[ci]) { onNet[ci] = 1; netPts.push([c.x, c.z]); }
       }
@@ -152,25 +133,41 @@ export class RoadLayer {
         let px = 0, pz = 0, bd = Infinity;
         for (const [x, z] of netPts) { const d = (x - b.x) ** 2 + (z - b.z) ** 2; if (d < bd) { bd = d; px = x; pz = z; } }
         if (!isFinite(bd)) continue;
-        // Start just outside the footprint, on the side facing the network.
         const [x0, y0, x1, y1] = footprintRect(b.kind, b.fx, b.fy);
         const sx = Math.min(Math.max(px, x0 - 0.5), x1 + 1.5), sz = Math.min(Math.max(pz, y0 - 0.5), y1 + 1.5);
         if (Math.hypot(sx - px, sz - pz) < 1) continue;
         const t = this.route(cost, onNet, sx, sz, px, pz);
         if (t.length > 1) add(t);
       }
-      const pos: number[] = [], uv: number[] = [];
-      for (const l of lines) this.ribbon(l, style.width, cities, pos, uv);
-      if (!pos.length) continue;
-      const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-      geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
-      geo.computeVertexNormals();
-      const mesh = new THREE.Mesh(geo, this.materials[era]!);
-      mesh.receiveShadow = true;
-      mesh.renderOrder = 1;
-      this.group.add(mesh);
+      // Paint: soft shoulder, edge lines, surface, then centre dashes, all with round joins.
+      const stroke = (w: number, color: string, dash?: number[]) => {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = w * P;
+        ctx.setLineDash(dash ? dash.map((d) => d * P) : []);
+        for (const l of lines) {
+          ctx.beginPath();
+          l.forEach(([x, z], i) => (i ? ctx.lineTo(x * P, z * P) : ctx.moveTo(x * P, z * P)));
+          ctx.stroke();
+        }
+      };
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      stroke(style.width + 0.35, style.shoulder);
+      if (style.edge) stroke(style.width + 0.08, style.edge);
+      stroke(style.width - (style.edge ? 0.04 : 0), style.surface);
+      if (style.dash) { ctx.lineCap = 'butt'; stroke(0.05, style.dash, [0.45, 0.4]); }
     }
+    // Roads stop at city walls and at the water's edge.
+    ctx.save();
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.setLineDash([]);
+    for (const c of allCities) { ctx.beginPath(); ctx.arc(c.x * P, c.z * P, CITY_CLEAR * P, 0, Math.PI * 2); ctx.fill(); }
+    for (let i = 0; i < S * S; i++) {
+      const t = this.map.terrain[i];
+      if (t === Terrain.DeepWater || t === Terrain.Shallows) ctx.fillRect((i % S) * P, ((i / S) | 0) * P, P, P);
+    }
+    ctx.restore();
+    this.texture.needsUpdate = true;
   }
 
   /** Walking cost per tile: Infinity for water and mountains; woods, buildings and slopes cost extra. */
@@ -236,46 +233,6 @@ export class RoadLayer {
     return tiles.reverse();
   }
 
-  /** Ribbon along a polyline (resampled to hug the terrain), clipped at city walls, with round caps at joints. */
-  private ribbon(pts: [number, number][], width: number, cities: RenderEnt[], pos: number[], uv: number[]) {
-    const half = width / 2;
-    const h = (x: number, z: number) => sampleHeight(this.map, x, z) + 0.045;
-    const inCity = (x: number, z: number) => cities.some((c) => Math.hypot(x - c.x, z - c.z) < CITY_CLEAR);
-    // Straight segments; resampled only so the strip follows the ground.
-    let u = 0;
-    for (let i = 0; i < pts.length - 1; i++) {
-      const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
-      const len = Math.hypot(x1 - x0, z1 - z0);
-      if (len < 1e-3) continue;
-      const tx = (x1 - x0) / len, tz = (z1 - z0) / len;
-      const nx = -tz * half, nz = tx * half;
-      const n = Math.max(1, Math.ceil(len / 0.35));
-      for (let k = 0; k < n; k++) {
-        const a = k / n, b = (k + 1) / n;
-        const ax = x0 + (x1 - x0) * a, az = z0 + (z1 - z0) * a, bx = x0 + (x1 - x0) * b, bz = z0 + (z1 - z0) * b;
-        const u0 = (u + len * a) / 1.6, u1 = (u + len * b) / 1.6; // texture repeats every 1.6 tiles (dash length)
-        if (inCity(ax, az) || inCity(bx, bz)) continue;
-        const L0 = [ax + nx, h(ax + nx, az + nz), az + nz], R0 = [ax - nx, h(ax - nx, az - nz), az - nz];
-        const L1 = [bx + nx, h(bx + nx, bz + nz), bz + nz], R1 = [bx - nx, h(bx - nx, bz - nz), bz - nz];
-        pos.push(...L0, ...L1, ...R1, ...L0, ...R1, ...R0);
-        uv.push(u0, 0, u1, 0, u1, 1, u0, 0, u1, 1, u0, 1);
-      }
-      u += len;
-      // Joint cap: a disc whose texture runs from the centre line out to the soft edge.
-      if (i < pts.length - 2 && !inCity(x1, z1)) this.cap(x1, z1, half, u / 1.6, h, pos, uv);
-    }
-  }
-
-  private cap(x: number, z: number, r: number, u: number, h: (x: number, z: number) => number, pos: number[], uv: number[]) {
-    const N = 12;
-    const c = [x, h(x, z), z];
-    for (let k = 0; k < N; k++) {
-      const a0 = (k / N) * Math.PI * 2, a1 = ((k + 1) / N) * Math.PI * 2;
-      const p0x = x + Math.cos(a0) * r, p0z = z + Math.sin(a0) * r, p1x = x + Math.cos(a1) * r, p1z = z + Math.sin(a1) * r;
-      pos.push(...c, p1x, h(p1x, p1z), p1z, p0x, h(p0x, p0z), p0z);
-      uv.push(u, 0.5, u, 0, u, 0);
-    }
-  }
 }
 
 /**

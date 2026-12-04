@@ -155,8 +155,9 @@ export function generateMap(opts: MapOptions): MapData {
       const t = terrain[i];
       if (t !== Terrain.Grass && t !== Terrain.Steppe && t !== Terrain.Hill) continue;
       if (nearStart(x, y, START_R - 1)) continue;
-      const f = fbm(x / 9, y / 9, fs, 3);
-      const thr = t === Terrain.Steppe ? 0.66 : 0.6;
+      // Groves, as in RoN: scattered groups of trees rather than wide woodland.
+      const f = fbm(x / 6, y / 6, fs, 3);
+      const thr = t === Terrain.Steppe ? 0.74 : 0.68;
       if (f > thr) forest[i] = 1;
     }
   }

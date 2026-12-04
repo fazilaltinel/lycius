@@ -917,28 +917,87 @@ export class EntityRenderer {
     this.lastSnapTime = now;
   }
 
+  /** Would a hull centred here touch land? */
+  private hullOnLand(x: number, z: number, heading: number, radius: number): boolean {
+    const fx = -Math.sin(heading), fz = -Math.cos(heading), sx = -fz, sz = fx;
+    const half = radius * 1.35, beam = radius * 0.5;
+    for (const [a, b] of [[0, 0], [half, 0], [-half, 0], [0, beam], [0, -beam]]) {
+      if (sampleHeight(this.map, x + fx * a + sx * b, z + fz * a + sz * b) > WATER_Y - 0.08) return true;
+    }
+    return false;
+  }
+
   /** Shift a ship's drawn position (e.rx/e.rz) until its whole hull is over water. */
   private keepOffShore(e: RenderEnt, radius: number) {
     const fx = -Math.sin(e.heading), fz = -Math.cos(e.heading); // forward
     const sx = -fz, sz = fx; // starboard
-    const half = radius * 1.2, beam = radius * 0.45;
-    const probes: [number, number][] = [[half, 0], [-half, 0], [0, beam], [0, -beam], [half * 0.6, beam], [half * 0.6, -beam], [-half * 0.6, beam], [-half * 0.6, -beam]];
-    const land = (x: number, z: number) => sampleHeight(this.map, x, z) > WATER_Y - 0.04;
-    for (let it = 0; it < 12; it++) {
+    const half = radius * 1.35, beam = radius * 0.5;
+    const probes: [number, number][] = [[0, 0], [half, 0], [-half, 0], [half * 0.5, 0], [-half * 0.5, 0], [0, beam], [0, -beam],
+      [half * 0.6, beam], [half * 0.6, -beam], [-half * 0.6, beam], [-half * 0.6, -beam], [half * 0.9, beam * 0.5], [half * 0.9, -beam * 0.5]];
+    // Anything not clearly under water counts as shore (beaches sit right at the waterline).
+    const land = (x: number, z: number) => sampleHeight(this.map, x, z) > WATER_Y - 0.08;
+    for (let it = 0; it < 30; it++) {
       let px = 0, pz = 0, hits = 0;
       for (const [a, b] of probes) {
         const x = e.rx + fx * a + sx * b, z = e.rz + fz * a + sz * b;
-        if (land(x, z)) { px -= fx * a + sx * b; pz -= fz * a + sz * b; hits++; }
+        if (land(x, z)) { px -= fx * a + sx * b || fx * 0.01; pz -= fz * a + sz * b; hits++; }
       }
       if (!hits) return;
+      if (Math.hypot(px, pz) < 1e-6) {
+        // Only the centre touches: head for the nearest deeper water.
+        let best = -1, bh = Infinity;
+        for (let k = 0; k < 8; k++) {
+          const h = sampleHeight(this.map, e.rx + Math.cos(k * Math.PI / 4), e.rz + Math.sin(k * Math.PI / 4));
+          if (h < bh) { bh = h; best = k; }
+        }
+        px = Math.cos(best * Math.PI / 4); pz = Math.sin(best * Math.PI / 4);
+      }
       const l = Math.hypot(px, pz) || 1;
       e.rx += (px / l) * 0.08;
       e.rz += (pz / l) * 0.08;
     }
   }
 
+  private shipOffsets = new Map<number, [number, number]>();
+
+  /**
+   * Ships are long and the sim treats them as circles on water tiles, so their drawn hulls
+   * can reach the shore or each other. Ease every drawn hull off land and away from
+   * neighbours (a few relaxation passes); the sim positions are untouched.
+   */
+  private placeShips(a: number) {
+    this.shipOffsets.clear();
+    const ships: { e: RenderEnt; r: number; x: number; z: number; x0: number; z0: number }[] = [];
+    for (const e of this.ents.values()) {
+      const def = ENTITY_DEFS[e.kind];
+      if (!def.naval) continue;
+      const x = e.px + (e.x - e.px) * a, z = e.pz + (e.z - e.pz) * a;
+      ships.push({ e, r: def.radius, x, z, x0: x, z0: z });
+    }
+    if (!ships.length) return;
+    for (let pass = 0; pass < 6; pass++) {
+      for (const s of ships) { s.e.rx = s.x; s.e.rz = s.z; this.keepOffShore(s.e, s.r); s.x = s.e.rx; s.z = s.e.rz; }
+      for (let i = 0; i < ships.length; i++) for (let j = i + 1; j < ships.length; j++) {
+        const A = ships[i], B = ships[j];
+        const dx = B.x - A.x, dz = B.z - A.z, d = Math.hypot(dx, dz) || 0.001;
+        const min = (A.r + B.r) * 1.4; // about a hull length: no overlap whatever the headings
+        if (d >= min) continue;
+        const push = (min - d) / 2;
+        const ax = A.x - (dx / d) * push, az = A.z - (dz / d) * push;
+        const bx = B.x + (dx / d) * push, bz = B.z + (dz / d) * push;
+        const aLand = this.hullOnLand(ax, az, A.e.heading, A.r), bLand = this.hullOnLand(bx, bz, B.e.heading, B.r);
+        if (aLand && !bLand) { B.x += (dx / d) * push * 2; B.z += (dz / d) * push * 2; }
+        else if (bLand && !aLand) { A.x -= (dx / d) * push * 2; A.z -= (dz / d) * push * 2; }
+        else { A.x = ax; A.z = az; B.x = bx; B.z = bz; }
+      }
+    }
+    // The shore wins over spacing.
+    for (const s of ships) { s.e.rx = s.x; s.e.rz = s.z; this.keepOffShore(s.e, s.r); this.shipOffsets.set(s.e.id, [s.e.rx - s.x0, s.e.rz - s.z0]); }
+  }
+
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
+    this.placeShips(a);
     for (const m of Object.values(this.models)) m.begin();
     for (const set of Object.values(this.eraModels)) for (const m of set!) m.begin();
     this.chars.begin();
@@ -999,9 +1058,9 @@ export class EntityRenderer {
         e.airX = ax; e.airY = y; e.airZ = az;
       } else if (def.naval) {
         y = WATER_Y + Math.sin(now / 700 + e.id * 1.7) * 0.04;
-        // The hull is longer than the tile the ship stands on: if bow, stern or a side would
-        // sit over land, ease the drawn ship toward open water (the sim position is unchanged).
-        this.keepOffShore(e, def.radius);
+        // Drawn ship position, resolved for the whole fleet before this loop (see placeShips).
+        const off = this.shipOffsets.get(e.id);
+        if (off) { e.rx += off[0]; e.rz += off[1]; }
         q.setFromAxisAngle(up, e.heading);
         const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(now / 900 + e.id) * 0.04);
         q.multiply(roll);
