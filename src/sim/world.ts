@@ -405,6 +405,11 @@ export class World {
         const kinds = [EntityKind.Barracks, EntityKind.Stable, EntityKind.Library, EntityKind.Market, EntityKind.SiegeWorks, EntityKind.Farm,
           EntityKind.WoodCamp, EntityKind.Mine, EntityKind.Factory, EntityKind.OilWell, EntityKind.Airbase, EntityKind.MissileSilo];
         kinds.forEach((k, j) => this.spawnAt(k, pid, cx + ((j % 4) * 5 - 7) * FP, cy + (7 + Math.floor(j / 4) * 5) * FP, true));
+        // Two more cities so roads can be seen (dev only; may overlap scenery).
+        for (const [ox, oy] of [[20, -6], [-18, -10]]) {
+          const tx = s.x + ox, ty = s.y + oy;
+          if (tx > 4 && ty > 4 && tx < this.map.size - 4 && ty < this.map.size - 4 && !this.grid.blocked(tx, ty)) this.spawnAt(EntityKind.City, pid, tx * FP, ty * FP, true);
+        }
         const w = this.waterGrid.nearestFree(s.x, s.y);
         if (w) [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.Destroyer].forEach((k, j) => this.spawnAt(k, pid, (w[0] + j * 2) * FP, w[1] * FP));
       }
