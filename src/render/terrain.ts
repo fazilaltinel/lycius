@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { geometryOf } from './assets';
 import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
@@ -190,6 +191,39 @@ export function buildTerrain(map: MapData): THREE.Group {
   return group;
 }
 
+const BROADLEAF = ['nature-kit/tree_default', 'nature-kit/tree_oak', 'nature-kit/tree_detailed', 'nature-kit/tree_fat'];
+const CONIFER = ['nature-kit/tree_pineTallA', 'nature-kit/tree_pineRoundA', 'nature-kit/tree_pineDefaultA', 'nature-kit/tree_cone'];
+
+/** Forests from the Kenney nature kit: one instanced mesh per tree model. */
+function kitForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[]): THREE.Group | null {
+  const geos = [...BROADLEAF, ...CONIFER].map((k) => geometryOf(k));
+  if (geos.some((g) => !g)) return null;
+  const buckets: (typeof trees)[] = geos.map(() => []);
+  for (const t of trees) {
+    const v = Math.floor(hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 21) * 4);
+    buckets[(t.pine ? 4 : 0) + v].push(t);
+  }
+  const group = new THREE.Group();
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const v = new THREE.Vector3(), sc = new THREE.Vector3(), shade = new THREE.Color();
+  buckets.forEach((list, b) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geos[b]!, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), list.length);
+    const wide = b < 4 ? 1.35 : 1.6; // Kenney trees are slimmer than our forest tiles
+    list.forEach((t, i) => {
+      q.setFromAxisAngle(up, t.x * 7.1 + t.z);
+      const s = t.sc * 1.05;
+      m.compose(v.set(t.x, t.y - 0.02, t.z), q, sc.set(s * wide, s, s * wide));
+      mesh.setMatrixAt(i, m);
+      mesh.setColorAt(i, shade.setHSL(0, 0, 0.82 + (t.sc - 0.75) * 0.5));
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  });
+  return group;
+}
+
 function buildForests(map: MapData): THREE.Group {
   const s = map.size;
   const trees: { x: number; y: number; z: number; sc: number; pine: boolean }[] = [];
@@ -209,6 +243,8 @@ function buildForests(map: MapData): THREE.Group {
     }
   }
 
+  const kit = kitForest(trees);
+  if (kit) return kit;
   const group = new THREE.Group();
   const trunkGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5);
   trunkGeo.translate(0, 0.25, 0);

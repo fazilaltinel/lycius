@@ -54,6 +54,8 @@ export interface GameSetup {
   devUnits?: number;
   /** Dev/testing: this many units of each line per player. */
   devArmy?: number;
+  /** Dev/testing: start with one of each building (a model showcase). */
+  devTown?: boolean;
   /** Dev/testing: everyone starts in this age with every unit upgrade for it. */
   devAge?: number;
   /** Fog of war: normal; explored (terrain known, units hidden); revealed (everything visible to everyone). */
@@ -389,6 +391,13 @@ export class World {
         const u = this.spawnAt(army[k % army.length], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
         const d = ENTITY_DEFS[army[k % army.length]];
         if (d.air && !d.heli && base >= 0) this.park(u, base);
+      }
+      if (setup.devTown) {
+        const kinds = [EntityKind.Barracks, EntityKind.Stable, EntityKind.Library, EntityKind.Market, EntityKind.SiegeWorks, EntityKind.Farm,
+          EntityKind.WoodCamp, EntityKind.Mine, EntityKind.Factory, EntityKind.OilWell, EntityKind.Airbase, EntityKind.MissileSilo];
+        kinds.forEach((k, j) => this.spawnAt(k, pid, cx + ((j % 4) * 5 - 7) * FP, cy + (7 + Math.floor(j / 4) * 5) * FP, true));
+        const w = this.waterGrid.nearestFree(s.x, s.y);
+        if (w) [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.Destroyer].forEach((k, j) => this.spawnAt(k, pid, (w[0] + j * 2) * FP, w[1] * FP));
       }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);

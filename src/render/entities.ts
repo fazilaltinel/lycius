@@ -10,6 +10,16 @@ import { SNAP_STRIDE } from '../protocol';
 import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
 import { eraBuildings, eraOf } from './architecture';
+import { fit } from './assets';
+
+type G = THREE.BufferGeometry;
+/** A model from the Kenney kits when they are loaded, else the hand-built fallback. */
+function kitOr(parent: THREE.Object3D, build: (n: G[], t: G[]) => boolean, fallback: (p: THREE.Object3D) => InstancedModel, cap = CAP): InstancedModel {
+  const n: G[] = [], t: G[] = [];
+  if (!build(n, t) || !n.length) return fallback(parent);
+  if (!t.length) t.push(new THREE.BoxGeometry(0.01, 0.01, 0.01).translate(0, -1, 0));
+  return model(n, t, parent, cap);
+}
 
 
 /** Interpolated render view of one sim entity. */
@@ -679,8 +689,10 @@ export class EntityRenderer {
       [EntityKind.Horseman]: riderModel(this.group, 1),
       [EntityKind.Knight]: riderModel(this.group, 2),
       [EntityKind.Cuirassier]: riderModel(this.group, 3),
-      [EntityKind.Catapult]: catapultModel(this.group),
-      [EntityKind.Trebuchet]: trebuchetModel(this.group),
+      [EntityKind.Catapult]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-catapult', 0, 0, 1.25, 0, 0.6, Math.PI / 2)
+        && !!t.push(new THREE.BoxGeometry(0.45, 0.16, 0.02).translate(0, 0.42, 0.33)), catapultModel),
+      [EntityKind.Trebuchet]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-trebuchet', 0, 0, 1.35, 0, 0.9, Math.PI / 2)
+        && !!t.push(new THREE.BoxGeometry(0.6, 0.16, 0.02).translate(0, 0.3, 0.46)), trebuchetModel),
       [EntityKind.Bombard]: bombardModel(this.group),
       [EntityKind.Library]: libraryModel(this.group),
       [EntityKind.Fusilier]: modernSoldier(this.group, 'line', 4),
@@ -692,14 +704,18 @@ export class EntityRenderer {
       [EntityKind.AntiTank]: modernSoldier(this.group, 'at', 6),
       [EntityKind.MissileTeam]: modernSoldier(this.group, 'missile', 7),
       [EntityKind.Dragoon]: riderModel(this.group, 3),
-      [EntityKind.Cannon]: artilleryModel(this.group, 3),
+      [EntityKind.Cannon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/cannon-mobile', 0, 0, 0.6, 0, 0.9, 0)
+        && !!t.push(new THREE.BoxGeometry(0.3, 0.05, 0.25).translate(0, 0.3, 0.35)), (p) => artilleryModel(p, 3)),
       [EntityKind.FieldGun]: artilleryModel(this.group, 4),
       [EntityKind.Howitzer]: artilleryModel(this.group, 5),
       [EntityKind.RocketArtillery]: artilleryModel(this.group, 6),
       [EntityKind.ArmoredCar]: armorModel(this.group, 0),
       [EntityKind.Tank]: armorModel(this.group, 1),
       [EntityKind.BattleTank]: armorModel(this.group, 2),
-      [EntityKind.Factory]: factoryModel(this.group),
+      [EntityKind.Factory]: kitOr(this.group, (n, t) => fit(n, t, 'city-kit-industrial/building-a', -0.15, -0.3, 2.5, 1.3, 1.6)
+        && fit(n, t, 'city-kit-industrial/chimney-large', 1.0, -0.8, 0.6, 1.9, 0.6)
+        && fit(n, t, 'city-kit-industrial/detail-tank', 0.9, 0.85, 0.8, 0.4, 0.5)
+        && !!t.push(new THREE.BoxGeometry(2.52, 0.1, 0.02).translate(-0.15, 1.0, 0.51)), factoryModel),
       [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.Dock]: dockModel(this.group),
       [EntityKind.Airbase]: airbaseModel(this.group),
@@ -725,8 +741,8 @@ export class EntityRenderer {
       [EntityKind.Transport]: sailShip(this.group, 'transport'),
       [EntityKind.Galley]: sailShip(this.group, 'galley'),
       [EntityKind.WarGalley]: sailShip(this.group, 'wargalley'),
-      [EntityKind.Galleon]: sailShip(this.group, 'galleon'),
-      [EntityKind.Frigate]: sailShip(this.group, 'frigate'),
+      [EntityKind.Galleon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-medium', 0, 0, 0.9, 0, 2.1, Math.PI, -0.2), (p) => sailShip(p, 'galleon')),
+      [EntityKind.Frigate]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-large', 0, 0, 0.95, 0, 2.5, Math.PI, -0.2), (p) => sailShip(p, 'frigate')),
       [EntityKind.Ironclad]: steelShip(this.group, 'ironclad'),
       [EntityKind.Destroyer]: steelShip(this.group, 'destroyer'),
       [EntityKind.Cruiser]: steelShip(this.group, 'cruiser'),

@@ -30,12 +30,16 @@ import { NATIONS } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { RenderEnt } from './render/entities';
+import { loadAssets } from './render/assets';
+
+/** Kenney models load while the menu is up; the game waits for them. */
+const assetsLoading = loadAssets();
 
 const LOCAL = 0;
 
 // Dev shortcut: URL parameters (?seed=…, ?army=…) skip the menu and start a game directly.
 const params = new URLSearchParams(location.search);
-const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age'].some((k) => params.has(k));
+const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age', 'town'].some((k) => params.has(k));
 let setup: GameSetup = {
   seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e9)),
   mapSize: (params.get('size') as GameSetup['mapSize']) ?? 'medium',
@@ -44,6 +48,7 @@ let setup: GameSetup = {
   devUnits: Number(params.get('units') ?? 0),
   devArmy: Number(params.get('army') ?? 0),
   devAge: Number(params.get('age') ?? 0),
+  devTown: params.has('town'),
   players: [
     { nation: 'aurelia', color: 0, team: 1, ai: false },
     { nation: 'ironmark', color: 1, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
@@ -93,7 +98,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
   if (m.t === 'saved') { void storeSave(m.data); return; }
   if (m.t === 'ready') { loadingEl?.remove(); loadingEl = null; }
-  if (m.t === 'ready') start(m);
+  if (m.t === 'ready') void assetsLoading.then(() => start(m));
   else if (m.t === 'snap' && scene && hud) {
     scene.entities.applySnapshot(m.ents, m.count, performance.now());
     if (m.fog && !reveal && !spectating) {

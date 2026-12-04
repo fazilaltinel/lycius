@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { EntityKind } from '../data/entities';
+import { fit, frame, has, put } from './assets';
 import { DARK_WOOD, gable, InstancedModel, model, part, pennant, roof, WOOD } from './kit';
 
 /**
@@ -24,6 +25,54 @@ const TIMBER_WALL = '#ece2cd';
 
 type G = THREE.BufferGeometry;
 
+/** Stable pseudo-random in [0,1) for picking model variants. */
+const H = (a: number, b = 0) => { const s = Math.sin(a * 12.9898 + b * 78.233) * 43758.5453; return s - Math.floor(s); };
+
+/**
+ * A house built from the Kenney fantasy-town modular walls (timber in era 0,
+ * plaster and stone in era 1) with a hip roof, w×h×d world units, door facing +z.
+ * Returns false when the kit is not loaded.
+ */
+function ftHouse(n: G[], t: G[], era: number, w: number, h: number, d: number, x: number, z: number,
+  o: { ry?: number; high?: boolean; seed?: number; banner?: boolean } = {}): boolean {
+  if (!has('fantasy-town-kit/wall') || !has('fantasy-town-kit/roof-point')) return false;
+  const nx = Math.max(1, Math.round(w / 0.6)), nz = Math.max(1, Math.round(d / 0.6));
+  const ry = o.ry ?? 0;
+  const P = frame(x, 0, z, 1, ry).multiply(new THREE.Matrix4().makeScale(w / nx, h, d / nz));
+  const wood = era === 0;
+  const seed = o.seed ?? x * 7 + z * 3;
+  let k = 0;
+  const pick = () => {
+    const r = H(seed, k++);
+    if (wood) return r < 0.55 ? 'wall-wood' : 'wall-wood-window-shutters';
+    return r < 0.35 ? 'wall' : r < 0.75 ? 'wall-window-shutters' : 'wall-window-small';
+  };
+  const ex = (nx - 1) / 2, ez = (nz - 1) / 2;
+  const door = Math.floor(nx / 2);
+  for (let i = 0; i < nx; i++) {
+    const cx = i - ex;
+    const front = i === door ? (wood ? 'wall-wood-door' : 'wall-door') : pick();
+    put(n, t, `fantasy-town-kit/${front}`, { x: cx, z: ez, ry: -Math.PI / 2, parent: P });
+    put(n, t, `fantasy-town-kit/${pick()}`, { x: cx, z: -ez, ry: Math.PI / 2, parent: P });
+    if (o.banner && i !== door && i === 0) put(n, t, 'fantasy-town-kit/banner-red', { x: cx, z: ez + 0.06, ry: -Math.PI / 2, parent: P });
+  }
+  for (let j = 0; j < nz; j++) {
+    const cz = j - ez;
+    put(n, t, `fantasy-town-kit/${pick()}`, { x: ex, z: cz, parent: P });
+    put(n, t, `fantasy-town-kit/${pick()}`, { x: -ex, z: cz, ry: Math.PI, parent: P });
+  }
+  const rh = Math.min(w, d) * (o.high ? 0.8 : 0.5);
+  fit(n, t, `fantasy-town-kit/${o.high ? 'roof-high-point' : 'roof-point'}`, x, z, w * 1.12, rh, d * 1.12, ry, h);
+  if (era === 1 && H(seed, 99) < 0.4) put(n, t, 'fantasy-town-kit/chimney', { parent: frame(x, h, z, [w / nx, rh, d / nz], ry), x: -ex * 0.5 });
+  return true;
+}
+
+/** A modern block from the Kenney commercial kit, scaled to the footprint. */
+function cityBlock(n: G[], t: G[], w: number, h: number, d: number, x: number, z: number, seed: number, ry = 0): boolean {
+  const key = `city-kit-commercial/building-${'abcdefgh'[Math.floor(H(seed, 5) * 8)]}`;
+  return fit(n, t, key, x, z, w, h, d, ry);
+}
+
 /** Era-appropriate roof over a w×d block whose walls end at height y. */
 function eraRoof(n: G[], era: number, w: number, d: number, x: number, y: number, z: number, h = 0.45) {
   const p = PAL[era];
@@ -39,6 +88,8 @@ function eraRoof(n: G[], era: number, w: number, d: number, x: number, y: number
 
 /** A plain block building with era walls and roof. */
 function block(n: G[], era: number, w: number, h: number, d: number, x: number, z: number, wallColor?: string) {
+  if (era <= 1 && ftHouse(n, [], era, w, h, d, x, z)) return;
+  if (era === 3 && cityBlock(n, [], w, h * 1.2, d, x, z, x * 5 + z * 11 + w)) return;
   const p = PAL[era];
   const wall = wallColor ?? (era === 1 && w < 1.2 ? TIMBER_WALL : p.wall);
   n.push(part(new THREE.BoxGeometry(w, h, d).translate(x, h / 2, z), wall));
@@ -61,6 +112,7 @@ function cityEra(parent: THREE.Object3D, era: number): InstancedModel {
   const n: G[] = [];
   const t: G[] = [];
   n.push(part(new THREE.CylinderGeometry(2.6, 2.7, 0.06, 24).translate(0, 0.03, 0), p.ground));
+  if (has('castle-kit/tower-square-base') && has('fantasy-town-kit/wall') && cityKit(n, t, era)) return model(n, t, parent, 256);
   if (era === 0) {
     // Hall of the chief, round huts and a wooden palisade.
     block(n, 0, 1.7, 0.85, 1.2, 0, -0.2);
@@ -137,6 +189,95 @@ function cityEra(parent: THREE.Object3D, era: number): InstancedModel {
     for (const [x, z] of [[-0.4, 1.4], [0.5, 1.6], [-0.2, 0.6]]) n.push(part(new THREE.SphereGeometry(0.22, 8, 6).translate(x, 0.32, z), '#5e8a46'));
   }
   return model(n, t, parent, 256);
+}
+
+/** Cities assembled from the Kenney kits. */
+function cityKit(n: G[], t: G[], era: number): boolean {
+  const p = PAL[era];
+  const ring = (r: number, count: number, gap: number, f: (x: number, z: number, a: number, i: number) => void) => {
+    for (let i = 0; i < count; i++) {
+      const a = (i / count) * Math.PI * 2;
+      if (Math.abs(a - Math.PI / 2) < gap) continue; // gate facing the camera
+      f(Math.cos(a) * r, Math.sin(a) * r, a, i);
+    }
+  };
+  if (era === 0) {
+    // Chief's longhall, timber houses, palisade.
+    ftHouse(n, t, 0, 1.8, 0.75, 1.1, 0, -0.3, { high: true, banner: true, seed: 1 });
+    ring(1.95, 7, 0.3, (x, z, a, i) => ftHouse(n, t, 0, 0.62, 0.45, 0.55, x, z, { ry: -a - Math.PI / 2, seed: i + 3, high: i % 3 === 0 }));
+    for (let i = 0; i < 30; i++) {
+      const a = (i / 30) * Math.PI * 2;
+      if (Math.abs(a - Math.PI / 2) < 0.28) continue;
+      n.push(part(new THREE.CylinderGeometry(0.07, 0.08, 0.75 + (i % 3) * 0.06, 5).translate(Math.cos(a) * 3.0, 0.38, Math.sin(a) * 3.0), WOOD));
+    }
+    fit(n, t, 'fantasy-town-kit/cart', 0.9, 0.8, 0.5, 0, 0.35, 0.4);
+    fit(n, t, 'fantasy-town-kit/stall-red', -0.8, 0.9, 0.35, 0, 0.55, Math.PI / 2);
+    pennant(n, t, -0.5, 2.9, 1.3);
+    pennant(n, t, 0.5, 2.9, 1.3);
+    return true;
+  }
+  if (era === 1) {
+    // Castle keep (team roofs), curtain wall with towers, town houses and a church.
+    const keep = frame(0, 0, -0.4, 1.15);
+    put(n, t, 'castle-kit/tower-square-base', { parent: keep });
+    put(n, t, 'castle-kit/tower-square-mid-windows', { y: 1, parent: keep });
+    put(n, t, 'castle-kit/tower-square-top-roof-high', { y: 2, parent: keep }) || put(n, t, 'castle-kit/tower-square-top-roof', { y: 2, parent: keep });
+    for (const [x, z] of [[-0.85, -1.2], [0.85, -1.2], [-0.85, 0.35], [0.85, 0.35]]) {
+      const f = frame(x, 0, z, 0.5);
+      put(n, t, 'castle-kit/tower-hexagon-base', { parent: f });
+      put(n, t, 'castle-kit/tower-hexagon-mid', { y: 1.3, parent: f });
+      put(n, t, 'castle-kit/tower-hexagon-roof', { y: 2.3, parent: f });
+    }
+    ring(3.0, 14, 0.3, (x, z, a) => fit(n, t, 'castle-kit/wall', x, z, 1.4, 0.8, 0.42, -a + Math.PI / 2));
+    ring(3.0, 7, 0.2, (_x, _z, a, i) => { if (i % 2 === 0) { const f = frame(Math.cos(a + 0.22) * 3, 0, Math.sin(a + 0.22) * 3, 0.45); put(n, t, 'castle-kit/tower-square-base', { parent: f }); put(n, t, 'castle-kit/tower-square-roof', { y: 1, parent: f }); } });
+    for (const sx of [-0.62, 0.62]) {
+      const f = frame(sx, 0, 3.0, 0.5);
+      put(n, t, 'castle-kit/tower-square-base', { parent: f });
+      put(n, t, 'castle-kit/tower-square-mid', { y: 1, parent: f });
+      put(n, t, 'castle-kit/tower-square-top-roof', { y: 2, parent: f });
+    }
+    put(n, t, 'castle-kit/flag-banner-long', { x: 0.59, y: 0.3, z: -0.4, s: 0.55, parent: frame(0, 0, 0) });
+    const houses: [number, number, number][] = [[1.95, 0.9, 0.8], [-1.95, 0.8, 0.7], [1.8, -1.35, 0.7], [-1.85, -1.3, 0.8], [1.0, 1.95, 0.7], [-1.05, 1.95, 0.75]];
+    houses.forEach(([x, z, w], i) => ftHouse(n, t, 1, w, 0.55, 0.55, x, z, { ry: -Math.atan2(z, x) - Math.PI / 2, seed: i + 11, high: i % 2 === 0 }));
+    n.push(part(new THREE.BoxGeometry(0.4, 0.75, 0.4).translate(1.75, 0.37, -0.25), p.wall)); // church
+    n.push(part(new THREE.ConeGeometry(0.2, 1.1, 6).translate(1.75, 1.3, -0.25), '#4d5660'));
+    fit(n, t, 'fantasy-town-kit/fountain-round-detail', 0, 1.2, 0.7, 0, 0.7);
+    return true;
+  }
+  if (era === 2) {
+    // Town hall with a team dome and clock tower, suburban streets, water tower.
+    n.push(part(new THREE.BoxGeometry(4.0, 0.05, 4.0).translate(0, 0.06, 0), '#9a968e'));
+    n.push(part(new THREE.BoxGeometry(1.9, 1.0, 1.2).translate(0, 0.5, -0.5), p.wall));
+    for (let i = 0; i < 5; i++) n.push(part(new THREE.CylinderGeometry(0.06, 0.07, 0.9, 8).translate(-0.7 + i * 0.35, 0.45, 0.18), '#e8e0cf'));
+    n.push(part(new THREE.BoxGeometry(2.0, 0.12, 1.35).translate(0, 1.0, -0.43), '#e8e0cf'));
+    n.push(part(gable(1.0, 0.3, 0.5, 0, 1.06, 0.2), '#e8e0cf'));
+    t.push(new THREE.SphereGeometry(0.45, 14, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.4, -0.6));
+    n.push(part(new THREE.BoxGeometry(0.45, 2.3, 0.45).translate(-1.3, 1.15, -0.9), p.wall));
+    n.push(part(new THREE.CylinderGeometry(0.16, 0.16, 0.04, 14).rotateX(Math.PI / 2).translate(-1.3, 1.95, -0.66), '#f2ead6'));
+    n.push(part(roof(0.55, 0.5, 0.55, -1.3, 2.3, -0.9), p.roof));
+    const homes: [number, number, number][] = [[1.7, 1.1, -Math.PI / 2], [-1.7, 1.0, Math.PI / 2], [1.75, -0.2, -Math.PI / 2], [1.6, -1.6, 0], [0.45, 1.85, Math.PI], [-0.75, 1.85, Math.PI], [-1.75, -0.1, Math.PI / 2]];
+    homes.forEach(([x, z, ry], i) => fit(n, t, `city-kit-suburban/building-type-${'abcdefghij'[i % 10]}`, x, z, 0.85, 0, 0.75, ry));
+    fit(n, t, 'city-kit-industrial/water-tower', -1.75, -1.6, 0.5, 1.3, 0.5);
+    fit(n, t, 'city-kit-suburban/tree-large', 0.8, 0.85, 0.4, 0, 0.4);
+    fit(n, t, 'city-kit-suburban/tree-large', -0.9, 0.8, 0.4, 0, 0.4);
+    pennant(n, t, 0.95, 0.4, 1.6);
+    pennant(n, t, -0.95, 0.4, 1.6);
+    return true;
+  }
+  // Era 3: skyscrapers around a plaza.
+  n.push(part(new THREE.BoxGeometry(4.2, 0.05, 4.2).translate(0, 0.06, 0), '#9b9a95'));
+  const towers: [number, number, number, number, number, string][] = [
+    [0.2, -0.7, 1.1, 3.6, 1.0, 'skyscraper-c'], [-1.45, -0.9, 0.9, 2.6, 0.9, 'skyscraper-a'], [1.5, -1.05, 0.85, 2.2, 0.85, 'skyscraper-b'],
+    [-1.55, 1.05, 0.9, 1.4, 0.9, 'd'], [1.55, 1.15, 0.9, 1.2, 1.0, 'skyscraper-e'], [0.35, 1.75, 0.8, 0.9, 0.7, 'c'], [-0.5, 1.75, 0.7, 1.0, 0.7, 'f']];
+  for (const [x, z, w, h, d, k] of towers) {
+    const key = `city-kit-commercial/building-${k}`;
+    if (!fit(n, t, key, x, z, w, h, d)) n.push(part(new THREE.BoxGeometry(w, h, d).translate(x, h / 2, z), GLASS));
+    if (h > 2) t.push(new THREE.BoxGeometry(w * 0.6, 0.12, d * 0.6).translate(x, h + 0.06, z)); // team crown
+  }
+  n.push(part(new THREE.CylinderGeometry(0.02, 0.04, 1.2, 5).translate(0.2, 4.2, -0.7), '#c9564a'));
+  for (const [x, z] of [[-0.4, 0.6], [0.6, 0.55]]) fit(n, t, 'city-kit-suburban/tree-small', x, z, 0.35, 0, 0.35);
+  pennant(n, t, -0.1, 0.9, 1.5);
+  return true;
 }
 
 // ------------------------------------------------------------------ other buildings
@@ -235,7 +376,12 @@ function farmEra(parent: THREE.Object3D, era: number) {
   const t: G[] = [];
   n.push(part(new THREE.BoxGeometry(2.9, 0.08, 2.9).translate(0, 0.04, 0), '#7a5c3e'));
   const crop = era >= 2 ? ['#c9b458', '#d4c060'] : ['#c9b458', '#a7b84f'];
-  for (let i = 0; i < 6; i++) n.push(part(new THREE.BoxGeometry(2.0, 0.16, 0.16).translate(-0.3, 0.12, -1.15 + i * 0.4), crop[i % 2]));
+  const cropKey = era >= 2 ? 'nature-kit/crops_cornStageC' : 'nature-kit/crops_wheatStageB';
+  if (has(cropKey)) {
+    for (let i = 0; i < 6; i++) for (let j = 0; j < 5; j++) fit(n, t, cropKey, -1.1 + j * 0.4, -1.15 + i * 0.4, 0.36, era >= 2 ? 0.42 : 0.3, 0.3, (i + j) * 1.3, 0.06);
+  } else {
+    for (let i = 0; i < 6; i++) n.push(part(new THREE.BoxGeometry(2.0, 0.16, 0.16).translate(-0.3, 0.12, -1.15 + i * 0.4), crop[i % 2]));
+  }
   if (era >= 2) {
     n.push(part(new THREE.CylinderGeometry(0.22, 0.22, 1.1, 12).translate(1.15, 0.55, -1.05), era === 3 ? '#cfccc3' : '#9a5f48')); // silo
     n.push(part(new THREE.SphereGeometry(0.22, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2).translate(1.15, 1.1, -1.05), '#8d949b'));
@@ -252,7 +398,10 @@ function woodCampEra(parent: THREE.Object3D, era: number) {
   const n: G[] = [];
   const t: G[] = [];
   block(n, era, 0.9, 0.6, 0.8, -0.3, -0.2);
-  for (let i = 0; i < 3; i++) n.push(part(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 6).rotateZ(Math.PI / 2).translate(0.35, 0.11 + (i === 2 ? 0.19 : 0), 0.45 + (i === 2 ? 0 : i * 0.22 - 0.11)), '#a07a52'));
+  if (!fit(n, t, 'nature-kit/log_stack', 0.35, 0.5, 1.0, 0.45, 0.55, Math.PI / 2)) {
+    for (let i = 0; i < 3; i++) n.push(part(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 6).rotateZ(Math.PI / 2).translate(0.35, 0.11 + (i === 2 ? 0.19 : 0), 0.45 + (i === 2 ? 0 : i * 0.22 - 0.11)), '#a07a52'));
+  }
+  fit(n, t, 'nature-kit/stump_round', 0.7, -0.1, 0.3, 0.2, 0.3);
   if (era >= 2) n.push(part(new THREE.CylinderGeometry(0.25, 0.25, 0.04, 16).rotateX(Math.PI / 2).translate(0.5, 0.3, -0.5), '#9aa1a6')); // saw blade
   else n.push(part(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 7).translate(0.55, 0.11, -0.45), '#7a5a3f'));
   pennant(n, t, -0.75, 0.25, 1.0);
@@ -262,7 +411,9 @@ function woodCampEra(parent: THREE.Object3D, era: number) {
 function mineEra(parent: THREE.Object3D, era: number) {
   const n: G[] = [];
   const t: G[] = [];
-  n.push(part(new THREE.DodecahedronGeometry(0.85, 0).scale(1, 0.6, 1).translate(-0.15, 0.25, -0.2), '#7d7a78'));
+  if (!fit(n, t, 'castle-kit/rocks-large', -0.15, -0.25, 1.8, 0.75, 1.4)) {
+    n.push(part(new THREE.DodecahedronGeometry(0.85, 0).scale(1, 0.6, 1).translate(-0.15, 0.25, -0.2), '#7d7a78'));
+  }
   n.push(part(new THREE.BoxGeometry(0.42, 0.42, 0.1).translate(-0.15, 0.25, 0.42), '#2a2520'));
   if (era >= 2) {
     // Headframe over the shaft.

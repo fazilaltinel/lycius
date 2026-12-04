@@ -1,0 +1,30 @@
+# Credits
+
+## 3D models
+
+Models in `public/models/` come from Kenney (www.kenney.nl) and are released under
+**CC0 1.0** (public domain). Each pack folder keeps its original `License.txt`.
+
+| Pack | Used for |
+| --- | --- |
+| Castle Kit | Medieval–Gunpowder cities (keep, towers, walls), catapult, trebuchet, ore rocks |
+| Fantasy Town Kit | Ancient–Gunpowder houses and buildings, banners, stalls, fountain |
+| City Kit (Suburban) | Enlightenment–Industrial town houses |
+| City Kit (Commercial) | Modern–Information towers and blocks |
+| City Kit (Industrial) | Factory, water tower, tanks |
+| Pirate Kit | Galleon and frigate (team sails), cannon |
+| Nature Kit | Forests, crops, log stacks |
+
+The model list is `src/render/models.json`. To refresh the files from the
+downloaded packs: `KENNEY_DIR=/path/to/packs node scripts/assets.mjs`.
+
+Models are baked at load time into vertex colours. Accent colours (castle
+roofs and flags, banners, sails) become the team colour.
+
+No assets from 0 A.D. are included. Their art is CC BY-SA 3.0, so using it would
+require attribution and share-alike terms on those files.
+
+## Everything else
+
+Code, procedural models, terrain, UI and sounds are original to Lycius.
+Fonts: Inter, Barlow Condensed and Cinzel (SIL Open Font License) via Fontsource.
