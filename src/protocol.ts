@@ -55,6 +55,8 @@ export type FromWorker =
   | {
       t: 'snap';
       tick: number; hash: number; ents: Int32Array; count: number; players: PlayerSnap[];
+      /** Live wild animals: [index, kind, x, y, food‰, hunters] each. */
+      animals: Int32Array;
       fog?: Uint8Array;
       /** Sent when borders change. */
       territory?: Int8Array;

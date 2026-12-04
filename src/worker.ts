@@ -86,6 +86,7 @@ function snapshot() {
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
       ents: buf,
       count: n,
+      animals: w.wild.pack(),
       players: w.players.map((p) => ({
         res: { ...p.res },
         rates: { ...p.rates },

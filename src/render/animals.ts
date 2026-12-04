@@ -1,0 +1,173 @@
+import * as THREE from 'three';
+import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { AnimalKind, ANIMALS } from '../data/animals';
+import { FP } from '../sim/fixed';
+import { MapData } from '../sim/mapgen';
+import { FogLayer } from './fog';
+import { sampleHeight } from './terrain';
+
+/** Farm-animal models recoloured as wild stock: [light, dark] coats. */
+const WILD_COAT: Record<string, [string, string]> = { Cow: ['#6a4a33', '#2e2119'], Pig: ['#6b5747', '#3a2e25'] };
+
+/** Body length in tiles for each model. */
+const LENGTH: Record<string, number> = { Cow: 1.05, Horse: 1.05, Zebra: 1.0, Llama: 0.7, Pig: 0.7, Sheep: 0.65 };
+
+interface Template { root: THREE.Object3D; clips: THREE.AnimationClip[]; scale: number }
+
+interface Live {
+  kind: AnimalKind;
+  obj: THREE.Object3D;
+  mixer: THREE.AnimationMixer | null;
+  idle: THREE.AnimationAction | null;
+  walk: THREE.AnimationAction | null;
+  px: number; pz: number; x: number; z: number;
+  rx: number; rz: number;
+  heading: number;
+  t: number;
+  food: number;
+  hunters: number;
+  seen: number;
+}
+
+/**
+ * Wild animals (Quaternius farm animals, CC0), skinned and animated. There
+ * are only a few dozen on a map, so each gets its own clone and mixer.
+ */
+export class AnimalLayer {
+  readonly group = new THREE.Group();
+  private templates = new Map<string, Template>();
+  private live = new Map<number, Live>();
+  private pending: Int32Array | null = null;
+  private stamp = 0;
+
+  constructor(private map: MapData, private fog: FogLayer) {
+    void this.load();
+  }
+
+  private async load() {
+    const loader = new FBXLoader();
+    await Promise.all(Object.values(ANIMALS).map(async (d) => {
+      if (this.templates.has(d.model)) return;
+      try {
+        const root = await loader.loadAsync(`/models/q/animals/${d.model}.fbx`);
+        root.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.frustumCulled = false;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          const coat = WILD_COAT[d.model];
+          m.material = mats.map((x) => {
+            const c = (x as THREE.MeshPhongMaterial).color.clone();
+            if (coat) {
+              const hsl = { h: 0, s: 0, l: 0 };
+              c.getHSL(hsl);
+              c.set(hsl.l > 0.45 ? coat[0] : coat[1]);
+            }
+            return new THREE.MeshLambertMaterial({ color: c });
+          });
+          if (mats.length === 1) m.material = (m.material as THREE.Material[])[0];
+        });
+        const box = new THREE.Box3().setFromObject(root);
+        const len = Math.max(box.max.z - box.min.z, box.max.x - box.min.x);
+        this.templates.set(d.model, { root, clips: root.animations, scale: (LENGTH[d.model] ?? 0.9) / len });
+      } catch (err) {
+        console.warn(`animal ${d.model} failed to load`, err);
+      }
+    }));
+    if (this.pending) this.apply(this.pending, performance.now());
+  }
+
+  /** New sim snapshot: [index, kind, x, y, food‰, hunters] per live animal. */
+  apply(buf: Int32Array, now: number) {
+    this.pending = buf;
+    if (!this.templates.size) return;
+    this.stamp++;
+    for (let o = 0; o < buf.length; o += 6) {
+      const id = buf[o], kind = buf[o + 1] as AnimalKind;
+      const x = buf[o + 2] / FP, z = buf[o + 3] / FP;
+      let a = this.live.get(id);
+      if (!a) {
+        const made = this.make(kind, x, z);
+        if (!made) continue;
+        a = made;
+        this.live.set(id, a);
+      }
+      a.px = a.rx; a.pz = a.rz;
+      a.x = x; a.z = z;
+      a.t = now;
+      a.food = buf[o + 4];
+      a.hunters = buf[o + 5];
+      a.seen = this.stamp;
+    }
+    for (const [id, a] of this.live) {
+      if (a.seen === this.stamp) continue;
+      this.group.remove(a.obj);
+      this.live.delete(id);
+    }
+  }
+
+  private make(kind: AnimalKind, x: number, z: number): Live | null {
+    const tpl = this.templates.get(ANIMALS[kind].model);
+    if (!tpl) return null;
+    const obj = cloneSkinned(tpl.root);
+    obj.scale.setScalar(tpl.scale);
+    this.group.add(obj);
+    let mixer: THREE.AnimationMixer | null = null, idle: THREE.AnimationAction | null = null, walk: THREE.AnimationAction | null = null;
+    if (tpl.clips.length) {
+      mixer = new THREE.AnimationMixer(obj);
+      const clip = (n: string) => tpl.clips.find((c) => c.name.endsWith(`|${n}`));
+      const ic = clip('Idle'), wc = clip('WalkSlow') ?? clip('Walk');
+      if (ic) { idle = mixer.clipAction(ic); idle.play(); idle.time = (x * 7.3 + z) % ic.duration; }
+      if (wc) { walk = mixer.clipAction(wc); walk.play(); walk.weight = 0; }
+    }
+    return { kind, obj, mixer, idle, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0 };
+  }
+
+  update(dt: number, now: number, tickMs: number) {
+    for (const a of this.live.values()) {
+      const k = Math.min(1, (now - a.t) / tickMs);
+      a.rx = a.px + (a.x - a.px) * k;
+      a.rz = a.pz + (a.z - a.pz) * k;
+      const dx = a.x - a.px, dz = a.z - a.pz;
+      const moving = dx * dx + dz * dz > 1e-5;
+      if (moving) {
+        // Models face +z: turn toward travel smoothly.
+        const want = Math.atan2(dx, dz);
+        let d = want - a.heading;
+        d = Math.atan2(Math.sin(d), Math.cos(d));
+        a.heading += d * Math.min(1, dt * 6);
+      }
+      a.obj.visible = this.fog.visibleAt(a.rx, a.rz);
+      if (!a.obj.visible) continue;
+      const bob = moving && !a.walk ? Math.abs(Math.sin(now / 110)) * 0.05 : 0;
+      a.obj.position.set(a.rx, sampleHeight(this.map, a.rx, a.rz) + bob, a.rz);
+      a.obj.rotation.y = a.heading;
+      if (a.mixer) {
+        const w = moving ? 1 : 0;
+        if (a.walk && a.idle) {
+          a.walk.weight += (w - a.walk.weight) * Math.min(1, dt * 5);
+          a.idle.weight = 1 - a.walk.weight;
+        }
+        a.mixer.update(dt);
+      }
+    }
+  }
+
+  /** Live animal nearest a ground point (within reach tiles), for clicks. */
+  pick(x: number, z: number, reach = 0.8): number {
+    let best = -1, bd = reach * reach;
+    for (const [id, a] of this.live) {
+      if (!a.obj.visible) continue;
+      const d = (a.rx - x) ** 2 + (a.rz - z) ** 2;
+      if (d < bd) { bd = d; best = id; }
+    }
+    return best;
+  }
+
+  info(id: number): { kind: AnimalKind; food: number; hunters: number; x: number; z: number } | null {
+    const a = this.live.get(id);
+    return a ? { kind: a.kind, food: a.food, hunters: a.hunters, x: a.rx, z: a.rz } : null;
+  }
+}

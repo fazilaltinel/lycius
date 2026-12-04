@@ -101,6 +101,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   if (m.t === 'ready') void assetsLoading.then(() => start(m));
   else if (m.t === 'snap' && scene && hud) {
     scene.entities.applySnapshot(m.ents, m.count, performance.now());
+    scene.animals.apply(m.animals, performance.now());
     if (m.fog && !reveal && !spectating) {
       scene.fog.setState(m.fog, firstFog);
       minimap!.setFog(m.fog);
@@ -532,7 +533,11 @@ function updateCursor() {
   const sel = selectedEnts().filter((e) => e.owner === LOCAL);
   if (!sel.length) { setCursor('none'); return; }
   const hit = pickEntity(mouse.x, mouse.y);
-  if (!hit) { setCursor('none'); return; }
+  if (!hit) {
+    const g = sel.some((u) => u.kind === EntityKind.Citizen) ? scene.pickGround(mouse.x, mouse.y) : null;
+    setCursor(g && scene.animals.pick(g.x, g.z) >= 0 ? 'work' : 'none');
+    return;
+  }
   const units = sel.filter((u) => !ENTITY_DEFS[u.kind].building);
   if (isEnemy(hit.owner) && units.some((u) => ENTITY_DEFS[u.kind].attack)) { setCursor('attack'); return; }
   if (hit.owner === LOCAL) {
@@ -675,6 +680,16 @@ function rightClick(cx: number, cy: number, shift: boolean) {
   const hit = pickEntity(cx, cy);
   if (hit && isEnemy(hit.owner) && sel.some((u) => !ENTITY_DEFS[u.kind].building)) {
     orderAttack(hit);
+    return;
+  }
+  // Citizens on a wild animal: hunt it.
+  const animal = citizens.length && p ? s.animals.pick(p.x, p.z) : -1;
+  if (animal >= 0) {
+    send({ t: 'cmd', cmd: { type: 'hunt', ids: citizens, animal } });
+    const a = s.animals.info(animal)!;
+    s.markers.spawn(a.x, s.groundY(a.x, a.z), a.z, FX.work);
+    const rest = sel.filter((e) => e.kind !== EntityKind.Citizen).map((e) => e.id);
+    if (rest.length) send({ t: 'cmd', cmd: { type: 'move', ids: rest, x: Math.round(p!.x * FP), y: Math.round(p!.z * FP), queue: shift } });
     return;
   }
   // Citizens on one of your buildings: build it, repair it, or work there.

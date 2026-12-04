@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { geometryOf } from './assets';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { geometryOf, texturedOf } from './assets';
 import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
@@ -194,6 +195,76 @@ export function buildTerrain(map: MapData): THREE.Group {
 const BROADLEAF = ['nature-kit/tree_default', 'nature-kit/tree_oak', 'nature-kit/tree_detailed', 'nature-kit/tree_fat'];
 const CONIFER = ['nature-kit/tree_pineTallA', 'nature-kit/tree_pineRoundA', 'nature-kit/tree_pineDefaultA', 'nature-kit/tree_cone'];
 
+const Q_BROADLEAF = ['q/nature/CommonTree_1', 'q/nature/CommonTree_2', 'q/nature/CommonTree_3', 'q/nature/CommonTree_5'];
+const Q_CONIFER = ['q/nature/Pine_1', 'q/nature/Pine_2', 'q/nature/Pine_4', 'q/nature/Pine_5'];
+const FOREST_CHUNK = 16;
+
+/**
+ * Forests from the Quaternius nature kit (textured, alpha-tested leaves).
+ * One tree per forest tile, grouped in map chunks so off-screen chunks are
+ * culled; each chunk holds one instanced mesh per tree model and material.
+ */
+function texturedForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[], size: number): THREE.Group | null {
+  const models = [...Q_BROADLEAF, ...Q_CONIFER].map((k) => texturedOf(k));
+  if (models.some((m) => !m)) return null;
+  const heights = models.map((parts) => {
+    const box = new THREE.Box3();
+    for (const p of parts!) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!); }
+    return box.max.y - box.min.y;
+  });
+  const chunks = Math.ceil(size / FOREST_CHUNK);
+  const buckets = new Map<number, (typeof trees)[]>();
+  for (const t of trees) {
+    // Half the trees of the old two-per-tile layout: these models are much denser.
+    if (hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 23) < 0.2) continue;
+    const c = Math.min(chunks - 1, Math.floor(t.z / FOREST_CHUNK)) * chunks + Math.min(chunks - 1, Math.floor(t.x / FOREST_CHUNK));
+    let b = buckets.get(c);
+    if (!b) { b = models.map(() => []); buckets.set(c, b); }
+    const v = Math.floor(hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 21) * 4);
+    b[(t.pine ? 4 : 0) + v].push(t);
+  }
+  const group = new THREE.Group();
+  const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
+  const v = new THREE.Vector3(), sc = new THREE.Vector3(), shade = new THREE.Color();
+  // Shadows come from cheap stand-ins (a canopy blob and trunk), not the leaf cards:
+  // the shadow pass would otherwise draw every tree under the sun's wide frustum.
+  const proxyGeo = mergeGeometries([
+    new THREE.CylinderGeometry(0.06, 0.08, 0.7, 5).translate(0, 0.35, 0),
+    new THREE.IcosahedronGeometry(0.5, 0).scale(1, 1.25, 1).translate(0, 1.2, 0),
+  ].map((g) => g.toNonIndexed()))!;
+  const proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+  for (const lists of buckets.values()) {
+    const all = lists.flat();
+    const proxy = new THREE.InstancedMesh(proxyGeo, proxyMat, all.length);
+    all.forEach((t, i) => {
+      mat4.compose(v.set(t.x, t.y, t.z), q.identity(), sc.set(t.sc, t.sc, t.sc));
+      proxy.setMatrixAt(i, mat4);
+    });
+    proxy.computeBoundingSphere();
+    proxy.castShadow = true;
+    proxy.userData.noFog = true;
+    group.add(proxy);
+    lists.forEach((list, b) => {
+      if (!list.length) return;
+      const target = b < 4 ? 1.9 : 2.0; // world height of a full-grown tree
+      for (const part of models[b]!) {
+        const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+        list.forEach((t, i) => {
+          q.setFromAxisAngle(up, t.x * 7.1 + t.z);
+          const s = (target / heights[b]) * t.sc;
+          mat4.compose(v.set(t.x, t.y - 0.03, t.z), q, sc.set(s, s, s));
+          mesh.setMatrixAt(i, mat4);
+          mesh.setColorAt(i, shade.setHSL(0, 0, 0.88 + (t.sc - 0.75) * 0.4));
+        });
+        mesh.computeBoundingSphere();
+        mesh.receiveShadow = true;
+        group.add(mesh);
+      }
+    });
+  }
+  return group;
+}
+
 /** Forests from the Kenney nature kit: one instanced mesh per tree model. */
 function kitForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[]): THREE.Group | null {
   const geos = [...BROADLEAF, ...CONIFER].map((k) => geometryOf(k));
@@ -243,7 +314,7 @@ function buildForests(map: MapData): THREE.Group {
     }
   }
 
-  const kit = kitForest(trees);
+  const kit = texturedForest(trees, map.size) ?? kitForest(trees);
   if (kit) return kit;
   const group = new THREE.Group();
   const trunkGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5);

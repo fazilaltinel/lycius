@@ -21,6 +21,18 @@ downloaded packs: `KENNEY_DIR=/path/to/packs node scripts/assets.mjs`.
 Models are baked at load time into vertex colours. Accent colours (castle
 roofs and flags, banners, sails) become the team colour.
 
+### Quaternius (quaternius.com), CC0 1.0
+
+| Pack | Used for |
+| --- | --- |
+| Stylized Nature MegaKit | Forests (broadleaf and pine trees, textured leaves) |
+| LowPoly Animated Animals | Huntable wildlife: aurochs, boar, wild horses, zebra, guanaco, wild sheep |
+
+Files live in `public/models/q/`. `scripts/quaternius.mjs` simplifies the meshes,
+removes normal maps and converts the textures to 256 px WebP:
+`QUAT_DIR=/path/to/unzipped/packs node scripts/quaternius.mjs`.
+The animal FBX files are copied unchanged.
+
 No assets from 0 A.D. are included. Their art is CC BY-SA 3.0, so using it would
 require attribution and share-alike terms on those files.
 

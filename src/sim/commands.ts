@@ -7,6 +7,8 @@ export type Command =
   | { type: 'build'; ids: number[]; kind: number; x: number; y: number }
   /** Build, repair or gather at one of your buildings. */
   | { type: 'work'; ids: number[]; target: number }
+  /** Citizens hunt a wild animal (index into the world's wildlife). */
+  | { type: 'hunt'; ids: number[]; animal: number }
   | { type: 'train'; building: number; kind: number; count: number }
   | { type: 'cancelTrain'; building: number; index: number }
   | { type: 'rally'; building: number; x: number; y: number }

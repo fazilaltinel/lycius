@@ -15,6 +15,8 @@ import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from '.
 import { Territory } from './territory';
 import { AiPlayer } from '../ai/ai';
 import { computeMods, Mods } from '../data/bonuses';
+import { Wildlife, FOOD_SCALE } from './wildlife';
+import { HUNT_RATE, HUNTERS_PER_ANIMAL } from '../data/animals';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -99,6 +101,8 @@ export const enum Task {
   None = 0,
   Build = 1,
   Gather = 2,
+  /** Hunting a wild animal: target is an index into `wild.animals`. */
+  Hunt = 3,
 }
 
 export const enum Order {
@@ -301,6 +305,9 @@ export class World {
   private cellHead: Int32Array;
   private cellNext = new Int32Array(MAX_ENTITIES);
 
+  /** Neutral animal herds (hunted for food). */
+  readonly wild: Wildlife;
+
   constructor(readonly setup: GameSetup) {
     this.map = generateMap({
       seed: setup.seed,
@@ -312,6 +319,7 @@ export class World {
     this.pathfinder = new Pathfinder(this.grid);
     this.waterGrid = new PassGrid(this.map, 'water');
     this.waterPathfinder = new Pathfinder(this.waterGrid);
+    this.wild = new Wildlife(this.map, this.grid, setup.seed);
     this.vis = new Visibility(this.map.size, setup.players.length);
     this.cellHead = new Int32Array(this.map.size * this.map.size);
     this.territory = new Territory(this.map.size);
@@ -507,6 +515,7 @@ export class World {
     this.airSystem();
     this.separationSystem();
     this.productionSystem();
+    this.wild.step();
     this.trainingSystem();
     if (this.tick % ATTRITION_EVERY === 0) this.attritionSystem();
     this.tick++;
@@ -667,6 +676,11 @@ export class World {
         if (!(t >= 0 && t < e.count && e.alive[t] && e.owner[t] === c.player && ENTITY_DEFS[e.kind[t]].building)) return;
         const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
         for (const id of ids) { this.orders.delete(id); this.assignTask(id, t); }
+        break;
+      }
+      case 'hunt': {
+        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
+        for (const id of ids) { this.orders.delete(id); this.assignHunt(id, cmd.animal); }
         break;
       }
       case 'train': {
@@ -1082,6 +1096,7 @@ export class World {
     const e = this.ents;
     for (let id = 0; id < e.count; id++) {
       if (!e.alive[id] || e.task[id] === Task.None) continue;
+      if (e.task[id] === Task.Hunt) { this.huntTask(id); continue; }
       const b = e.target[id];
       if (b < 0 || !e.alive[b] || e.owner[b] !== e.owner[id]) { this.clearTask(id); continue; }
       if (e.task[id] === Task.Build && e.built[b] && e.hp[b] >= ENTITY_DEFS[e.kind[b]].hp) {
@@ -1109,6 +1124,95 @@ export class World {
     }
   }
 
+  /** Hunters on animal `a`, not counting `except`. */
+  private huntersOn(a: number, except = -1): number[] {
+    const e = this.ents;
+    const out: number[] = [];
+    for (let i = 0; i < e.count; i++) if (i !== except && e.alive[i] && e.task[i] === Task.Hunt && e.target[i] === a) out.push(i);
+    return out;
+  }
+
+  /** Send a citizen to hunt animal `a` (or the nearest one in its herd with room). */
+  assignHunt(id: number, a: number): boolean {
+    const e = this.ents;
+    const w = this.wild.animals;
+    if (!(a >= 0 && a < w.length && w[a].alive)) return false;
+    let target = a;
+    if (this.huntersOn(a, id).length >= HUNTERS_PER_ANIMAL) {
+      target = -1;
+      let bd = 6 * FP * 6 * FP;
+      w.forEach((o, i) => {
+        if (!o.alive || i === a) return;
+        const dx = o.x - w[a].x, dy = o.y - w[a].y, d = dx * dx + dy * dy;
+        if (d < bd && this.huntersOn(i, id).length < HUNTERS_PER_ANIMAL) { bd = d; target = i; }
+      });
+      if (target < 0) return false;
+    }
+    const used = new Set(this.huntersOn(target, id).map((i) => e.slot[i]));
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    e.task[id] = Task.Hunt;
+    e.target[id] = target;
+    e.slot[id] = slot;
+    e.working[id] = 0;
+    e.taskRetries[id] = 0;
+    this.goHunt(id);
+    return true;
+  }
+
+  private huntPoint(id: number): Waypoint {
+    const a = this.wild.animals[this.ents.target[id]];
+    const offs = [[0, 1], [-1, -1], [1, -1]];
+    const o = offs[this.ents.slot[id] % 3];
+    const p = { x: a.x + o[0] * Math.round(FP * 0.55), y: a.y + o[1] * Math.round(FP * 0.55) };
+    return this.grid.blockedFp(p.x, p.y) ? { x: a.x, y: a.y } : p;
+  }
+
+  private goHunt(id: number) {
+    this.startMove([id], [this.huntPoint(id)]);
+  }
+
+  private huntTask(id: number) {
+    const e = this.ents;
+    const a = this.wild.animals[e.target[id]];
+    if (!a || !a.alive) {
+      // Animal used up: move on to the next one in the herd, if any.
+      e.working[id] = 0;
+      const next = this.wild.nearest(e.x[id], e.y[id], 8 * FP);
+      if (next < 0 || !this.assignHunt(id, next)) this.clearTask(id);
+      return;
+    }
+    const p = this.huntPoint(id);
+    const dx = p.x - e.x[id], dy = p.y - e.y[id];
+    const near = dx * dx + dy * dy <= (FP * 3 / 4) * (FP * 3 / 4);
+    if (near) { e.working[id] = 1; e.taskRetries[id] = 0; return; }
+    e.working[id] = 0;
+    if (e.moving[id]) {
+      // The animal wandered off: follow it.
+      const ddx = p.x - e.tx[id], ddy = p.y - e.ty[id];
+      if (ddx * ddx + ddy * ddy > FP * FP) this.goHunt(id);
+      return;
+    }
+    if (e.taskRetries[id] < 6) { e.taskRetries[id]++; this.goHunt(id); }
+    else this.clearTask(id);
+  }
+
+  /** Working hunters take food from their animals (subject to the food cap like any gathering). */
+  private huntingSystem(): void {
+    const e = this.ents;
+    const w = this.wild.animals;
+    for (const a of w) a.hunters = 0;
+    for (let id = 0; id < e.count; id++) {
+      if (!e.alive[id] || e.task[id] !== Task.Hunt || !e.working[id]) continue;
+      const a = w[e.target[id]];
+      if (!a || !a.alive || a.hunters >= HUNTERS_PER_ANIMAL) continue;
+      a.hunters++;
+      this.players[e.owner[id]].rawRates.food += HUNT_RATE;
+      a.food -= HUNT_RATE * (FOOD_SCALE / 600);
+      if (a.food <= 0) { a.food = 0; a.alive = false; }
+    }
+  }
+
   private productionSystem(): void {
     const e = this.ents;
     const P = this.players.length;
@@ -1117,6 +1221,7 @@ export class World {
     for (let id = 0; id < e.count; id++) {
       if (!e.alive[id] || !e.working[id]) continue;
       const b = e.target[id];
+      if (e.task[id] === Task.Hunt) continue;
       if (e.task[id] === Task.Gather) e.workers[b]++;
       else if (e.task[id] === Task.Build && e.built[b]) {
         // Repair: one builder restores the full building over its build time.
@@ -1144,6 +1249,7 @@ export class World {
       if (!g) continue;
       this.players[e.owner[b]].rawRates[g.resource] += Math.min(e.workers[b], g.slots) * g.rate;
     }
+    this.huntingSystem();
     for (let p = 0; p < P; p++) {
       const pl = this.players[p];
       for (const r of RESOURCES) {
@@ -2005,6 +2111,7 @@ export class World {
     for (const st of this.strikes) { mix(st.x); mix(st.y); mix(st.ticks); }
     for (const [b, n] of this.nukes) { mix(b); mix(n); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
+    this.wild.mixInto(mix);
     const e = this.ents;
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i]) continue;

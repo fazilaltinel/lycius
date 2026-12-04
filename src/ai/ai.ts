@@ -1,3 +1,4 @@
+import { HUNTERS_PER_ANIMAL } from '../data/animals';
 import { canAfford, Cost, ENTITY_DEFS, EntityKind, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
@@ -179,7 +180,8 @@ export class AiPlayer {
       if (e.task[c] === 2 /* Gather */ && e.target[c] >= 0) {
         const g = ENTITY_DEFS[e.kind[e.target[c]]].gather;
         if (g) { assigned[g.resource]++; byRes[g.resource].push(c); }
-      } else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
+      } else if (e.task[c] === 3 /* Hunt */) { assigned.food++; byRes.food.push(c); }
+      else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
     }
     const total = v.citizens.length;
     const useful = (r: string) => {
@@ -202,6 +204,15 @@ export class AiPlayer {
         if (def > bestDef) { bestDef = def; bestR = r; }
       }
       if (!bestR) continue;
+      // Food: hunt a herd near home first (quick food while it lasts).
+      if (bestR === 'food') {
+        const prey = this.preyNear(v);
+        if (prey >= 0) {
+          issue({ type: 'hunt', ids: [c], animal: prey });
+          assigned.food++;
+          continue;
+        }
+      }
       // Nearest building of that resource with a free slot.
       const kind = GATHER_BUILDING[bestR];
       let best = -1, bd = Infinity;
@@ -233,6 +244,24 @@ export class AiPlayer {
         if (!slotsFree && assigned[r] < useful(r)) { this.needGather = r; break; }
       }
     }
+  }
+
+  /** A visible animal within reach of one of our cities that still has room for a hunter, or -1. */
+  private preyNear(v: ReturnType<AiPlayer['view']>): number {
+    const w = this.w;
+    const e = w.ents;
+    const taken = new Map<number, number>();
+    for (const c of v.citizens) if (e.task[c] === 3) taken.set(e.target[c], (taken.get(e.target[c]) ?? 0) + 1);
+    let best = -1, bd = (16 * FP) ** 2;
+    w.wild.animals.forEach((a, i) => {
+      if (!a.alive || (taken.get(i) ?? 0) >= HUNTERS_PER_ANIMAL) return;
+      if (!w.vis.isVisible(this.player, Math.floor(a.x / FP), Math.floor(a.y / FP))) return;
+      for (const city of v.cities) {
+        const dx = a.x - e.x[city], dy = a.y - e.y[city], d = dx * dx + dy * dy;
+        if (d < bd) { bd = d; best = i; }
+      }
+    });
+    return best;
   }
 
   private needGather: string | null = null;

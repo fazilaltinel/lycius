@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import MANIFEST from './models.json';
 
 /**
@@ -130,6 +131,74 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
   return { neutral: make(neutral.p, neutral.n, neutral.c), team: make(team.p, team.n), box };
 }
 
+/** Textured models (Quaternius): geometry per material, in model space. */
+export interface TexturedPart { geometry: THREE.BufferGeometry; material: THREE.Material }
+const textured = new Map<string, TexturedPart[]>();
+export const texturedOf = (key: string) => textured.get(key);
+
+/** Models kept with their textures (foliage needs alpha-tested leaf cards). */
+export const TEXTURED: Record<string, string[]> = {
+  'q/nature': ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_4', 'Pine_5',
+    'DeadTree_1', 'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3', 'Bush_Common', 'Bush_Common_Flowers', 'Fern_1', 'Plant_1'],
+};
+
+/**
+ * Leaf cards lit by their own normals look black from behind; point every
+ * normal outward from the canopy centre (biased up) so foliage shades like a volume.
+ */
+function foliageNormals(g: THREE.BufferGeometry) {
+  g.computeBoundingBox();
+  const c = g.boundingBox!.getCenter(new THREE.Vector3());
+  const pos = g.attributes.position;
+  const nor = new Float32Array(pos.count * 3);
+  const v = new THREE.Vector3();
+  for (let i = 0; i < pos.count; i++) {
+    v.set(pos.getX(i) - c.x, (pos.getY(i) - c.y) * 0.6 + 0.35 * (g.boundingBox!.max.y - c.y), pos.getZ(i) - c.z).normalize();
+    nor[i * 3] = v.x; nor[i * 3 + 1] = v.y; nor[i * 3 + 2] = v.z;
+  }
+  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+}
+
+function keepTextured(root: THREE.Object3D): TexturedPart[] {
+  root.updateMatrixWorld(true);
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (!mesh.isMesh) return;
+    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+    const base = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
+    const groups = base.groups.length ? base.groups : [{ start: 0, count: base.index ? base.index.count : base.attributes.position.count, materialIndex: 0 }];
+    for (const g of groups) {
+      const mat = mats[g.materialIndex ?? 0];
+      let geo = base;
+      if (groups.length > 1) {
+        geo = base.clone();
+        geo.setDrawRange(0, Infinity);
+        if (geo.index) geo.setIndex(Array.from(geo.index.array as ArrayLike<number>).slice(g.start, g.start + g.count));
+      }
+      for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') geo.deleteAttribute(k);
+      const l = byMat.get(mat) ?? [];
+      l.push(geo);
+      byMat.set(mat, l);
+    }
+  });
+  const parts: TexturedPart[] = [];
+  for (const [mat, geos] of byMat) {
+    const std = mat as THREE.MeshStandardMaterial;
+    const cutout = std.alphaTest > 0 || std.transparent;
+    if (std.map) std.map.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.MeshLambertMaterial({
+      map: std.map ?? null, color: std.color ?? new THREE.Color(1, 1, 1),
+      alphaTest: cutout ? 0.5 : 0, side: cutout ? THREE.DoubleSide : THREE.FrontSide,
+    });
+    if (cutout && /leaf|leaves/i.test(std.name)) material.color.multiplyScalar(1.3); // flat lighting reads darker than the PBR original
+    const geometry = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)))!;
+    if (cutout) foliageNormals(geometry);
+    parts.push({ geometry, material });
+  }
+  return parts;
+}
+
 /** Load and bake every model in the manifest. Resolves even if some fail (callers fall back). */
 export async function loadAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (ready) return;
@@ -137,6 +206,18 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   const jobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(MANIFEST)) for (const n of names) jobs.push([pack, n]);
   let done = 0;
+  const tjobs: [string, string][] = [];
+  for (const [pack, names] of Object.entries(TEXTURED)) for (const n of names) tjobs.push([pack, n]);
+  const all = jobs.length + tjobs.length;
+  await Promise.all(tjobs.map(async ([pack, name]) => {
+    try {
+      const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
+      textured.set(`${pack}/${name}`, keepTextured(gltf.scene));
+    } catch (err) {
+      console.warn(`model ${pack}/${name} failed to load`, err);
+    }
+    onProgress?.(++done, all);
+  }));
   await Promise.all(jobs.map(async ([pack, name]) => {
     try {
       const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
@@ -144,7 +225,7 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
     } catch (err) {
       console.warn(`model ${pack}/${name} failed to load`, err);
     }
-    onProgress?.(++done, jobs.length);
+    onProgress?.(++done, all);
   }));
   ready = true;
 }

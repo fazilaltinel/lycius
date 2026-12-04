@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { AnimalLayer } from './animals';
 import { FX, UI } from '../data/palette';
 import { MapData } from '../sim/mapgen';
 import { Settings, settings } from '../ui/settings';
@@ -15,6 +16,7 @@ import { footprintRect } from '../sim/placement';
 
 export class GameScene {
   readonly renderer: THREE.WebGLRenderer;
+  readonly animals: AnimalLayer;
   readonly scene = new THREE.Scene();
   readonly camera: RtsCamera;
   readonly entities: EntityRenderer;
@@ -65,6 +67,8 @@ export class GameScene {
     };
     this.scene.add(this.entities.group);
     this.fog.applyAll(this.entities.group);
+    this.animals = new AnimalLayer(map, this.fog);
+    this.scene.add(this.animals.group);
     this.markers = new MoveMarkers();
     this.scene.add(this.markers.group);
     this.borders = new BorderLayer(map, (m) => this.fog.apply(m));
@@ -142,6 +146,7 @@ export class GameScene {
     if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
     this.fog.update(dt);
     this.entities.update(now, tickMs, this.camera.cam);
+    this.animals.update(dt, now, tickMs);
     this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.markers.update(dt);
     this.effects.update(dt);
