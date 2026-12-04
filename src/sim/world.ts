@@ -13,6 +13,7 @@ import { FlowField, Pathfinder } from './pathfind';
 import { Visibility } from './visibility';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './placement';
 import { Territory } from './territory';
+import { AiPlayer } from '../ai/ai';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -25,6 +26,19 @@ export interface PlayerSetup {
   color: number;
   team: number;
   ai: boolean;
+  difficulty?: Difficulty;
+}
+
+export type Difficulty = 'easy' | 'moderate' | 'hard' | 'tough';
+
+export interface PlayerStats {
+  unitsTrained: number;
+  unitsLost: number;
+  kills: number;
+  buildingsBuilt: number;
+  buildingsLost: number;
+  buildingsRazed: number;
+  citiesCaptured: number;
 }
 
 export interface GameSetup {
@@ -57,6 +71,8 @@ export interface PlayerState {
   levels: Record<LibraryLine, number>;
   /** Current unit kind for each upgrade line. */
   tiers: Record<UnitLine, EntityKind>;
+  defeated: boolean;
+  stats: PlayerStats;
 }
 
 export type CappedResource = keyof typeof BASE_CAPS;
@@ -81,7 +97,9 @@ export type SimEvent =
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
   | { t: 'attrition'; owner: number; x: number; y: number }
-  | { t: 'tech'; owner: number; tech: number };
+  | { t: 'tech'; owner: number; tech: number }
+  | { t: 'defeat'; owner: number }
+  | { t: 'victory'; team: number };
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
@@ -219,6 +237,12 @@ export class World {
   private campSpots = new Map<number, number[]>();
   readonly placement: PlacementContext;
   private projectiles: Projectile[] = [];
+  /** Computer players, run inside the sim so every client computes the same orders. */
+  private brains: AiPlayer[] = [];
+  /** AI commands issued this tick, applied next tick. */
+  private aiPending: StampedCommand[] = [];
+  /** Winning team once the game is decided, else -1. */
+  winnerTeam = -1;
   /** Events produced since the last drain (read by the worker). */
   events: SimEvent[] = [];
   // spatial hash (1 tile cells) rebuilt every tick for separation
@@ -262,6 +286,8 @@ export class World {
       age: 0,
       techs: [],
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
+      defeated: false,
+      stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
       tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult },
     }));
     this.map.starts.forEach((s, pid) => {
@@ -282,6 +308,23 @@ export class World {
     });
     this.recomputeTerritory();
     this.updateVisibility();
+    setup.players.forEach((p, id) => { if (p.ai) this.brains.push(new AiPlayer(this, id, p.difficulty ?? 'moderate')); });
+  }
+
+  /** Players without cities are out; the last team standing wins. */
+  private checkElimination(): void {
+    for (const p of this.players) {
+      if (p.defeated || this.cityCount(p.id) > 0) continue;
+      p.defeated = true;
+      const e = this.ents;
+      for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === p.id) this.kill(i, -1);
+      this.events.push({ t: 'defeat', owner: p.id });
+    }
+    const teams = new Set(this.players.filter((p) => !p.defeated).map((p) => p.setup.team));
+    if (teams.size <= 1 && this.players.length > 1) {
+      this.winnerTeam = teams.size === 1 ? [...teams][0] : 0;
+      this.events.push({ t: 'victory', team: this.winnerTeam });
+    }
   }
 
   spawnAt(kind: EntityKind, owner: number, x: number, y: number, built = true): number {
@@ -348,7 +391,11 @@ export class World {
 
   /** Advance one tick. Commands must already be sorted deterministically. */
   step(cmds: StampedCommand[]): void {
+    if (this.winnerTeam >= 0) return;
+    const ai = this.aiPending;
+    this.aiPending = [];
     for (const c of cmds) this.apply(c);
+    for (const c of ai) this.apply(c);
     this.taskSystem();
     this.buildHash();
     this.combatSystem();
@@ -360,6 +407,8 @@ export class World {
     if (this.tick % ATTRITION_EVERY === 0) this.attritionSystem();
     this.tick++;
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
+    if (this.tick % 20 === 0) this.checkElimination();
+    for (const b of this.brains) b.tick(this.tick, (cmd) => this.aiPending.push({ tick: this.tick + 1, player: b.player, cmd }));
   }
 
   private apply(c: StampedCommand): void {
@@ -442,6 +491,7 @@ export class World {
         if (cmd.kind === EntityKind.City && this.cityCount(c.player) >= this.players[c.player].cityLimit) return;
         if (!this.pay(c.player, def.cost)) return;
         const b = this.spawnAt(cmd.kind, c.player, x, y, false);
+        this.players[c.player].stats.buildingsBuilt++;
         for (const id of ids) { this.orders.delete(id); this.assignTask(id, b); }
         break;
       }
@@ -487,6 +537,11 @@ export class World {
         this.refund(c.player, this.itemCost(c.player, k));
         if (idx === 0) e.trainProgress[b] = 0;
         if (!q.length) this.trainQueues.delete(b);
+        break;
+      }
+      case 'surrender': {
+        const e2 = this.ents;
+        for (let i = 0; i < e2.count; i++) if (e2.alive[i] && e2.owner[i] === c.player && e2.kind[i] === EntityKind.City) this.kill(i, -1);
         break;
       }
       case 'rally': {
@@ -733,7 +788,7 @@ export class World {
   }
 
   /** Free work slot at a gather building, or -1. */
-  private freeSlot(b: number, except = -1): number {
+  freeSlot(b: number, except = -1): number {
     const e = this.ents;
     const slots = ENTITY_DEFS[e.kind[b]].gather!.slots;
     const used = new Uint8Array(slots);
@@ -780,7 +835,7 @@ export class World {
     this.goToTask(id);
   }
 
-  private footRectFp(b: number): [number, number, number, number] {
+  footRectFp(b: number): [number, number, number, number] {
     const e = this.ents;
     const [x0, y0, x1, y1] = footprintRect(e.kind[b], e.x[b], e.y[b]);
     return [x0 * FP, y0 * FP, (x1 + 1) * FP, (y1 + 1) * FP];
@@ -987,6 +1042,7 @@ export class World {
         ey = Math.min(Math.max(e.rallyY[b], y0 - (FP >> 1)), y1 + (FP >> 1));
       }
       const u = this.spawnAt(kind, e.owner[b], ex, ey);
+      this.players[e.owner[b]].stats.unitsTrained++;
       if (e.hasRally[b]) {
         // Rally onto one of your gather buildings puts the new citizen to work.
         const rb = this.buildingAt(e.rallyX[b], e.rallyY[b], e.owner[b]);
@@ -1302,12 +1358,14 @@ export class World {
     }
     if (e.hp[t] > 0) return;
     if (e.kind[t] === EntityKind.City && e.built[t] && !siege && attackerOwner >= 0) this.capture(t, attackerOwner);
-    else this.kill(t);
+    else this.kill(t, attackerOwner);
   }
 
   private capture(city: number, to: number): void {
     const e = this.ents;
     const from = e.owner[city];
+    this.players[to].stats.citiesCaptured++;
+    this.players[from].stats.buildingsLost++;
     e.owner[city] = to;
     e.hp[city] = Math.floor((ENTITY_DEFS[e.kind[city]].hp * CAPTURE_HP_PCT) / 100);
     e.hasRally[city] = 0;
@@ -1323,9 +1381,16 @@ export class World {
     this.events.push({ t: 'capture', id: city, from, to, x: e.x[city], y: e.y[city] });
   }
 
-  private kill(id: number): void {
+  private kill(id: number, killer: number): void {
     const e = this.ents;
     const def = ENTITY_DEFS[e.kind[id]];
+    const victim = this.players[e.owner[id]].stats;
+    if (def.building) victim.buildingsLost++;
+    else victim.unitsLost++;
+    if (killer >= 0 && killer !== e.owner[id]) {
+      if (def.building) this.players[killer].stats.buildingsRazed++;
+      else this.players[killer].stats.kills++;
+    }
     this.events.push({ t: 'death', id, kind: e.kind[id], owner: e.owner[id], x: e.x[id], y: e.y[id] });
     if (def.building) {
       this.grid.stampBuilding(e.x[id], e.y[id], def.footprint, -1, e.kind[id] !== EntityKind.Farm);
@@ -1355,7 +1420,7 @@ export class World {
       const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * pct) / 100));
       e.hp[id] -= loss;
       this.events.push({ t: 'attrition', owner: e.owner[id], x: e.x[id], y: e.y[id] });
-      if (e.hp[id] <= 0) this.kill(id);
+      if (e.hp[id] <= 0) this.kill(id, o);
     }
   }
 

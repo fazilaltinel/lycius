@@ -14,6 +14,8 @@ export interface PlacementContext {
 }
 
 const sq = (v: number) => v * v;
+/** Minimum distance between city centers, in tiles. */
+export const CITY_SPACING = 11;
 
 export interface PlacementResult {
   ok: boolean;
@@ -103,7 +105,7 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
       if (kind === EntityKind.City) {
         const cities = ctx.buildings().filter((b) => b.kind === EntityKind.City);
         for (const c of cities) {
-          if (sq(c.x - cx) + sq(c.y - cy) < 14 * 14) return { ok: false, reason: 'Too close to another city' };
+          if (sq(c.x - cx) + sq(c.y - cy) < CITY_SPACING * CITY_SPACING) return { ok: false, reason: 'Too close to another city' };
         }
       }
       break;

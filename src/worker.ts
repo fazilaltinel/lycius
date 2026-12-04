@@ -91,6 +91,8 @@ function snapshot() {
         tiers: { ...p.tiers },
         researching: [...w.researching(p.id)],
         pop: w.population(p.id),
+        defeated: p.defeated,
+        stats: { ...p.stats },
         popCap: w.popCap(p.id),
       })),
     },

@@ -20,13 +20,17 @@ import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
+import { MainMenu } from './ui/menu';
+import { PauseMenu, showEndScreen } from './ui/overlay';
+import { Backdrop } from './render/backdrop';
 import { RenderEnt } from './render/entities';
 
 const LOCAL = 0;
 
-// Quick skirmish until the lobby exists (milestone 6): you vs 3 AI, deathmatch.
+// Dev shortcut: URL parameters (?seed=…, ?army=…) skip the menu and start a game directly.
 const params = new URLSearchParams(location.search);
-const setup: GameSetup = {
+const devStart = ['seed', 'army', 'units', 'map', 'reveal'].some((k) => params.has(k));
+let setup: GameSetup = {
   seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e9)),
   mapSize: (params.get('size') as GameSetup['mapSize']) ?? 'medium',
   mapType: (params.get('map') as GameSetup['mapType']) ?? 'continental',
@@ -35,14 +39,12 @@ const setup: GameSetup = {
   devArmy: Number(params.get('army') ?? 0),
   players: [
     { nation: 'aurelia', color: 0, team: 1, ai: false },
-    { nation: 'ironmark', color: 1, team: 2, ai: true },
-    { nation: 'varka', color: 2, team: 3, ai: true },
-    { nation: 'thessara', color: 3, team: 4, ai: true },
+    { nation: 'ironmark', color: 1, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
   ],
 };
 
-const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
-const send = (m: ToWorker) => worker.postMessage(m);
+let worker: Worker | null = null;
+const send = (m: ToWorker) => worker?.postMessage(m);
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui')!;
@@ -67,7 +69,11 @@ let territory: Int8Array | null = null;
 const mouse = { x: 0, y: 0 };
 const lastBuild = new Map<number, number>();
 
-worker.onmessage = (ev: MessageEvent<FromWorker>) => {
+let pauseMenu: PauseMenu | null = null;
+let gameOver = false;
+let lastPlayers: PlayerSnap[] = [];
+
+function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   const m = ev.data;
   if (m.t === 'ready') start(m);
   else if (m.t === 'snap' && scene && hud) {
@@ -80,6 +86,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     lastTick = m.tick;
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
+    lastPlayers = m.players;
     queues = m.queues;
     const visible: ResourceId[] = ['food', 'timber', 'metal', 'wealth', 'knowledge'];
     if (me.age >= 5) visible.push('oil');
@@ -103,7 +110,7 @@ worker.onmessage = (ev: MessageEvent<FromWorker>) => {
     refreshCommands();
     hud.setClock(m.tick / TICK_HZ);
   }
-};
+}
 
 const lastAlert = new Map<string, number>();
 /** Show a feed item at most once per `everyMs` for the given key. */
@@ -154,6 +161,25 @@ function handleEvent(ev: SimEvent) {
       else hud!.feed(`Research complete: ${t.name}`, 'info');
       break;
     }
+    case 'defeat': {
+      if (ev.owner === LOCAL && !gameOver) {
+        // Out of the game: show the summary, but let the AIs play on if they want to watch.
+        showEndScreen(uiRoot, false, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {
+          scene!.fog.enabled = false;
+          minimap!.setFog(null);
+        });
+      } else if (ev.owner !== LOCAL) {
+        hud!.feed(`Computer ${ev.owner} has been defeated`, 'info');
+      }
+      break;
+    }
+    case 'victory': {
+      if (gameOver) break;
+      gameOver = true;
+      const won = ev.team === setup.players[LOCAL].team;
+      if (won || !lastPlayers[LOCAL]?.defeated) showEndScreen(uiRoot, won, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
+      break;
+    }
     case 'attrition':
       if (ev.owner === LOCAL) alertOnce('attrition', 20000, 'Attrition: your units are losing health in enemy territory', 'warn', ev.x / FP, ev.y / FP);
       break;
@@ -173,7 +199,13 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   scene.entities.localPlayer = LOCAL;
   hud.onCommand = (id) => runCommand(id, shiftDown);
   hud.onCancelTrain = (building, index) => send({ t: 'cmd', cmd: { type: 'cancelTrain', building, index } });
-  hud.onMenu = () => hud!.feed('Menu arrives with the lobby (milestone 6).');
+  pauseMenu = new PauseMenu(uiRoot, {
+    resume: () => {},
+    speed: (mult) => send({ t: 'speed', mult }),
+    surrender: () => send({ t: 'cmd', cmd: { type: 'surrender' } }),
+    quit: () => quitToMenu(),
+  });
+  hud.onMenu = () => pauseMenu!.toggle();
   setupInput();
   refreshCommands();
   hud.feed(`${m.map.type[0].toUpperCase()}${m.map.type.slice(1)} map · seed ${m.map.seed}`);
@@ -611,6 +643,10 @@ function setupInput() {
 
   window.addEventListener('keydown', (e) => {
     if (e.repeat) return;
+    if (pauseMenu?.open) {
+      if (e.key === 'Escape' || e.key === 'F10') { e.preventDefault(); pauseMenu.close(); }
+      return;
+    }
     if (e.key === 'Escape') {
       if (placing !== null || armed) { disarm(); refreshCommands(); return; }
       if (menu === 'build') { menu = 'root'; refreshCommands(); return; }
@@ -683,7 +719,29 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-send({ t: 'init', setup, localPlayer: LOCAL });
+function quitToMenu() {
+  location.href = location.pathname;
+}
+
+function startGame(s: GameSetup) {
+  setup = s;
+  backdrop?.dispose();
+  backdrop = null;
+  mainMenu?.destroy();
+  mainMenu = null;
+  worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+  worker.onmessage = onWorkerMessage;
+  send({ t: 'init', setup, localPlayer: LOCAL });
+}
+
+let mainMenu: MainMenu | null = null;
+let backdrop: Backdrop | null = null;
+if (devStart) {
+  startGame({ ...setup, seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e6)) });
+} else {
+  backdrop = new Backdrop();
+  mainMenu = new MainMenu(uiRoot, (s) => startGame(s));
+}
 
 // Dev-only handle for debugging in the browser console.
 if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues };

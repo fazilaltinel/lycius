@@ -1,0 +1,543 @@
+import { canAfford, Cost, ENTITY_DEFS, EntityKind, UnitLine } from '../data/entities';
+import { DepositKind } from '../data/terrain';
+import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
+import { Command } from '../sim/commands';
+import { FP, isqrt } from '../sim/fixed';
+import { checkPlacement, snapBuilding } from '../sim/placement';
+import type { Difficulty, World } from '../sim/world';
+
+/**
+ * Computer opponent. Runs inside the simulation on every client, so it must
+ * be deterministic: integer math, entity ids in ascending order, no
+ * Math.random. It only issues ordinary commands, exactly like a player.
+ */
+
+interface DifficultyProfile {
+  /** Ticks between decisions. */
+  think: number;
+  /** Citizens wanted per age step. */
+  citizensBase: number;
+  citizensPerAge: number;
+  /** Army size that launches an attack. */
+  waveBase: number;
+  wavePerAge: number;
+  /** Earliest first attack, in seconds. */
+  firstAttack: number;
+  maxAge: number;
+  /** React to the enemy's army composition. */
+  counters: boolean;
+  /** Ignores fog of war. */
+  fullVision: boolean;
+}
+
+export const DIFFICULTY: Record<Difficulty, DifficultyProfile> = {
+  easy: { think: 30, citizensBase: 10, citizensPerAge: 3, waveBase: 10, wavePerAge: 3, firstAttack: 600, maxAge: 3, counters: false, fullVision: false },
+  moderate: { think: 15, citizensBase: 16, citizensPerAge: 5, waveBase: 12, wavePerAge: 4, firstAttack: 420, maxAge: 5, counters: false, fullVision: false },
+  hard: { think: 10, citizensBase: 20, citizensPerAge: 6, waveBase: 14, wavePerAge: 5, firstAttack: 300, maxAge: 7, counters: true, fullVision: false },
+  tough: { think: 8, citizensBase: 24, citizensPerAge: 7, waveBase: 16, wavePerAge: 6, firstAttack: 240, maxAge: 7, counters: true, fullVision: true },
+};
+
+/** Share of citizens per resource (before gather caps). */
+const GATHER_WEIGHT: Record<string, number> = { food: 40, timber: 26, metal: 16, knowledge: 10, wealth: 8 };
+const GATHER_BUILDING: Record<string, EntityKind> = {
+  food: EntityKind.Farm, timber: EntityKind.WoodCamp, metal: EntityKind.Mine,
+  knowledge: EntityKind.Library, wealth: EntityKind.Market,
+};
+
+/** Non-economic buildings in the order the AI wants them, with the age each needs. */
+const BUILD_ORDER: [EntityKind, number][] = [
+  [EntityKind.Barracks, 0], [EntityKind.Library, 0], [EntityKind.Stable, 0], [EntityKind.Market, 0],
+  [EntityKind.SiegeWorks, 1], [EntityKind.Barracks, 2], [EntityKind.Stable, 3], [EntityKind.Barracks, 4],
+];
+
+/** Army mix by line (percent), before counters. */
+const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8 };
+
+type Mode = 'build-up' | 'attack' | 'defend';
+
+export class AiPlayer {
+  private profile: DifficultyProfile;
+  private mode: Mode = 'build-up';
+  private target = -1;
+  private targetX = 0;
+  private targetY = 0;
+  private lastOrder = 0;
+  private scouted = false;
+  private waveStrength = 0;
+  /** Decisions start a little later per player so the four AIs do not all think on one tick. */
+  private offset: number;
+
+  constructor(private w: World, readonly player: number, readonly difficulty: Difficulty) {
+    this.profile = DIFFICULTY[difficulty];
+    this.offset = (player * 3) % this.profile.think;
+  }
+
+  tick(tick: number, issue: (cmd: Command) => void): void {
+    if (this.w.players[this.player].defeated) return;
+    if ((tick + this.offset) % this.profile.think !== 0) return;
+    const v = this.view();
+    if (!v.cities.length) return;
+    this.scout(v, issue);
+    this.economy(v, issue);
+    this.construct(v, issue);
+    this.research(v, issue);
+    this.trainArmy(v, issue);
+    this.command(v, tick, issue);
+  }
+
+  // ---------------------------------------------------------------- perception
+
+  private view() {
+    const w = this.w;
+    const e = w.ents;
+    const me = this.player;
+    const v = {
+      cities: [] as number[],
+      buildings: [] as number[],
+      citizens: [] as number[],
+      army: [] as number[],
+      scouts: [] as number[],
+      enemyUnits: [] as number[],
+      enemyBuildings: [] as number[],
+    };
+    const vis = w.vis.visible[me];
+    const exp = w.vis.explored[me];
+    const S = w.map.size;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i]) continue;
+      const def = ENTITY_DEFS[e.kind[i]];
+      if (e.owner[i] === me) {
+        if (def.building) {
+          v.buildings.push(i);
+          if (e.kind[i] === EntityKind.City && e.built[i]) v.cities.push(i);
+        } else if (def.builder) v.citizens.push(i);
+        else if (def.attack) v.army.push(i);
+        else v.scouts.push(i);
+      } else if (w.isEnemy(me, e.owner[i])) {
+        const t = Math.floor(e.y[i] / FP) * S + Math.floor(e.x[i] / FP);
+        // Units are seen only while visible; buildings are remembered once explored.
+        if (def.building) { if (this.profile.fullVision || exp[t]) v.enemyBuildings.push(i); }
+        else if (this.profile.fullVision || vis[t]) v.enemyUnits.push(i);
+      }
+    }
+    return v;
+  }
+
+  private get me() {
+    return this.w.players[this.player];
+  }
+
+  private afford(cost: Cost): boolean {
+    return canAfford(this.me.res, cost);
+  }
+
+  private dist2(a: number, x: number, y: number): number {
+    const dx = this.w.ents.x[a] - x, dy = this.w.ents.y[a] - y;
+    return dx * dx + dy * dy;
+  }
+
+  // ---------------------------------------------------------------- scouting
+
+  private scout(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    if (this.scouted || !v.scouts.length) return;
+    this.scouted = true;
+    // Ride past every rival start (players know roughly where opponents begin).
+    const starts = this.w.map.starts.filter((_, p) => this.w.isEnemy(this.player, p));
+    for (const s of starts) issue({ type: 'move', ids: [v.scouts[0]], x: s.x * FP, y: (s.y + 16) * FP, queue: true });
+  }
+
+  // ---------------------------------------------------------------- economy
+
+  private economy(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    const me = this.me;
+    const p = this.profile;
+
+    // More citizens, up to a share of the population cap.
+    const wantCitizens = Math.min(Math.floor((w.popCap(this.player) * 55) / 100), p.citizensBase + p.citizensPerAge * me.age + v.cities.length * 2);
+    if (v.citizens.length < wantCitizens && w.population(this.player) < w.popCap(this.player)) {
+      for (const c of v.cities) {
+        const q = w.trainQueues.get(c);
+        if ((!q || q.length < 2) && this.afford(ENTITY_DEFS[EntityKind.Citizen].cost)) {
+          issue({ type: 'train', building: c, kind: EntityKind.Citizen, count: 1 });
+        }
+      }
+    }
+
+    // Who works where.
+    const assigned: Record<string, number> = { food: 0, timber: 0, metal: 0, knowledge: 0, wealth: 0 };
+    const idle: number[] = [];
+    for (const c of v.citizens) {
+      if (e.task[c] === 2 /* Gather */ && e.target[c] >= 0) {
+        const g = ENTITY_DEFS[e.kind[e.target[c]]].gather;
+        if (g) assigned[g.resource]++;
+      } else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
+    }
+    const total = v.citizens.length;
+    const useful = (r: string) => {
+      const cap = (me.caps as Record<string, number>)[r];
+      const rate = ENTITY_DEFS[GATHER_BUILDING[r]].gather!.rate;
+      return Math.ceil(cap / rate) + 1;
+    };
+    const hasKind = (k: EntityKind) => v.buildings.some((b) => e.kind[b] === k && e.built[b]);
+    const weight = (r: string) => (r === 'knowledge' && !hasKind(EntityKind.Library)) || (r === 'wealth' && !hasKind(EntityKind.Market)) ? 0 : GATHER_WEIGHT[r];
+    const wsum = Object.keys(GATHER_WEIGHT).reduce((s, r) => s + weight(r), 0);
+
+    this.needGather = null;
+    for (const c of idle) {
+      let bestR = '', bestDef = -1e9;
+      for (const r of Object.keys(GATHER_WEIGHT)) {
+        if (!weight(r) || assigned[r] >= useful(r)) continue;
+        const def = (weight(r) * (total + 1)) / wsum - assigned[r];
+        if (def > bestDef) { bestDef = def; bestR = r; }
+      }
+      if (!bestR) continue;
+      // Nearest building of that resource with a free slot.
+      const kind = GATHER_BUILDING[bestR];
+      let best = -1, bd = Infinity;
+      for (const b of v.buildings) {
+        if (e.kind[b] !== kind || !e.built[b] || w.freeSlot(b) < 0) continue;
+        const d = this.dist2(c, e.x[b], e.y[b]);
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (best >= 0) {
+        issue({ type: 'work', ids: [c], target: best });
+        assigned[bestR]++;
+      } else if (!this.needGather) this.needGather = bestR;
+    }
+    // Any gather building short of workers while others idle? Also queue a new one if all are full.
+    if (!this.needGather) {
+      for (const r of ['food', 'timber', 'metal']) {
+        const kind = GATHER_BUILDING[r];
+        const slotsFree = v.buildings.some((b) => e.kind[b] === kind && (!e.built[b] || w.freeSlot(b) >= 0));
+        if (!slotsFree && assigned[r] < useful(r)) { this.needGather = r; break; }
+      }
+    }
+  }
+
+  private needGather: string | null = null;
+
+  // ---------------------------------------------------------------- construction
+
+  /** Under-construction buildings get builders; otherwise place what is needed. */
+  private construct(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    const me = this.me;
+    const building = v.buildings.filter((b) => !e.built[b]);
+    // Keep 2–3 builders on each site.
+    for (const b of building) {
+      const builders = v.citizens.filter((c) => e.task[c] === 1 && e.target[c] === b).length;
+      if (builders < 2) {
+        const helpers = this.pickWorkers(v, 2 - builders);
+        if (helpers.length) issue({ type: 'work', ids: helpers, target: b });
+      }
+    }
+    if (building.length >= 2) return;
+
+    const place = (kind: EntityKind, near?: { x: number; y: number }) => {
+      const def = ENTITY_DEFS[kind];
+      if (!this.afford(def.cost) || (def.minAge ?? 0) > me.age) return false;
+      const spot = this.findSpot(kind, v, near);
+      if (!spot) return false;
+      const ids = this.pickWorkers(v, 3);
+      if (!ids.length) return false;
+      issue({ type: 'build', ids, kind, x: spot[0], y: spot[1] });
+      return true;
+    };
+
+    // 1. Gather building we ran out of.
+    if (this.needGather && place(GATHER_BUILDING[this.needGather])) return;
+    // 2. Next item in the build order.
+    const counts = new Map<number, number>();
+    for (const b of v.buildings) counts.set(e.kind[b], (counts.get(e.kind[b]) ?? 0) + 1);
+    const seen = new Map<number, number>();
+    for (const [kind, age] of BUILD_ORDER) {
+      seen.set(kind, (seen.get(kind) ?? 0) + 1);
+      if (me.age < age) continue;
+      if ((counts.get(kind) ?? 0) >= seen.get(kind)!) continue;
+      if (place(kind)) return;
+      break;
+    }
+    // 3. Expand with a new city.
+    if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
+      place(EntityKind.City);
+    }
+  }
+
+  /** Idle citizens first, then gatherers from the most crowded resource. */
+  private pickWorkers(v: ReturnType<AiPlayer['view']>, n: number): number[] {
+    const e = this.w.ents;
+    const out = v.citizens.filter((c) => e.task[c] === 0 && !e.moving[c]).slice(0, n);
+    if (out.length < n) {
+      for (const c of v.citizens) {
+        if (out.length >= n) break;
+        if (e.task[c] === 2 && !out.includes(c) && e.kind[e.target[c]] === EntityKind.Farm) out.push(c);
+      }
+    }
+    return out;
+  }
+
+  /** A legal spot for `kind`, searched outward from a city (or a hint). */
+  private findSpot(kind: EntityKind, v: ReturnType<AiPlayer['view']>, near?: { x: number; y: number }): [number, number] | null {
+    const w = this.w;
+    const e = w.ents;
+    if (kind === EntityKind.Mine) {
+      // Closest free ore in our territory.
+      let best: [number, number] | null = null, bd = Infinity;
+      const c0 = v.cities[0];
+      for (const d of w.map.deposits) {
+        if (d.kind !== DepositKind.Ore || w.territory.ownerAt(d.x, d.y) !== this.player) continue;
+        for (const [ox, oy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+          const [x, y] = snapBuilding(kind, (d.x + ox) * FP, (d.y + oy) * FP);
+          if (!checkPlacement(w.placement, this.player, kind, x, y).ok) continue;
+          const dd = this.dist2(c0, x, y);
+          if (dd < bd) { bd = dd; best = [x, y]; }
+        }
+      }
+      return best;
+    }
+    const origins = near ? [near] : v.cities.map((c) => ({ x: e.x[c], y: e.y[c] }));
+    // Cities go toward the edge of our land; everything else hugs the center.
+    const r0 = kind === EntityKind.City ? 11 : kind === EntityKind.Farm ? 3 : 5;
+    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : 12;
+    for (let r = r0; r <= r1; r++) {
+      for (const o of origins) {
+        // Walk the ring in a fixed order (deterministic), stepping 2 tiles.
+        for (let k = -r; k <= r; k += 2) {
+          for (const [dx, dy] of [[k, -r], [r, k], [-k, r], [-r, -k]]) {
+            const [x, y] = snapBuilding(kind, o.x + dx * FP, o.y + dy * FP);
+            if (kind !== EntityKind.Farm && kind !== EntityKind.City && this.nearCityCenter(x, y, v)) continue;
+            if (checkPlacement(w.placement, this.player, kind, x, y).ok) return [x, y];
+          }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** Keep the ring right around a city free for farms. */
+  private nearCityCenter(x: number, y: number, v: ReturnType<AiPlayer['view']>): boolean {
+    const e = this.w.ents;
+    return v.cities.some((c) => {
+      const dx = (e.x[c] - x) / FP, dy = (e.y[c] - y) / FP;
+      return dx * dx + dy * dy < 5 * 5;
+    });
+  }
+
+  // ---------------------------------------------------------------- research
+
+  private research(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    const me = this.me;
+    const lib = v.buildings.find((b) => e.kind[b] === EntityKind.Library && e.built[b]);
+    const try_ = (b: number, tech: number) => {
+      if (!w.canResearch(this.player, e.kind[b], tech)) return false;
+      if (!this.afford(w.itemCost(this.player, tech))) return false;
+      issue({ type: 'train', building: b, kind: tech, count: 1 });
+      return true;
+    };
+    if (lib !== undefined && !(w.trainQueues.get(lib)?.length)) {
+      const capped = (['food', 'timber', 'metal'] as const).some((r) => me.rawRates[r] > me.caps[r]);
+      const order: number[] = [];
+      if (me.age < this.profile.maxAge) order.push(TECH_BASE + me.age + 1);
+      const next = (l: LibraryLine) => (me.levels[l] < MAX_LINE_LEVEL ? lineTechId(l, me.levels[l] + 1) : -1);
+      if (capped) order.push(next('commerce'));
+      if (w.population(this.player) >= w.popCap(this.player) - 8) order.push(next('military'));
+      if (v.cities.length >= me.cityLimit) order.push(next('civic'));
+      // Otherwise the lowest line first.
+      const lowest = [...LIBRARY_LINES].sort((a, b) => me.levels[a] - me.levels[b] || LIBRARY_LINES.indexOf(a) - LIBRARY_LINES.indexOf(b));
+      for (const l of lowest) order.push(next(l));
+      for (const t of order) if (t > 0 && try_(lib, t)) break;
+    }
+    // Unit upgrades at idle military buildings.
+    for (const b of v.buildings) {
+      const def = ENTITY_DEFS[e.kind[b]];
+      if (!def.trains || !e.built[b] || e.kind[b] === EntityKind.City || w.trainQueues.get(b)?.length) continue;
+      for (const base of def.trains) {
+        const line = ENTITY_DEFS[base].line;
+        if (!line) continue;
+        const cur = ENTITY_DEFS[me.tiers[line]];
+        const nxt = Object.values(ENTITY_DEFS).find((d) => d.line === line && d.tier === (cur.tier ?? 0) + 1);
+        if (nxt && try_(b, 3000 + nxt.kind)) break;
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------- army
+
+  private mix(v: ReturnType<AiPlayer['view']>): Record<UnitLine, number> {
+    const m = { ...BASE_MIX };
+    if (this.me.age < 1) m.siege = 0;
+    if (!this.profile.counters || v.enemyUnits.length < 4) return m;
+    const e = this.w.ents;
+    const n = { infantry: 0, ranged: 0, cavalry: 0 } as Record<string, number>;
+    for (const u of v.enemyUnits) n[ENTITY_DEFS[e.kind[u]].armor] = (n[ENTITY_DEFS[e.kind[u]].armor] ?? 0) + 1;
+    const t = v.enemyUnits.length;
+    if (n.cavalry * 100 > t * 35) m.heavy += 25;
+    if (n.ranged * 100 > t * 35) m.cavalry += 25;
+    if (n.infantry * 100 > t * 40) m.ranged += 20;
+    return m;
+  }
+
+  private trainArmy(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    if (w.population(this.player) >= w.popCap(this.player)) return;
+    const mix = this.mix(v);
+    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0 };
+    for (const u of v.army) { const l = ENTITY_DEFS[e.kind[u]].line; if (l) have[l]++; }
+    const total = v.army.length + 1;
+    const msum = mix.heavy + mix.ranged + mix.cavalry + mix.siege;
+    const home = this.rallyPoint(v);
+    for (const b of v.buildings) {
+      const def = ENTITY_DEFS[e.kind[b]];
+      if (!def.trains || !e.built[b] || e.kind[b] === EntityKind.City) continue;
+      if (!e.hasRally[b]) issue({ type: 'rally', building: b, x: home.x, y: home.y });
+      const q = w.trainQueues.get(b);
+      if (q && q.length >= 2) continue;
+      // The line this building makes that is furthest below its share.
+      let best: EntityKind | null = null, bestGap = -1e9;
+      for (const base of def.trains) {
+        const line = ENTITY_DEFS[base].line!;
+        const kind = this.me.tiers[line];
+        if ((ENTITY_DEFS[kind].minAge ?? 0) > this.me.age || !mix[line]) continue;
+        const gap = (mix[line] * total) / msum - have[line];
+        if (gap > bestGap) { bestGap = gap; best = base; }
+      }
+      if (best === null) continue;
+      const kind = this.me.tiers[ENTITY_DEFS[best].line!];
+      if (!this.afford(ENTITY_DEFS[kind].cost)) continue;
+      issue({ type: 'train', building: b, kind: best, count: 2 });
+      have[ENTITY_DEFS[best].line!] += 2;
+    }
+  }
+
+  /** Muster point in front of the main city, toward the nearest rival start. */
+  private rallyPoint(v: ReturnType<AiPlayer['view']>): { x: number; y: number } {
+    const e = this.w.ents;
+    const c = v.cities[0];
+    const foe = this.w.map.starts.find((_, p) => this.w.isEnemy(this.player, p));
+    let x = e.x[c], y = e.y[c];
+    if (foe) {
+      const dx = foe.x * FP - x, dy = foe.y * FP - y;
+      const d = Math.max(1, isqrt(dx * dx + dy * dy));
+      x += Math.trunc((dx * 7 * FP) / d);
+      y += Math.trunc((dy * 7 * FP) / d);
+    }
+    const f = this.w.grid.nearestFree(Math.floor(x / FP), Math.floor(y / FP));
+    return f ? { x: f[0] * FP + FP / 2, y: f[1] * FP + FP / 2 } : { x, y };
+  }
+
+  private waveSize(): number {
+    // Grows with the age but never past ~40% of the population cap.
+    const byAge = this.profile.waveBase + this.profile.wavePerAge * this.me.age;
+    return Math.max(this.profile.waveBase, Math.min(byAge, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+  }
+
+  private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    if (!v.army.length) { this.mode = 'build-up'; return; }
+
+    // Defend: enemies inside our borders come first.
+    const intruders = v.enemyUnits.filter((u) => w.territory.ownerAt(Math.floor(e.x[u] / FP), Math.floor(e.y[u] / FP)) === this.player);
+    if (intruders.length) {
+      let cx = 0, cy = 0;
+      for (const u of intruders) { cx += e.x[u]; cy += e.y[u]; }
+      cx = Math.trunc(cx / intruders.length); cy = Math.trunc(cy / intruders.length);
+      const defenders = this.mode === 'attack' && intruders.length < 4 ? v.army.filter((u) => this.homeSide(u, v)) : v.army;
+      if (defenders.length && (this.mode !== 'defend' || tick - this.lastOrder > 50)) {
+        issue({ type: 'attackMove', ids: defenders, x: cx, y: cy });
+        this.lastOrder = tick;
+      }
+      if (this.mode !== 'attack') this.mode = 'defend';
+      return;
+    }
+    if (this.mode === 'defend') this.mode = 'build-up';
+
+    if (this.mode === 'build-up') {
+      if (tick < this.profile.firstAttack * 10 || v.army.length < this.waveSize()) return;
+      if (!this.pickTarget(v)) return;
+      this.mode = 'attack';
+      this.waveStrength = v.army.length;
+      issue({ type: 'attackMove', ids: v.army, x: this.targetX, y: this.targetY });
+      this.lastOrder = tick;
+      return;
+    }
+
+    // Attacking: retreat when the wave is spent.
+    if (v.army.length * 100 < this.waveStrength * 35) {
+      const home = this.rallyPoint(v);
+      issue({ type: 'move', ids: v.army, x: home.x, y: home.y });
+      this.mode = 'build-up';
+      return;
+    }
+    const t = this.target;
+    // A building target is done when it falls; a map point when the army gets there.
+    const arrived = v.army.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP) || tick - this.lastOrder > 1200;
+    const done = t < 0 ? arrived : !e.alive[t] || !w.isEnemy(this.player, e.owner[t]);
+    if (done && !this.pickTarget(v)) {
+      this.mode = 'build-up';
+      return;
+    }
+    // Re-issue now and then so stragglers and reinforcements join in.
+    if (done || tick - this.lastOrder > 200) {
+      const near = v.army.filter((u) => this.dist2(u, this.targetX, this.targetY) < 14 * 14 * FP * FP);
+      const city = this.target >= 0 && e.kind[this.target] === EntityKind.City;
+      // At the city: infantry and cavalry go for the capture, the rest sweep the area.
+      if (city && near.length) {
+        const capturers = near.filter((u) => ENTITY_DEFS[e.kind[u]].armor !== 'siege' && ENTITY_DEFS[e.kind[u]].armor !== 'ranged');
+        const enemiesNear = v.enemyUnits.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP);
+        if (capturers.length && !enemiesNear) issue({ type: 'attack', ids: capturers, target: this.target });
+      }
+      issue({ type: 'attackMove', ids: v.army.filter((u) => !near.includes(u) || !city), x: this.targetX, y: this.targetY });
+      this.lastOrder = tick;
+    }
+  }
+
+  private homeSide(u: number, v: ReturnType<AiPlayer['view']>): boolean {
+    const e = this.w.ents;
+    return v.cities.some((c) => this.dist2(u, e.x[c], e.y[c]) < 25 * 25 * FP * FP);
+  }
+
+  /** Land region of a fixed-point point (targets on other islands need a navy). */
+  private regionAt(x: number, y: number): number {
+    return this.w.grid.regionNear(Math.floor(x / FP), Math.floor(y / FP), 5);
+  }
+
+  /** Nearest reachable known enemy city, else any known enemy building, else a rival start. */
+  private pickTarget(v: ReturnType<AiPlayer['view']>): boolean {
+    const e = this.w.ents;
+    const c0 = v.cities[0];
+    const home = this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
+    let best = -1, bd = Infinity;
+    for (const pass of [true, false]) {
+      for (const b of v.enemyBuildings) {
+        if (pass && e.kind[b] !== EntityKind.City) continue;
+        if (this.regionAt(e.x[b], e.y[b]) !== home) continue;
+        const d = this.dist2(c0, e.x[b], e.y[b]);
+        if (d < bd) { bd = d; best = b; }
+      }
+      if (best >= 0) break;
+    }
+    if (best >= 0) {
+      this.target = best;
+      this.targetX = e.x[best];
+      this.targetY = e.y[best];
+      return true;
+    }
+    const foes = this.w.map.starts
+      .map((s, p) => ({ s, p }))
+      .filter(({ p, s }) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && this.regionAt(s.x * FP, s.y * FP) === home)
+      .sort((a, b) => this.dist2(c0, a.s.x * FP, a.s.y * FP) - this.dist2(c0, b.s.x * FP, b.s.y * FP));
+    if (!foes.length) return false;
+    const s = foes[0].s;
+    this.target = -1;
+    this.targetX = s.x * FP;
+    this.targetY = s.y * FP;
+    return true;
+  }
+}

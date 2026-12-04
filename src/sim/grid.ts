@@ -28,6 +28,52 @@ export class PassGrid {
     }
   }
 
+  private regions: Int32Array | null = null;
+
+  /**
+   * Connected land regions (4-neighbour flood fill over terrain and forest,
+   * ignoring buildings). -1 for impassable tiles. Computed once, on demand.
+   */
+  region(tx: number, ty: number): number {
+    if (!this.regions) {
+      const S = this.size;
+      const r = new Int32Array(S * S).fill(-1);
+      let next = 0;
+      const stack: number[] = [];
+      for (let i = 0; i < S * S; i++) {
+        if (r[i] !== -1 || this.terrainBlock[i]) continue;
+        r[i] = next;
+        stack.push(i);
+        while (stack.length) {
+          const c = stack.pop()!;
+          const x = c % S, y = (c / S) | 0;
+          if (x > 0 && r[c - 1] === -1 && !this.terrainBlock[c - 1]) { r[c - 1] = next; stack.push(c - 1); }
+          if (x < S - 1 && r[c + 1] === -1 && !this.terrainBlock[c + 1]) { r[c + 1] = next; stack.push(c + 1); }
+          if (y > 0 && r[c - S] === -1 && !this.terrainBlock[c - S]) { r[c - S] = next; stack.push(c - S); }
+          if (y < S - 1 && r[c + S] === -1 && !this.terrainBlock[c + S]) { r[c + S] = next; stack.push(c + S); }
+        }
+        next++;
+      }
+      this.regions = r;
+    }
+    if (!this.inBounds(tx, ty)) return -1;
+    return this.regions[ty * this.size + tx];
+  }
+
+  /** Region of the nearest walkable tile around (tx, ty), searching a few tiles out. */
+  regionNear(tx: number, ty: number, maxR = 4): number {
+    for (let r = 0; r <= maxR; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const g = this.region(tx + dx, ty + dy);
+          if (g >= 0) return g;
+        }
+      }
+    }
+    return -1;
+  }
+
   inBounds(tx: number, ty: number): boolean {
     return tx >= 0 && ty >= 0 && tx < this.size && ty < this.size;
   }

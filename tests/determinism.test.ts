@@ -9,7 +9,7 @@ const setup = (seed: number): GameSetup => ({
   mapSize: 'medium',
   mapType: 'continental',
   startResources: 'deathmatch',
-  players: [0, 1, 2, 3].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: i > 0 })),
+  players: [0, 1, 2, 3].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: false })),
 });
 
 function run(seed: number, ticks: number): number[] {

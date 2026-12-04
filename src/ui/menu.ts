@@ -1,0 +1,239 @@
+import { NATIONS } from '../data/nations';
+import { PLAYER_COLORS } from '../data/players';
+import { StartResources } from '../data/resources';
+import { MapSize, MapType } from '../data/terrain';
+import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
+import { ICONS } from './icons';
+
+const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (html !== undefined) e.innerHTML = html;
+  return e;
+};
+
+const VERSION = 'v0.6';
+
+interface SlotState extends PlayerSetup {
+  difficulty: Difficulty;
+}
+
+/** Main menu, skirmish lobby and how-to-play. Calls `onStart` with a full game setup. */
+export class MainMenu {
+  readonly root: HTMLElement;
+  private panel: HTMLElement;
+  private slots: SlotState[] = [
+    { nation: 'aurelia', color: 0, team: 1, ai: false, difficulty: 'moderate' },
+    { nation: 'ironmark', color: 1, team: 2, ai: true, difficulty: 'moderate' },
+  ];
+  private settings = {
+    mapType: 'continental' as MapType,
+    mapSize: 'medium' as MapSize,
+    startResources: 'deathmatch' as StartResources,
+    seed: newSeed(),
+  };
+
+  constructor(parent: HTMLElement, private onStart: (setup: GameSetup) => void) {
+    this.root = el('div', 'menu');
+    this.panel = el('div', 'menu-panel');
+    this.root.appendChild(this.panel);
+    parent.appendChild(this.root);
+    this.showHome();
+  }
+
+  destroy() {
+    this.root.remove();
+  }
+
+  // ------------------------------------------------------------ home
+
+  private showHome() {
+    this.panel.className = 'menu-panel home';
+    this.panel.innerHTML = '';
+    const logo = el('img', 'menu-logo');
+    (logo as HTMLImageElement).src = '/brand/lycius-horizontal.svg';
+    (logo as HTMLImageElement).alt = 'Lycius';
+    const tag = el('div', 'menu-tag', 'Build · Command · Conquer');
+    const nav = el('nav', 'menu-nav');
+    const item = (label: string, sub: string, onClick: (() => void) | null) => {
+      const b = el('button', 'menu-item', `<span class="mi-label">${label}</span><span class="mi-sub">${sub}</span>`);
+      if (onClick) b.addEventListener('click', onClick);
+      else b.disabled = true;
+      nav.appendChild(b);
+    };
+    item('Skirmish', 'Play against the computer', () => this.showSkirmish());
+    item('Multiplayer', 'Coming soon', null);
+    item('How to play', 'Controls and the basics', () => this.showHelp());
+    const foot = el('div', 'menu-foot', `<span>${VERSION}</span><span>lycius.io</span>`);
+    this.panel.append(logo, tag, nav, foot);
+  }
+
+  // ------------------------------------------------------------ skirmish lobby
+
+  private showSkirmish() {
+    this.panel.className = 'menu-panel lobby';
+    this.render();
+  }
+
+  private render() {
+    const p = this.panel;
+    p.innerHTML = '';
+    const head = el('div', 'lobby-head');
+    const back = el('button', 'btn ghost', `${ICONS.back}<span>Back</span>`);
+    back.addEventListener('click', () => this.showHome());
+    head.append(el('h2', 'lobby-title', 'Skirmish'), back);
+    p.appendChild(head);
+
+    // Players table
+    const sec = el('section', 'lobby-sec');
+    sec.appendChild(el('div', 'label', 'Players'));
+    const table = el('div', 'slots');
+    const hdr = el('div', 'slot hdr', '<span></span><span>Player</span><span>Nation</span><span>Team</span><span>Difficulty</span><span></span>');
+    table.appendChild(hdr);
+    this.slots.forEach((s, i) => {
+      const row = el('div', 'slot');
+      const sw = el('span', 'swatch');
+      sw.style.background = PLAYER_COLORS[s.color].hex;
+      sw.title = PLAYER_COLORS[s.color].name;
+      sw.addEventListener('click', () => { s.color = this.nextColor(s.color); this.render(); });
+      const name = el('span', 'slot-name', s.ai ? `Computer ${i}` : 'You');
+      const nation = select(NATIONS.map((n) => [n.id, n.name]), s.nation, (v) => { s.nation = v; });
+      nation.title = NATIONS.find((n) => n.id === s.nation)?.blurb ?? '';
+      const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); });
+      const diff = s.ai
+        ? select([['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard'], ['tough', 'Tough']], s.difficulty, (v) => { s.difficulty = v as Difficulty; })
+        : el('span', 'muted', '—');
+      const rm = el('button', 'icon-btn', ICONS.stop);
+      rm.title = 'Remove';
+      if (!s.ai) rm.style.visibility = 'hidden';
+      rm.addEventListener('click', () => { this.slots.splice(i, 1); this.render(); });
+      row.append(sw, name, nation, team, diff, rm);
+      table.appendChild(row);
+    });
+    sec.appendChild(table);
+    if (this.slots.length < 4) {
+      const add = el('button', 'btn ghost small', `${ICONS.pop}<span>Add computer player</span>`);
+      add.addEventListener('click', () => {
+        const used = new Set(this.slots.map((x) => x.color));
+        const color = [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c))!;
+        const nation = NATIONS[this.slots.length % NATIONS.length].id;
+        this.slots.push({ nation, color, team: Math.min(4, this.slots.length + 1), ai: true, difficulty: 'moderate' });
+        this.render();
+      });
+      sec.appendChild(add);
+    }
+    p.appendChild(sec);
+
+    // Settings
+    const set = el('section', 'lobby-sec');
+    set.appendChild(el('div', 'label', 'Game'));
+    const grid = el('div', 'settings');
+    const row = (label: string, ctrl: HTMLElement) => {
+      grid.append(el('span', 'set-label', label), ctrl);
+    };
+    row('Map', segmented([['continental', 'Continental'], ['highlands', 'Highlands'], ['coastal', 'Coastal'], ['islands', 'Islands']], this.settings.mapType, (v) => { this.settings.mapType = v as MapType; this.render(); }));
+    row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; }));
+    row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
+    const seedBox = el('div', 'seed');
+    const seed = el('input', 'input') as HTMLInputElement;
+    seed.value = String(this.settings.seed);
+    seed.inputMode = 'numeric';
+    seed.addEventListener('input', () => { this.settings.seed = Number(seed.value.replace(/\D/g, '')) || 1; });
+    const dice = el('button', 'icon-btn', ICONS.patrol);
+    dice.title = 'New random map';
+    dice.addEventListener('click', () => { this.settings.seed = newSeed(); seed.value = String(this.settings.seed); });
+    seedBox.append(seed, dice);
+    row('Seed', seedBox);
+    set.appendChild(grid);
+    if (this.settings.mapType === 'islands') set.appendChild(el('div', 'note', 'Islands need ships to reach rivals; navies arrive in a later version.'));
+    p.appendChild(set);
+
+    // Start
+    const teams = new Set(this.slots.map((s) => s.team));
+    const foot = el('div', 'lobby-foot');
+    const msg = el('span', 'muted', teams.size < 2 ? 'Put at least one player on another team.' : `${this.slots.length} players · ${teams.size} teams`);
+    const start = el('button', 'btn primary', '<span>Start game</span>') as HTMLButtonElement;
+    start.disabled = teams.size < 2;
+    start.addEventListener('click', () => {
+      // The human always plays first (slot 0 is the local player).
+      const players: PlayerSetup[] = this.slots.map((s) => ({ nation: s.nation, color: s.color, team: s.team, ai: s.ai, difficulty: s.ai ? s.difficulty : undefined }));
+      this.onStart({
+        seed: this.settings.seed,
+        mapType: this.settings.mapType,
+        mapSize: this.settings.mapSize,
+        startResources: this.settings.startResources,
+        players,
+      });
+    });
+    foot.append(msg, start);
+    p.appendChild(foot);
+  }
+
+  private nextColor(c: number): number {
+    const used = new Set(this.slots.map((s) => s.color));
+    for (let k = 1; k <= PLAYER_COLORS.length; k++) {
+      const n = (c + k) % PLAYER_COLORS.length;
+      if (!used.has(n)) return n;
+    }
+    return c;
+  }
+
+  // ------------------------------------------------------------ help
+
+  private showHelp() {
+    this.panel.className = 'menu-panel lobby';
+    this.panel.innerHTML = '';
+    const head = el('div', 'lobby-head');
+    const back = el('button', 'btn ghost', `${ICONS.back}<span>Back</span>`);
+    back.addEventListener('click', () => this.showHome());
+    head.append(el('h2', 'lobby-title', 'How to play'), back);
+    const rows: [string, string][] = [
+      ['Select', 'Left-click, or drag a box. Double-click selects all of a kind on screen.'],
+      ['Order', 'Right-click the ground to move, an enemy to attack, your building to work or repair.'],
+      ['Commands', 'The grid at the bottom right mirrors Q W E R T / A S D F G / Z X C V B.'],
+      ['Build', 'Select citizens, press B, pick a building, click to place. Shift places several.'],
+      ['Economy', 'Farms, camps and mines never run out, but each resource has a gather cap. Commerce research raises it.'],
+      ['Borders', 'Cities claim land. You can only build inside your borders; enemy land wears your army down.'],
+      ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
+      ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them.'],
+      ['Camera', 'Arrow keys or screen edges to pan, wheel to zoom, Home for your capital, Space for the selection.'],
+      ['Groups', 'Ctrl+1–9 sets a group, 1–9 selects it (twice to jump), "." finds idle citizens.'],
+    ];
+    const list = el('div', 'help');
+    for (const [k, v] of rows) {
+      list.append(el('span', 'help-k', k), el('span', 'help-v', v));
+    }
+    this.panel.append(head, list);
+  }
+}
+
+function newSeed(): number {
+  return 1 + Math.floor(Math.random() * 999_999);
+}
+
+function select(options: (string[] | [string, string])[], value: string, onChange: (v: string) => void): HTMLSelectElement {
+  const s = el('select', 'input') as HTMLSelectElement;
+  for (const [v, label] of options) {
+    const o = el('option') as HTMLOptionElement;
+    o.value = v;
+    o.textContent = label;
+    if (v === value) o.selected = true;
+    s.appendChild(o);
+  }
+  s.addEventListener('change', () => onChange(s.value));
+  return s;
+}
+
+function segmented(options: [string, string][], value: string, onChange: (v: string) => void): HTMLElement {
+  const g = el('div', 'seg');
+  for (const [v, label] of options) {
+    const b = el('button', 'seg-btn' + (v === value ? ' on' : ''), label);
+    b.addEventListener('click', () => {
+      g.querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('on'));
+      b.classList.add('on');
+      onChange(v);
+    });
+    g.appendChild(b);
+  }
+  return g;
+}

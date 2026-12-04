@@ -197,6 +197,9 @@ export function generateMap(opts: MapOptions): MapData {
     }
   });
 
+  // --- make sure forests never wall a start off from the others
+  if (opts.type !== 'islands') connectStarts(size, terrain, forest, height, starts);
+
   // --- extra ore on hills and rare resources across the map
   const extra = Math.floor(size / 10);
   for (let k = 0, tries = 0; k < extra && tries < 2000; tries++) {
@@ -223,5 +226,66 @@ function rotOffset(x: number, y: number, r: number): [number, number] {
     case 1: return [-y, x];
     case 2: return [-x, -y];
     default: return [y, -x];
+  }
+}
+
+/**
+ * For each start, find the cheapest land route to start 0 (Dial's algorithm)
+ * and open it up: clear forest, lower mountain passes to hills and fill
+ * shallow fords. Deep water is never crossed, so on island maps players
+ * still need ships. Islands maps skip this entirely.
+ */
+function connectStarts(size: number, terrain: Uint8Array, forest: Uint8Array, height: Uint8Array, starts: StartSpot[]) {
+  const cost = (i: number) => {
+    const t = terrain[i];
+    if (t === Terrain.DeepWater) return -1;
+    if (t === Terrain.Shallows) return 4;
+    if (t === Terrain.Mountain) return 3;
+    return forest[i] ? 1 : 0;
+  };
+  const goal = starts[0].y * size + starts[0].x;
+  const n = size * size;
+  const MAXW = 5;
+  for (let k = 1; k < starts.length; k++) {
+    const src = starts[k].y * size + starts[k].x;
+    const dist = new Int32Array(n).fill(0x7fffffff);
+    const prev = new Int32Array(n).fill(-1);
+    const buckets: number[][] = Array.from({ length: MAXW + 1 }, () => []);
+    dist[src] = 0;
+    buckets[0].push(src);
+    let d = 0, pending = 1;
+    while (pending > 0) {
+      const b = buckets[d % (MAXW + 1)];
+      if (!b.length) { d++; continue; }
+      const c = b.pop()!;
+      pending--;
+      if (dist[c] !== d) continue;
+      if (c === goal) break;
+      const x = c % size, y = (c / size) | 0;
+      const nb = [x > 0 ? c - 1 : -1, x < size - 1 ? c + 1 : -1, y > 0 ? c - size : -1, y < size - 1 ? c + size : -1];
+      for (const m of nb) {
+        if (m < 0) continue;
+        const w = cost(m);
+        if (w < 0) continue;
+        if (d + w < dist[m]) {
+          dist[m] = d + w;
+          prev[m] = c;
+          buckets[(d + w) % (MAXW + 1)].push(m);
+          pending++;
+        }
+      }
+    }
+    if (dist[goal] === 0x7fffffff || dist[goal] === 0) continue;
+    for (let c = goal; c !== -1; c = prev[c]) {
+      const x = c % size, y = (c / size) | 0;
+      for (const [dx, dy] of [[0, 0], [1, 0], [0, 1], [1, 1]]) {
+        const xx = x + dx, yy = y + dy;
+        if (xx >= size || yy >= size) continue;
+        const i = yy * size + xx;
+        forest[i] = 0;
+        if (terrain[i] === Terrain.Mountain) { terrain[i] = Terrain.Hill; if (height[i] > 185) height[i] = 185; }
+        if (terrain[i] === Terrain.Shallows || terrain[i] === Terrain.DeepWater) { terrain[i] = Terrain.Beach; height[i] = SEA_LEVEL + 1; }
+      }
+    }
   }
 }

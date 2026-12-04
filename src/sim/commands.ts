@@ -11,7 +11,8 @@ export type Command =
   | { type: 'cancelTrain'; building: number; index: number }
   | { type: 'rally'; building: number; x: number; y: number }
   | { type: 'attack'; ids: number[]; target: number }
-  | { type: 'attackMove'; ids: number[]; x: number; y: number };
+  | { type: 'attackMove'; ids: number[]; x: number; y: number }
+  | { type: 'surrender' };
 
 export interface StampedCommand {
   tick: number;

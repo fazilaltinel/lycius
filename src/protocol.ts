@@ -1,6 +1,6 @@
 import { Command } from './sim/commands';
 import { MapData } from './sim/mapgen';
-import { CappedResource, GameSetup, SimEvent } from './sim/world';
+import { CappedResource, GameSetup, PlayerStats, SimEvent } from './sim/world';
 import { LibraryLine } from './data/tech';
 import { UnitLine } from './data/entities';
 import { ResourceBag } from './data/resources';
@@ -39,6 +39,8 @@ export interface PlayerSnap {
   researching: number[];
   pop: number;
   popCap: number;
+  defeated: boolean;
+  stats: PlayerStats;
 }
 
 export type FromWorker =

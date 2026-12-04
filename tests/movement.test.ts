@@ -8,7 +8,7 @@ const setup = (seed: number, devUnits = 0, mapType: GameSetup['mapType'] = 'cont
   mapType,
   startResources: 'deathmatch',
   devUnits,
-  players: [0, 1].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: i > 0 })),
+  players: [0, 1].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: false })),
 });
 
 function unitsOf(w: World, p: number): number[] {
