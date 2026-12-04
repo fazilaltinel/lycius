@@ -1,0 +1,112 @@
+import * as THREE from 'three';
+import { MapData } from '../sim/mapgen';
+import { RtsCamera } from './camera';
+import { EntityRenderer } from './entities';
+import { FogLayer } from './fog';
+import { MoveMarkers } from './markers';
+import { buildTerrain, sampleHeight, WATER_Y } from './terrain';
+
+export class GameScene {
+  readonly renderer: THREE.WebGLRenderer;
+  readonly scene = new THREE.Scene();
+  readonly camera: RtsCamera;
+  readonly entities: EntityRenderer;
+  readonly fog: FogLayer;
+  readonly markers: MoveMarkers;
+  private sun: THREE.DirectionalLight;
+  private water: THREE.Object3D | undefined;
+  private clockStart = performance.now();
+
+  constructor(canvas: HTMLCanvasElement, readonly map: MapData) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    this.scene.background = new THREE.Color('#11111b');
+
+    const hemi = new THREE.HemisphereLight('#e4ecff', '#6b5a44', 1.6);
+    this.scene.add(hemi);
+    this.sun = new THREE.DirectionalLight('#fff0da', 2.6);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    const sc = this.sun.shadow.camera;
+    sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 160;
+    this.sun.shadow.bias = -0.0006;
+    this.sun.shadow.normalBias = 0.03;
+    this.scene.add(this.sun, this.sun.target);
+
+    const terrain = buildTerrain(map);
+    this.water = terrain.getObjectByName('water');
+    this.scene.add(terrain);
+
+    this.fog = new FogLayer(map.size);
+    this.fog.applyAll(terrain);
+    this.entities = new EntityRenderer(map, this.fog);
+    this.scene.add(this.entities.group);
+    this.fog.applyAll(this.entities.group);
+    this.markers = new MoveMarkers();
+    this.scene.add(this.markers.group);
+
+    this.camera = new RtsCamera(canvas, map.size);
+    this.resize();
+    window.addEventListener('resize', () => this.resize());
+  }
+
+  resize() {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.resize(w, h);
+  }
+
+  groundY = (x: number, z: number) => sampleHeight(this.map, x, z);
+
+  render(dt: number, now: number, tickMs: number) {
+    this.camera.update(dt, this.groundY);
+    const t = this.camera.target;
+    this.sun.position.set(t.x - 30, t.y + 60, t.z + 22);
+    this.sun.target.position.copy(t);
+    if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
+    this.fog.update(dt);
+    this.entities.update(now, tickMs);
+    this.markers.update(dt);
+    this.renderer.render(this.scene, this.camera.cam);
+  }
+
+  /** Ray-march the heightfield to find the ground point under a screen pixel. */
+  pickGround(clientX: number, clientY: number): THREE.Vector3 | null {
+    const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera(ndc, this.camera.cam);
+    const o = ray.ray.origin;
+    const d = ray.ray.direction;
+    let prev = 0;
+    for (let s = 0; s < 400; s += 0.5) {
+      const x = o.x + d.x * s;
+      const y = o.y + d.y * s;
+      const z = o.z + d.z * s;
+      if (y <= this.groundY(x, z)) {
+        // refine
+        let lo = prev, hi = s;
+        for (let i = 0; i < 12; i++) {
+          const m = (lo + hi) / 2;
+          if (o.y + d.y * m <= this.groundY(o.x + d.x * m, o.z + d.z * m)) hi = m; else lo = m;
+        }
+        return new THREE.Vector3(o.x + d.x * hi, o.y + d.y * hi, o.z + d.z * hi);
+      }
+      prev = s;
+    }
+    return null;
+  }
+
+  toScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
+    const v = new THREE.Vector3(x, y, z).project(this.camera.cam);
+    return {
+      x: (v.x * 0.5 + 0.5) * window.innerWidth,
+      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
+      visible: v.z < 1,
+    };
+  }
+}

@@ -1,0 +1,246 @@
+import * as THREE from 'three';
+import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
+import { MapData } from '../sim/mapgen';
+import { hash2 } from '../sim/rng';
+
+export const HEIGHT_SCALE = 0.055;
+export const WATER_Y = SEA_LEVEL * HEIGHT_SCALE - 0.15;
+
+/** Ground colors: natural, slightly warm, tuned to sit well beside the Mocha UI. */
+export const TERRAIN_COLORS: Record<number, string> = {
+  [Terrain.DeepWater]: '#3d5d74',
+  [Terrain.Shallows]: '#6f8f8a',
+  [Terrain.Beach]: '#d9c89b',
+  [Terrain.Grass]: '#78a04f',
+  [Terrain.Steppe]: '#a9a764',
+  [Terrain.Hill]: '#8f8a62',
+  [Terrain.Mountain]: '#8e8b91',
+};
+
+/** Bilinear height in world units at tile-space (x, y). */
+export function sampleHeight(map: MapData, x: number, y: number): number {
+  const s = map.size;
+  const fx = Math.max(0, Math.min(s - 1.001, x - 0.5));
+  const fy = Math.max(0, Math.min(s - 1.001, y - 0.5));
+  const x0 = Math.floor(fx);
+  const y0 = Math.floor(fy);
+  const tx = fx - x0;
+  const ty = fy - y0;
+  const h = (xx: number, yy: number) => Math.max(map.height[yy * s + xx], SEA_LEVEL - 14);
+  const a = h(x0, y0), b = h(x0 + 1, y0), c = h(x0, y0 + 1), d = h(x0 + 1, y0 + 1);
+  const top = a + (b - a) * tx;
+  const bot = c + (d - c) * tx;
+  return (top + (bot - top) * ty) * HEIGHT_SCALE;
+}
+
+export function buildTerrain(map: MapData): THREE.Group {
+  const group = new THREE.Group();
+  const s = map.size;
+
+  // --- ground mesh: one vertex per tile corner, colors blended from 4 tiles
+  const geo = new THREE.BufferGeometry();
+  const vcount = (s + 1) * (s + 1);
+  const pos = new Float32Array(vcount * 3);
+  const col = new Float32Array(vcount * 3);
+  const tmp = new THREE.Color();
+  const acc = new THREE.Color();
+  const snow = new THREE.Color('#e9e7ef');
+  const forestTint = new THREE.Color('#4f7a3a');
+  for (let vy = 0; vy <= s; vy++) {
+    for (let vx = 0; vx <= s; vx++) {
+      let hs = 0;
+      let n = 0;
+      acc.setRGB(0, 0, 0);
+      let forestN = 0;
+      for (let dy = -1; dy <= 0; dy++) {
+        for (let dx = -1; dx <= 0; dx++) {
+          const tx = vx + dx;
+          const ty = vy + dy;
+          if (tx < 0 || ty < 0 || tx >= s || ty >= s) continue;
+          const i = ty * s + tx;
+          hs += Math.max(map.height[i], SEA_LEVEL - 14);
+          tmp.set(TERRAIN_COLORS[map.terrain[i]]);
+          acc.r += tmp.r; acc.g += tmp.g; acc.b += tmp.b;
+          forestN += map.forest[i];
+          n++;
+        }
+      }
+      const h = hs / n;
+      const vi = vy * (s + 1) + vx;
+      pos[vi * 3] = vx;
+      pos[vi * 3 + 1] = h * HEIGHT_SCALE;
+      pos[vi * 3 + 2] = vy;
+      acc.r /= n; acc.g /= n; acc.b /= n;
+      if (forestN > 0) acc.lerp(forestTint, (forestN / n) * 0.55);
+      if (h > 205) acc.lerp(snow, Math.min(1, (h - 205) / 30));
+      // subtle per-vertex variation so large fields don't look flat
+      const jitter = (hash2(vx, vy, 77) - 0.5) * 0.06;
+      col[vi * 3] = acc.r + jitter;
+      col[vi * 3 + 1] = acc.g + jitter;
+      col[vi * 3 + 2] = acc.b + jitter * 0.5;
+    }
+  }
+  const idx = new Uint32Array(s * s * 6);
+  let k = 0;
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const a = y * (s + 1) + x;
+      const b = a + 1;
+      const c = a + (s + 1);
+      const d = c + 1;
+      idx[k++] = a; idx[k++] = c; idx[k++] = b;
+      idx[k++] = b; idx[k++] = c; idx[k++] = d;
+    }
+  }
+  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1));
+  geo.computeVertexNormals();
+  const ground = new THREE.Mesh(
+    geo,
+    new THREE.MeshLambertMaterial({ vertexColors: true }),
+  );
+  ground.receiveShadow = true;
+  ground.name = 'ground';
+  group.add(ground);
+
+  // --- water plane
+  const water = new THREE.Mesh(
+    new THREE.PlaneGeometry(s + 40, s + 40),
+    new THREE.MeshPhongMaterial({
+      color: '#4c7fa8',
+      transparent: true,
+      opacity: 0.78,
+      shininess: 90,
+      specular: new THREE.Color('#9ccbf0'),
+    }),
+  );
+  water.rotation.x = -Math.PI / 2;
+  water.position.set(s / 2, WATER_Y, s / 2);
+  water.name = 'water';
+  group.add(water);
+
+  group.add(buildForests(map));
+  group.add(buildDeposits(map));
+  return group;
+}
+
+function buildForests(map: MapData): THREE.Group {
+  const s = map.size;
+  const trees: { x: number; y: number; z: number; sc: number; pine: boolean }[] = [];
+  for (let y = 0; y < s; y++) {
+    for (let x = 0; x < s; x++) {
+      const i = y * s + x;
+      if (!map.forest[i]) continue;
+      const per = 2;
+      for (let t = 0; t < per; t++) {
+        const jx = hash2(x * 3 + t, y, 11);
+        const jy = hash2(x, y * 3 + t, 12);
+        const px = x + 0.15 + jx * 0.7;
+        const pz = y + 0.15 + jy * 0.7;
+        const pine = map.terrain[i] === Terrain.Hill || hash2(x, y, 13) > 0.65;
+        trees.push({ x: px, y: sampleHeight(map, px, pz), z: pz, sc: 0.75 + hash2(x, y, 14 + t) * 0.5, pine });
+      }
+    }
+  }
+
+  const group = new THREE.Group();
+  const trunkGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5);
+  trunkGeo.translate(0, 0.25, 0);
+  const pineGeo = new THREE.ConeGeometry(0.42, 1.3, 6);
+  pineGeo.translate(0, 1.05, 0);
+  const leafGeo = new THREE.IcosahedronGeometry(0.48, 0);
+  leafGeo.translate(0, 0.85, 0);
+
+  const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: '#6b4f3a' }), trees.length);
+  const pines = trees.filter((t) => t.pine);
+  const leafs = trees.filter((t) => !t.pine);
+  const pineMesh = new THREE.InstancedMesh(pineGeo, new THREE.MeshLambertMaterial({ color: '#3f6b3c', flatShading: true }), pines.length);
+  const leafMesh = new THREE.InstancedMesh(leafGeo, new THREE.MeshLambertMaterial({ color: '#5d8d40', flatShading: true }), leafs.length);
+
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  const shade = new THREE.Color();
+  trees.forEach((t, i) => {
+    q.setFromAxisAngle(up, t.x * 7.1);
+    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc, t.sc));
+    trunk.setMatrixAt(i, m);
+  });
+  pines.forEach((t, i) => {
+    q.setFromAxisAngle(up, t.x * 7.1);
+    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc, t.sc));
+    pineMesh.setMatrixAt(i, m);
+    pineMesh.setColorAt(i, shade.setHSL(0, 0, 0.85 + (t.sc - 0.75) * 0.5));
+  });
+  leafs.forEach((t, i) => {
+    q.setFromAxisAngle(up, t.z * 5.3);
+    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc * 1.1, t.sc));
+    leafMesh.setMatrixAt(i, m);
+    leafMesh.setColorAt(i, shade.setHSL(0, 0, 0.85 + (t.sc - 0.75) * 0.5));
+  });
+  for (const mesh of [trunk, pineMesh, leafMesh]) {
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+const RARE_COLORS: Partial<Record<DepositKind, string>> = {
+  [DepositKind.Spices]: '#fab387',
+  [DepositKind.Silk]: '#f5c2e7',
+  [DepositKind.Gems]: '#cba6f7',
+  [DepositKind.Horses]: '#f2cdcd',
+};
+
+function buildDeposits(map: MapData): THREE.Group {
+  const group = new THREE.Group();
+  const ores = map.deposits.filter((d) => d.kind === DepositKind.Ore);
+  const rares = map.deposits.filter((d) => d.kind !== DepositKind.Ore);
+
+  const rockGeo = new THREE.DodecahedronGeometry(0.35, 0);
+  const rocks = new THREE.InstancedMesh(
+    rockGeo,
+    new THREE.MeshStandardMaterial({ color: '#7d8796', roughness: 0.6, metalness: 0.35, flatShading: true }),
+    ores.length * 5,
+  );
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const e = new THREE.Euler();
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  let k = 0;
+  for (const d of ores) {
+    for (let r = 0; r < 5; r++) {
+      const px = d.x + 0.5 + (hash2(d.x, r, 21) - 0.5) * 1.6;
+      const pz = d.y + 0.5 + (hash2(d.y, r, 22) - 0.5) * 1.6;
+      const s = r === 0 ? 1.5 : 0.7 + hash2(d.x + r, d.y, 23) * 0.6;
+      e.set(hash2(r, d.x, 1) * 3, hash2(r, d.y, 2) * 3, 0);
+      q.setFromEuler(e);
+      m.compose(v.set(px, sampleHeight(map, px, pz) + 0.1 * s, pz), q, sc.set(s, s * 0.8, s));
+      rocks.setMatrixAt(k++, m);
+    }
+  }
+  rocks.castShadow = true;
+  rocks.receiveShadow = true;
+  group.add(rocks);
+
+  // Rare resources: small crates with a colored banner pole.
+  const crateGeo = new THREE.BoxGeometry(0.5, 0.4, 0.5);
+  crateGeo.translate(0, 0.2, 0);
+  const crates = new THREE.InstancedMesh(crateGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), rares.length);
+  const c = new THREE.Color();
+  rares.forEach((d, i) => {
+    const px = d.x + 0.5;
+    const pz = d.y + 0.5;
+    m.compose(v.set(px, sampleHeight(map, px, pz), pz), q.identity(), sc.set(1, 1, 1));
+    crates.setMatrixAt(i, m);
+    crates.setColorAt(i, c.set(RARE_COLORS[d.kind] ?? '#ffffff'));
+  });
+  crates.castShadow = true;
+  group.add(crates);
+  return group;
+}

@@ -1,0 +1,34 @@
+// House icon set: 24px grid, 1.75 stroke, square caps, one solid accent shape each.
+// Kept in one file so every icon follows the same rules.
+
+const wrap = (body: string) =>
+  `<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">${body}</svg>`;
+
+export const ICONS = {
+  food: wrap(
+    `<path d="M12 21V8"/><path d="M12 12c-3 0-4.5-1.8-4.5-4.5C10.2 7.5 12 9 12 12z" fill="currentColor"/><path d="M12 12c3 0 4.5-1.8 4.5-4.5C13.8 7.5 12 9 12 12z" fill="currentColor"/><path d="M12 17c-3 0-4.5-1.8-4.5-4.5C10.2 12.5 12 14 12 17zM12 17c3 0 4.5-1.8 4.5-4.5C13.8 12.5 12 14 12 17z"/><path d="M12 8V3"/>`,
+  ),
+  timber: wrap(
+    `<rect x="3" y="9" width="14" height="8"/><circle cx="18" cy="13" r="3.5" fill="currentColor"/><path d="M6 9V6M10 17v2"/>`,
+  ),
+  metal: wrap(`<path d="M3 18l3-7h12l3 7z" fill="currentColor"/><path d="M7 11l2-5h6l2 5"/>`),
+  wealth: wrap(`<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4" fill="currentColor"/>`),
+  knowledge: wrap(`<path d="M3 5h7l2 2 2-2h7v14h-7l-2 1-2-1H3z"/><path d="M12 7v13"/><path d="M15 9h3M15 12h3" />`),
+  oil: wrap(`<path d="M12 3l6 9a6 6 0 11-12 0z" fill="currentColor"/>`),
+  move: wrap(`<path d="M5 19L19 5"/><path d="M9 5h10v10"/>`),
+  stop: wrap(`<rect x="6" y="6" width="12" height="12" fill="currentColor"/>`),
+  build: wrap(`<path d="M4 20l9-9"/><path d="M11 5l4-2 6 6-2 4z" fill="currentColor"/>`),
+  attack: wrap(`<path d="M5 19L17 7"/><path d="M14 4h6v6" /><path d="M4 16l4 4"/>`),
+  patrol: wrap(`<path d="M5 9h12l-3-3M19 15H7l3 3"/>`),
+  garrison: wrap(`<path d="M4 20V9l8-5 8 5v11z"/><rect x="10" y="13" width="4" height="7" fill="currentColor"/>`),
+  menu: wrap(`<path d="M4 7h16M4 12h16M4 17h16"/>`),
+  pause: wrap(`<path d="M8 5v14M16 5v14"/>`),
+  clock: wrap(`<circle cx="12" cy="12" r="8"/><path d="M12 7v5l3 2"/>`),
+  pop: wrap(`<circle cx="12" cy="8" r="3.5" fill="currentColor"/><path d="M5 20c0-4 3-6 7-6s7 2 7 6"/>`),
+  city: wrap(`<path d="M3 20V11l4-3 4 3v9M11 20V7l5-3 5 3v13"/><rect x="14" y="13" width="3" height="7" fill="currentColor"/>`),
+  citizen: wrap(`<circle cx="12" cy="6.5" r="3" fill="currentColor"/><path d="M7 21v-6l2-4h6l2 4v6"/>`),
+  scout: wrap(`<path d="M4 17l3-6h8l3-3 2 1-2 4v4"/><path d="M7 17v3M16 17v3"/><circle cx="11" cy="6" r="2.5" fill="currentColor"/>`),
+  alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
+} as const;
+
+export type IconName = keyof typeof ICONS;

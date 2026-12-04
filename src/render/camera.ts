@@ -1,0 +1,105 @@
+import * as THREE from 'three';
+
+/**
+ * Fixed-orientation RTS camera (tilted, north-up), like classic 3D RTS games.
+ * Pan: WASD / arrows / screen-edge / middle-drag. Zoom: wheel.
+ */
+export class RtsCamera {
+  readonly cam: THREE.PerspectiveCamera;
+  target = new THREE.Vector3();
+  private dist = 42;
+  private minDist = 16;
+  private maxDist = 95;
+  private keys = new Set<string>();
+  private mouse = { x: -1, y: -1, inside: false };
+  private drag: { x: number; y: number } | null = null;
+  edgeScroll = true;
+
+  constructor(dom: HTMLElement, private mapSize: number) {
+    this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
+    this.target.set(mapSize / 2, 0, mapSize / 2);
+
+    window.addEventListener('keydown', (e) => {
+      if ((e.target as HTMLElement).tagName === 'INPUT') return;
+      this.keys.add(e.key.toLowerCase());
+    });
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('blur', () => this.keys.clear());
+    dom.addEventListener('mousemove', (e) => {
+      this.mouse.x = e.clientX;
+      this.mouse.y = e.clientY;
+      this.mouse.inside = true;
+      if (this.drag) {
+        const k = this.dist / 700;
+        this.target.x -= (e.clientX - this.drag.x) * k;
+        this.target.z -= (e.clientY - this.drag.y) * k * 1.3;
+        this.drag = { x: e.clientX, y: e.clientY };
+      }
+    });
+    document.addEventListener('mouseleave', () => (this.mouse.inside = false));
+    dom.addEventListener('mousedown', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        this.drag = { x: e.clientX, y: e.clientY };
+      }
+    });
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 1) this.drag = null;
+    });
+    dom.addEventListener(
+      'wheel',
+      (e) => {
+        e.preventDefault();
+        this.dist *= e.deltaY > 0 ? 1.1 : 1 / 1.1;
+        this.dist = Math.max(this.minDist, Math.min(this.maxDist, this.dist));
+      },
+      { passive: false },
+    );
+  }
+
+  resize(w: number, h: number) {
+    this.cam.aspect = w / h;
+    this.cam.updateProjectionMatrix();
+  }
+
+  lookAt(x: number, z: number) {
+    this.target.x = x;
+    this.target.z = z;
+  }
+
+  update(dt: number, groundY: (x: number, z: number) => number) {
+    const speed = this.dist * 1.25 * dt;
+    let dx = 0;
+    let dz = 0;
+    const k = this.keys;
+    if (k.has('arrowleft')) dx -= 1;
+    if (k.has('arrowright')) dx += 1;
+    if (k.has('arrowup')) dz -= 1;
+    if (k.has('arrowdown')) dz += 1;
+    if (this.edgeScroll && this.mouse.inside && !this.drag) {
+      const m = 6;
+      if (this.mouse.x <= m) dx -= 1;
+      if (this.mouse.x >= window.innerWidth - m) dx += 1;
+      if (this.mouse.y <= m) dz -= 1;
+      if (this.mouse.y >= window.innerHeight - m) dz += 1;
+    }
+    this.target.x += dx * speed;
+    this.target.z += dz * speed;
+    this.target.x = Math.max(0, Math.min(this.mapSize, this.target.x));
+    this.target.z = Math.max(4, Math.min(this.mapSize + 6, this.target.z));
+
+    // Ease the target height so the camera glides over hills.
+    const gy = groundY(this.target.x, this.target.z);
+    this.target.y += (gy - this.target.y) * Math.min(1, dt * 4);
+
+    // Pitch flattens a little as you zoom in, for a more cinematic close view.
+    const t = (this.dist - this.minDist) / (this.maxDist - this.minDist);
+    const pitch = THREE.MathUtils.degToRad(46 + t * 14);
+    this.cam.position.set(
+      this.target.x,
+      this.target.y + Math.sin(pitch) * this.dist,
+      this.target.z + Math.cos(pitch) * this.dist,
+    );
+    this.cam.lookAt(this.target);
+  }
+}
