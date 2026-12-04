@@ -16,6 +16,7 @@ import { FromWorker, PlayerSnap, QueueSnap, ToWorker } from './protocol';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './sim/placement';
 import { PLAYER_COLORS } from './data/players';
 import { GameScene } from './render/scene';
+import { WATER_Y } from './render/terrain';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
@@ -234,7 +235,7 @@ function refreshCommands() {
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
   if (units.length && menu === 'build') {
-    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X'];
+    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
       const locked = (d.minAge ?? 0) > (me?.age ?? 0);
@@ -253,6 +254,9 @@ function refreshCommands() {
       { id: 'garrison', key: 'R', icon: 'garrison', title: 'Garrison', desc: 'Enter a building for protection.', enabled: false },
       { id: 'stop', key: 'S', icon: 'stop', title: 'Stop', desc: 'Halt all current orders.', enabled: true },
     );
+    if (units.some((u) => ENTITY_DEFS[u.kind].capacity)) {
+      buttons.push({ id: 'unload', key: 'D', icon: 'unload', title: 'Unload', desc: 'Sail to the shore you click and land everyone aboard. Right-clicking land with a transport does the same.', enabled: true });
+    }
     if (hasCitizen) {
       buttons.push({ id: 'build-menu', key: 'B', icon: 'build', title: 'Build', desc: 'Farms, woodcutter\'s camps, mines and cities. Right-click one of your buildings to work there.', enabled: true });
     }
@@ -297,7 +301,7 @@ function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
-  } else if (id === 'move' || id === 'rally' || id === 'attack') {
+  } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload') {
     armed = id;
     placing = null;
     s_hideGhost();
@@ -490,6 +494,13 @@ function selectNextIdle() {
 }
 let idleCursor = -1;
 
+function orderUnload(x: number, z: number) {
+  for (const t of selectedUnits().filter((u) => ENTITY_DEFS[u.kind].capacity)) {
+    send({ t: 'cmd', cmd: { type: 'unload', transport: t.id, x: Math.round(x * FP), y: Math.round(z * FP) } });
+  }
+  scene!.markers.spawn(x, scene!.groundY(x, z), z, FX.moveQueued);
+}
+
 function isEnemy(owner: number): boolean {
   return owner !== LOCAL && setup.players[owner]?.team !== setup.players[LOCAL].team;
 }
@@ -523,6 +534,21 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     if (!pt) return;
     for (const b of sel) if (ENTITY_DEFS[b.kind].trains) send({ t: 'cmd', cmd: { type: 'rally', building: b.id, x: Math.round(pt.x * FP), y: Math.round(pt.z * FP) } });
     s.markers.spawn(pt.x, s.groundY(pt.x, pt.z), pt.z, FX.rally);
+    return;
+  }
+  // Land units onto one of your transports: board it.
+  const own = pickEntity(cx, cy);
+  if (own && own.owner === LOCAL && ENTITY_DEFS[own.kind].capacity) {
+    const riders = sel.filter((u) => !ENTITY_DEFS[u.kind].building && !ENTITY_DEFS[u.kind].naval).map((u) => u.id);
+    if (riders.length) {
+      send({ t: 'cmd', cmd: { type: 'board', ids: riders, transport: own.id } });
+      s.markers.spawn(own.rx, WATER_Y, own.rz, FX.work);
+      return;
+    }
+  }
+  // Transports right-clicked on land: unload there.
+  if (p && sel.length && sel.every((u) => ENTITY_DEFS[u.kind].capacity) && p.y > WATER_Y + 0.05) {
+    orderUnload(p.x, p.z);
     return;
   }
   // Enemy under the cursor: attack it.
@@ -575,6 +601,12 @@ function setupInput() {
         }
         return;
       }
+      if (armed === 'unload') {
+        const p = s.pickGround(e.clientX, e.clientY);
+        if (p) orderUnload(p.x, p.z);
+        disarm();
+        return;
+      }
       if (armed === 'attack') {
         const p = s.pickGround(e.clientX, e.clientY);
         const target = pickEntity(e.clientX, e.clientY);
@@ -622,7 +654,7 @@ function setupInput() {
       const hits: RenderEnt[] = [];
       for (const ent of s.entities.ents.values()) {
         if (ent.owner !== LOCAL) continue;
-        const p = s.toScreen(ent.rx, s.groundY(ent.rx, ent.rz) + 0.4, ent.rz);
+        const p = s.toScreen(ent.rx, (ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz)) + 0.4, ent.rz);
         if (p.visible && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits.push(ent);
       }
       const units = hits.filter((h) => !ENTITY_DEFS[h.kind].building);
@@ -679,7 +711,8 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
   for (const ent of s.entities.ents.values()) {
     if (!ent.seen) continue;
     const big = ENTITY_DEFS[ent.kind].building;
-    const p = s.toScreen(ent.rx, s.groundY(ent.rx, ent.rz) + (big ? 1 : 0.4), ent.rz);
+    const base = ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz);
+    const p = s.toScreen(ent.rx, base + (big ? 1 : 0.4), ent.rz);
     if (!p.visible) continue;
     const d = Math.hypot(p.x - cx, p.y - cy);
     const r = big ? 60 : 18;
@@ -745,4 +778,4 @@ if (devStart) {
 }
 
 // Dev-only handle for debugging in the browser console.
-if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues };
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues, send, me: () => me };

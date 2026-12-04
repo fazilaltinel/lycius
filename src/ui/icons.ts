@@ -45,6 +45,10 @@ export const ICONS = {
   age: wrap(`<path d="M4 20h16"/><path d="M6 20V9M10 20V9M14 20V9M18 20V9"/><path d="M3 9l9-6 9 6z" fill="currentColor"/>`),
   tank: wrap(`<path d="M3 15h18l-2 4H5z" fill="currentColor"/><path d="M6 15v-4h9v4"/><path d="M15 12h7"/>`),
   factory: wrap(`<path d="M2 21h20"/><path d="M3 21V11l5 3V11l5 3V11l5 3v7"/><path d="M18 14V4h3v17" fill="currentColor"/>`),
+  ship: wrap(`<path d="M3 16h18l-3 4H6z" fill="currentColor"/><path d="M11 4v12M11 5l7 8h-7"/>`),
+  transport: wrap(`<path d="M3 15h18l-3 5H6z" fill="currentColor"/><rect x="7" y="9" width="4" height="4"/><rect x="13" y="9" width="4" height="4"/>`),
+  dock: wrap(`<path d="M2 19c3 0 3-1.5 5-1.5S10 19 12 19s3-1.5 5-1.5 3 1.5 5 1.5"/><path d="M4 15V9l5-4 5 4v6"/><path d="M14 13h7"/>`),
+  unload: wrap(`<path d="M3 13h18l-3 5H6z" fill="currentColor"/><path d="M12 3v7M9 7l3 3 3-3"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

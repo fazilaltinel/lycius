@@ -52,9 +52,9 @@ const BUILD_ORDER: [EntityKind, number][] = [
 ];
 
 /** Army mix by line (percent), before counters. */
-const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8, armor: 0 };
+const BASE_MIX: Record<UnitLine, number> = { heavy: 38, ranged: 30, cavalry: 24, siege: 8, armor: 0, naval: 0 };
 
-type Mode = 'build-up' | 'attack' | 'defend';
+type Mode = 'build-up' | 'attack' | 'defend' | 'load' | 'sail';
 
 export class AiPlayer {
   private profile: DifficultyProfile;
@@ -98,6 +98,8 @@ export class AiPlayer {
       citizens: [] as number[],
       army: [] as number[],
       scouts: [] as number[],
+      fleet: [] as number[],
+      transports: [] as number[],
       enemyUnits: [] as number[],
       enemyBuildings: [] as number[],
     };
@@ -112,6 +114,8 @@ export class AiPlayer {
           v.buildings.push(i);
           if (e.kind[i] === EntityKind.City && e.built[i]) v.cities.push(i);
         } else if (def.builder) v.citizens.push(i);
+        else if (def.capacity) v.transports.push(i);
+        else if (def.naval) v.fleet.push(i);
         else if (def.attack) v.army.push(i);
         else v.scouts.push(i);
       } else if (w.isEnemy(me, e.owner[i])) {
@@ -259,6 +263,8 @@ export class AiPlayer {
       return true;
     };
 
+    // 0. Rivals across the water: a dock comes first.
+    if (this.needsNavy(v) && !v.buildings.some((b) => e.kind[b] === EntityKind.Dock) && place(EntityKind.Dock)) return;
     // 1. Gather building we ran out of.
     if (this.needGather && place(GATHER_BUILDING[this.needGather])) return;
     // 2. Next item in the build order.
@@ -314,7 +320,7 @@ export class AiPlayer {
     const origins = near ? [near] : v.cities.map((c) => ({ x: e.x[c], y: e.y[c] }));
     // Cities go toward the edge of our land; everything else hugs the center.
     const r0 = kind === EntityKind.City ? 11 : kind === EntityKind.Farm ? 3 : 5;
-    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : 12;
+    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : kind === EntityKind.Dock ? 16 : 12;
     for (let r = r0; r <= r1; r++) {
       for (const o of origins) {
         // Walk the ring in a fixed order (deterministic), stepping 2 tiles.
@@ -403,7 +409,7 @@ export class AiPlayer {
     const e = w.ents;
     if (w.population(this.player) >= w.popCap(this.player)) return;
     const mix = this.mix(v);
-    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0 };
+    const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0, naval: 0 };
     for (const u of v.army) { const l = ENTITY_DEFS[e.kind[u]].line; if (l) have[l]++; }
     const total = v.army.length + 1;
     const msum = mix.heavy + mix.ranged + mix.cavalry + mix.siege + mix.armor;
@@ -414,6 +420,18 @@ export class AiPlayer {
       if (!e.hasRally[b]) issue({ type: 'rally', building: b, x: home.x, y: home.y });
       const q = w.trainQueues.get(b);
       if (q && q.length >= 2) continue;
+      if (e.kind[b] === EntityKind.Dock) {
+        // Transports to carry one wave, then warships to escort it.
+        const wantT = this.needsNavy(v) ? Math.min(6, Math.ceil(this.waveSize() / 10) + 1) : 0;
+        const queuedT = q ? q.filter((k) => k === EntityKind.Transport).length : 0;
+        const ship = this.me.tiers.naval;
+        if (v.transports.length + queuedT < wantT && this.afford(ENTITY_DEFS[EntityKind.Transport].cost)) {
+          issue({ type: 'train', building: b, kind: EntityKind.Transport, count: 1 });
+        } else if (v.fleet.length < Math.max(3, Math.floor(v.army.length / 4)) && (ENTITY_DEFS[ship].minAge ?? 0) <= this.me.age && this.afford(ENTITY_DEFS[ship].cost)) {
+          issue({ type: 'train', building: b, kind: EntityKind.Galley, count: 1 });
+        }
+        continue;
+      }
       // The line this building makes that is furthest below its share.
       let best: EntityKind | null = null, bestGap = -1e9;
       for (const base of def.trains) {
@@ -456,6 +474,7 @@ export class AiPlayer {
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     const w = this.w;
     const e = w.ents;
+    if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
 
     // Defend: enemies inside our borders come first.
@@ -476,7 +495,10 @@ export class AiPlayer {
 
     if (this.mode === 'build-up') {
       if (tick < this.profile.firstAttack * 10 || v.army.length < this.waveSize()) return;
-      if (!this.pickTarget(v)) return;
+      if (!this.pickTarget(v)) {
+        if (this.needsNavy(v)) this.launchInvasion(v, tick, issue);
+        return;
+      }
       this.mode = 'attack';
       this.waveStrength = v.army.length;
       issue({ type: 'attackMove', ids: v.army, x: this.targetX, y: this.targetY });
@@ -484,8 +506,15 @@ export class AiPlayer {
       return;
     }
 
-    // Attacking: retreat when the wave is spent.
-    if (v.army.length * 100 < this.waveStrength * 35) {
+    // Overseas, only the units on the target's island take part.
+    const tRegion = this.regionAt(this.targetX, this.targetY);
+    const homeRegion = this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]] + 3 * FP);
+    if (tRegion !== homeRegion) {
+      v = { ...v, army: v.army.filter((u) => this.regionAt(e.x[u], e.y[u]) === tRegion) };
+      if (!v.army.length) { this.mode = 'build-up'; return; }
+    }
+    // Attacking: retreat when the wave is spent (only possible at home).
+    if (tRegion === homeRegion && v.army.length * 100 < this.waveStrength * 35) {
       const home = this.rallyPoint(v);
       issue({ type: 'move', ids: v.army, x: home.x, y: home.y });
       this.mode = 'build-up';
@@ -495,7 +524,7 @@ export class AiPlayer {
     // A building target is done when it falls; a map point when the army gets there.
     const arrived = v.army.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP) || tick - this.lastOrder > 1200;
     const done = t < 0 ? arrived : !e.alive[t] || !w.isEnemy(this.player, e.owner[t]);
-    if (done && !this.pickTarget(v)) {
+    if (done && !this.pickTarget(v, tRegion)) {
       this.mode = 'build-up';
       return;
     }
@@ -514,6 +543,93 @@ export class AiPlayer {
     }
   }
 
+  private navyNeeded: boolean | null = null;
+  private invasion: { x: number; y: number; units: number[]; started: number } | null = null;
+
+  /** True when no rival can be reached over land (islands). */
+  private needsNavy(v: ReturnType<AiPlayer['view']>): boolean {
+    if (this.navyNeeded === null) {
+      const e = this.w.ents;
+      const c0 = v.cities[0];
+      const home = this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
+      this.navyNeeded = !this.w.map.starts.some((s, p) => this.w.isEnemy(this.player, p) && this.regionAt(s.x * FP, s.y * FP) === home);
+    }
+    return this.navyNeeded;
+  }
+
+  /** Beach in front of the nearest rival city, on the side facing us. */
+  private invasionPoint(v: ReturnType<AiPlayer['view']>): { x: number; y: number } | null {
+    const e = this.w.ents;
+    const c0 = v.cities[0];
+    const foes = this.w.map.starts
+      .map((s, p) => ({ s, p }))
+      .filter(({ p }) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated)
+      .sort((a, b) => this.dist2(c0, a.s.x * FP, a.s.y * FP) - this.dist2(c0, b.s.x * FP, b.s.y * FP));
+    if (!foes.length) return null;
+    const s = foes[0].s;
+    const dx = e.x[c0] - s.x * FP, dy = e.y[c0] - s.y * FP;
+    const d = Math.max(1, isqrt(dx * dx + dy * dy));
+    return { x: s.x * FP + Math.trunc((dx * 11 * FP) / d), y: s.y * FP + Math.trunc((dy * 11 * FP) / d) };
+  }
+
+  /** Amphibious waves: board, sail, land, then fight on the far shore. */
+  private naval(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void): boolean {
+    const w = this.w;
+    const e = w.ents;
+    if (this.mode === 'load' && this.invasion) {
+      const inv = this.invasion;
+      const aboard = inv.units.filter((u) => e.alive[u] && e.hidden[u]).length;
+      const alive = inv.units.filter((u) => e.alive[u]).length;
+      if (!v.transports.length) { this.mode = 'build-up'; this.invasion = null; return true; }
+      if (aboard >= alive || tick - inv.started > 900) {
+        for (const t of v.transports) if (w.cargo.get(t)?.length) issue({ type: 'unload', transport: t, x: inv.x, y: inv.y });
+        if (v.fleet.length) issue({ type: 'attackMove', ids: v.fleet, x: inv.x, y: inv.y });
+        this.mode = 'sail';
+        this.lastOrder = tick;
+      }
+      return true;
+    }
+    if (this.mode === 'sail' && this.invasion) {
+      const loaded = v.transports.some((t) => w.cargo.get(t)?.length);
+      if (loaded && tick - this.lastOrder < 1500) return true;
+      // Landed (or lost at sea): fight from where the army stands.
+      const landed = this.invasion.units.filter((u) => e.alive[u] && !e.hidden[u]);
+      this.invasion = null;
+      if (!landed.length) { this.mode = 'build-up'; return true; }
+      const region = this.regionAt(e.x[landed[0]], e.y[landed[0]]);
+      if (!this.pickTarget(v, region)) { this.mode = 'build-up'; return true; }
+      this.mode = 'attack';
+      this.waveStrength = landed.length;
+      issue({ type: 'attackMove', ids: landed, x: this.targetX, y: this.targetY });
+      this.lastOrder = tick;
+      return true;
+    }
+    return false;
+  }
+
+  /** Start an amphibious wave if we have the boats. */
+  private launchInvasion(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void): boolean {
+    const e = this.w.ents;
+    const idleT = v.transports.filter((t) => !e.moving[t] && !this.w.cargo.get(t)?.length);
+    if (!idleT.length) return false;
+    const point = this.invasionPoint(v);
+    if (!point) return false;
+    const cap = ENTITY_DEFS[EntityKind.Transport].capacity!;
+    const units = v.army.filter((u) => !e.hidden[u]).slice(0, idleT.length * cap);
+    // Bring the boats to the beach by the army first (an empty "unload" just sails there).
+    const muster = this.rallyPoint(v);
+    idleT.forEach((t, i) => {
+      const chunk = units.slice(i * cap, (i + 1) * cap);
+      if (!chunk.length) return;
+      issue({ type: 'unload', transport: t, x: muster.x, y: muster.y });
+      issue({ type: 'board', ids: chunk, transport: t });
+    });
+    this.invasion = { ...point, units, started: tick };
+    this.mode = 'load';
+    this.lastOrder = tick;
+    return true;
+  }
+
   private homeSide(u: number, v: ReturnType<AiPlayer['view']>): boolean {
     const e = this.w.ents;
     return v.cities.some((c) => this.dist2(u, e.x[c], e.y[c]) < 25 * 25 * FP * FP);
@@ -525,10 +641,10 @@ export class AiPlayer {
   }
 
   /** Nearest reachable known enemy city, else any known enemy building, else a rival start. */
-  private pickTarget(v: ReturnType<AiPlayer['view']>): boolean {
+  private pickTarget(v: ReturnType<AiPlayer['view']>, from?: number): boolean {
     const e = this.w.ents;
     const c0 = v.cities[0];
-    const home = this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
+    const home = from ?? this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
     let best = -1, bd = Infinity;
     for (const pass of [true, false]) {
       for (const b of v.enemyBuildings) {

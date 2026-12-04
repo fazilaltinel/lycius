@@ -12,7 +12,11 @@ export type Command =
   | { type: 'rally'; building: number; x: number; y: number }
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'attackMove'; ids: number[]; x: number; y: number }
-  | { type: 'surrender' };
+  | { type: 'surrender' }
+  /** Land units walk to a transport and board it. */
+  | { type: 'board'; ids: number[]; transport: number }
+  /** A transport sails to the nearest shore by (x, y) and lands its cargo. */
+  | { type: 'unload'; transport: number; x: number; y: number };
 
 export interface StampedCommand {
   tick: number;

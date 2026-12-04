@@ -48,13 +48,23 @@ export const enum EntityKind {
   BattleTank = 46,
   Factory = 47,
   OilWell = 48,
+  // Navy
+  Dock = 49,
+  Transport = 50,
+  Galley = 51,
+  WarGalley = 52,
+  Galleon = 53,
+  Frigate = 54,
+  Ironclad = 55,
+  Destroyer = 56,
+  Cruiser = 57,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
-export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege' | 'armor';
+export type UnitLine = 'heavy' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval';
 
 /** Combat classes for the counter table. */
-export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'citizen' | 'building';
+export type ArmorClass = 'infantry' | 'ranged' | 'cavalry' | 'siege' | 'armor' | 'naval' | 'citizen' | 'building';
 
 export interface AttackDef {
   /** Base damage per hit. */
@@ -74,12 +84,13 @@ export interface AttackDef {
  * Missing entries are 100%.
  */
 export const COUNTERS: Record<string, Partial<Record<ArmorClass, number>>> = {
-  infantry: { cavalry: 250, siege: 150, building: 50, armor: 30 },
-  ranged: { infantry: 150, siege: 60, building: 20, armor: 25 },
-  cavalry: { ranged: 200, siege: 250, citizen: 150, building: 40, armor: 20 },
-  siege: { building: 400, infantry: 40, ranged: 40, cavalry: 40, citizen: 40, armor: 60 },
-  armor: { infantry: 150, ranged: 150, cavalry: 150, citizen: 150, siege: 150, building: 80 },
-  building: { armor: 30 },
+  infantry: { cavalry: 250, siege: 150, building: 50, armor: 30, naval: 40 },
+  ranged: { infantry: 150, siege: 60, building: 20, armor: 25, naval: 50 },
+  cavalry: { ranged: 200, siege: 250, citizen: 150, building: 40, armor: 20, naval: 30 },
+  siege: { building: 400, infantry: 40, ranged: 40, cavalry: 40, citizen: 40, armor: 60, naval: 150 },
+  armor: { infantry: 150, ranged: 150, cavalry: 150, citizen: 150, siege: 150, building: 80, naval: 60 },
+  naval: { building: 150, citizen: 120, siege: 120, infantry: 80, ranged: 80, cavalry: 80, armor: 60 },
+  building: { armor: 30, naval: 60 },
 };
 
 export type Cost = Partial<ResourceBag>;
@@ -94,7 +105,9 @@ export type PlacementRule =
   /** Footprint must cover an ore deposit that has no mine yet. */
   | 'onOre'
   /** Footprint must cover an oil deposit. */
-  | 'onOil';
+  | 'onOil'
+  /** Land at the shore: water must touch the footprint. */
+  | 'coast';
 
 export interface GatherDef {
   resource: ResourceId;
@@ -139,6 +152,10 @@ export interface EntityDef {
   look?: number;
   /** Per-unit damage multipliers (percent) that override the counter table. */
   bonus?: Partial<Record<ArmorClass, number>>;
+  /** Moves on water. */
+  naval?: boolean;
+  /** Land units it can carry (transports). */
+  capacity?: number;
   desc: string;
 }
 
@@ -258,6 +275,24 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     attack: { damage: 20, range: 5, cooldown: 1.2, projectile: 30, missile: 'shot' },
     desc: 'Fast wheeled armor. Shreds infantry; fears anti-tank teams.',
   },
+  // ---------------------------------------------------------------- navy
+  [EntityKind.Dock]: {
+    kind: EntityKind.Dock, name: 'Dock', building: true, footprint: 3, hp: 1100, speed: 0, sight: 7, radius: 0,
+    cost: { timber: 150 }, time: 25, placement: 'coast', armor: 'building',
+    trains: [EntityKind.Transport, EntityKind.Galley],
+    desc: 'Builds ships. Place it on the shore.',
+  },
+  [EntityKind.Transport]: {
+    kind: EntityKind.Transport, name: 'Transport', building: false, footprint: 0, hp: 320, speed: 4.2, sight: 8, radius: 0.7,
+    cost: { timber: 100 }, time: 12, armor: 'naval', naval: true, capacity: 10,
+    desc: 'Carries up to 10 land units across water. Right-click it with units to board; right-click a shore to land them.',
+  },
+  [EntityKind.Galley]: {
+    kind: EntityKind.Galley, line: 'naval', tier: 0, name: 'Galley', building: false, footprint: 0, hp: 300, speed: 3.6, sight: 9, radius: 0.7,
+    cost: { timber: 120, metal: 40 }, time: 15, armor: 'naval', naval: true, minAge: 1,
+    attack: { damage: 14, range: 6, cooldown: 2, projectile: 12, missile: 'arrow' },
+    desc: 'Oared warship. Rules the water and bombards the shore.',
+  },
 };
 Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
 
@@ -312,6 +347,18 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
       { hp: 300, speed: 2.4, attack: gun(120, 12, 3.4, 'shell', 20), cost: { metal: 200, oil: 80 } }],
     [EntityKind.Catapult, EntityKind.RocketArtillery, 'Rocket artillery', 'Truck-mounted rocket salvoes.',
       { hp: 320, speed: 3.4, attack: gun(150, 12, 4, 'shell', 26), cost: { metal: 220, oil: 120 } }],
+    // Navy
+    [EntityKind.Galley, EntityKind.WarGalley, 'War galley', 'Bigger galley with a bronze ram and archers.'],
+    [EntityKind.Galley, EntityKind.Galleon, 'Galleon', 'Ocean-going ship with broadside cannon.',
+      { hp: 520, speed: 3.4, attack: gun(30, 7, 2.6, 'shell', 14), cost: { timber: 180, metal: 80 } }],
+    [EntityKind.Galley, EntityKind.Frigate, 'Frigate', 'Fast three-master with long guns.',
+      { hp: 640, speed: 4, attack: gun(38, 8, 2.4, 'shell', 16), cost: { timber: 200, metal: 110 } }],
+    [EntityKind.Galley, EntityKind.Ironclad, 'Ironclad', 'Steam-driven armored warship.',
+      { hp: 900, speed: 3.6, attack: gun(52, 9, 2.6, 'shell', 20), cost: { timber: 120, metal: 200, oil: 60 } }],
+    [EntityKind.Galley, EntityKind.Destroyer, 'Destroyer', 'Fast escort with quick-firing guns.',
+      { hp: 1100, speed: 4.6, attack: gun(60, 10, 2.0, 'shell', 26), cost: { metal: 240, oil: 120 } }],
+    [EntityKind.Galley, EntityKind.Cruiser, 'Missile cruiser', 'Guided missiles over the horizon.',
+      { hp: 1400, speed: 4.4, attack: gun(80, 12, 2.4, 'shell', 30), cost: { metal: 300, oil: 180 } }],
     // Armor
     [EntityKind.ArmoredCar, EntityKind.Tank, 'Tank', 'Tracked armor with a turret gun.',
       { hp: 680, speed: 3.6, radius: 0.6, attack: gun(40, 6, 2.0, 'shell', 26), cost: { metal: 180, oil: 120 } }],
@@ -351,7 +398,7 @@ function upgradeTiers(BASE_UNITS: Record<number, EntityDef>): Record<number, Ent
 export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,
   EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
-  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell,
+  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell, EntityKind.Dock,
 ];
 
 /** Damage after the counter table, at least 1. */

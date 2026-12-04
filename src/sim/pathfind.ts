@@ -116,6 +116,9 @@ export class Pathfinder {
       goalY = gty * FP + FP / 2;
     }
     if (stx === gtx && sty === gty) return [goalX, goalY];
+    // Different islands / lakes: no route, and no point searching the whole map.
+    const rs = grid.region(stx, sty), rg = grid.region(gtx, gty);
+    if (rs >= 0 && rg >= 0 && rs !== rg) return [];
     if (grid.lineFree(sx, sy, goalX, goalY)) return [goalX, goalY];
 
     const gen = ++this.gen;

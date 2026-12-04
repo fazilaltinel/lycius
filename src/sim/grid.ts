@@ -16,7 +16,7 @@ export class PassGrid {
   /** Number of building footprints of any kind (walkable farms included): used for placement. */
   readonly occupiedCount: Uint8Array;
 
-  constructor(map: MapData) {
+  constructor(map: MapData, readonly mode: 'land' | 'water' = 'land') {
     this.size = map.size;
     const n = map.size * map.size;
     this.terrainBlock = new Uint8Array(n);
@@ -24,7 +24,9 @@ export class PassGrid {
     this.occupiedCount = new Uint8Array(n);
     for (let i = 0; i < n; i++) {
       const t = map.terrain[i] as Terrain;
-      this.terrainBlock[i] = !TERRAIN[t].landPassable || map.forest[i] ? 1 : 0;
+      this.terrainBlock[i] = mode === 'water'
+        ? (TERRAIN[t].navalPassable ? 0 : 1)
+        : (!TERRAIN[t].landPassable || map.forest[i] ? 1 : 0);
     }
   }
 

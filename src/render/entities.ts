@@ -6,7 +6,7 @@ import { PLAYER_COLORS } from '../data/players';
 import { MapData } from '../sim/mapgen';
 import { FP } from '../sim/fixed';
 import { SNAP_STRIDE } from '../protocol';
-import { sampleHeight } from './terrain';
+import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
 
 const CAP = 2048;
@@ -369,6 +369,81 @@ function oilWellModel(parent: THREE.Object3D) {
   return model(n, [new THREE.CylinderGeometry(0.33, 0.33, 0.08, 14).translate(0.45, 0.6, 0.5)], parent);
 }
 
+// ---------------------------------------------------------------- ships
+
+/** Hull with a pointed bow (bow faces -z, like every unit model). */
+function hull(len: number, w: number, h: number, color: string, y = 0): THREE.BufferGeometry[] {
+  return [
+    part(new THREE.BoxGeometry(w, h, len * 0.78).translate(0, y + h / 2, len * 0.11), color),
+    part(new THREE.ConeGeometry(w * 0.72, len * 0.3, 4).rotateY(Math.PI / 4).scale(1, 1, 1).rotateX(-Math.PI / 2).scale(1, h / (w * 1.44), 1).translate(0, y + h / 2, -len * 0.42), color),
+  ];
+}
+
+function sailShip(parent: THREE.Object3D, look: 'transport' | 'galley' | 'wargalley' | 'galleon' | 'frigate') {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const len = look === 'transport' ? 1.5 : look === 'galley' ? 1.8 : look === 'wargalley' ? 2.1 : look === 'galleon' ? 2.2 : 2.4;
+  const wid = look === 'transport' ? 0.7 : look.endsWith('galley') ? 0.5 : 0.75;
+  n.push(...hull(len, wid, 0.32, '#7a5a3f', -0.12));
+  n.push(part(new THREE.BoxGeometry(wid * 0.9, 0.04, len * 0.7).translate(0, 0.21, 0.1), '#a7865f')); // deck
+  const masts = look === 'frigate' ? [-0.6, 0.1, 0.75] : look === 'galleon' ? [-0.45, 0.45] : [0];
+  for (const z of masts) {
+    const h = look === 'transport' || look.endsWith('galley') ? 1.2 : 1.6;
+    n.push(part(new THREE.CylinderGeometry(0.03, 0.035, h, 5).translate(0, 0.2 + h / 2, z), DARK_WOOD));
+    team.push(new THREE.BoxGeometry(wid * 1.25, h * 0.45, 0.02).translate(0, 0.2 + h * 0.62, z + 0.04));
+  }
+  if (look.endsWith('galley')) {
+    for (let i = 0; i < 6; i++) for (const sd of [-1, 1]) {
+      n.push(part(new THREE.BoxGeometry(0.5, 0.02, 0.04).rotateZ(sd * 0.35).translate(sd * (wid / 2 + 0.2), 0.02, -0.55 + i * 0.22), WOOD));
+    }
+    if (look === 'wargalley') n.push(part(new THREE.ConeGeometry(0.06, 0.35, 6).rotateX(-Math.PI / 2).translate(0, -0.02, -len * 0.62), BRONZE));
+  }
+  if (look === 'galleon' || look === 'frigate') {
+    n.push(part(new THREE.BoxGeometry(wid + 0.02, 0.06, len * 0.6).translate(0, 0.08, 0.1), '#2b2622')); // gun deck stripe
+    n.push(part(new THREE.BoxGeometry(wid * 0.9, 0.3, 0.45).translate(0, 0.36, len * 0.36), '#7a5a3f')); // stern castle
+  }
+  if (look === 'transport') n.push(part(new THREE.BoxGeometry(0.4, 0.2, 0.4).translate(0, 0.32, 0.35), '#9b7a58')); // cargo
+  return model(n, team, parent);
+}
+
+function steelShip(parent: THREE.Object3D, look: 'ironclad' | 'destroyer' | 'cruiser') {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const len = look === 'ironclad' ? 2.3 : look === 'destroyer' ? 2.6 : 3.0;
+  const wid = look === 'ironclad' ? 0.75 : 0.62;
+  const hullC = look === 'ironclad' ? '#3a3d40' : '#7d848b';
+  n.push(...hull(len, wid, 0.34, hullC, -0.12));
+  n.push(part(new THREE.BoxGeometry(wid * 0.92, 0.03, len * 0.7).translate(0, 0.23, 0.1), look === 'ironclad' ? '#4a4d50' : '#8d949b'));
+  if (look === 'ironclad') {
+    n.push(part(new THREE.CylinderGeometry(0.22, 0.25, 0.22, 10).translate(0, 0.35, -0.3), '#2f3235'));
+    n.push(part(new THREE.CylinderGeometry(0.045, 0.045, 0.6, 6).rotateX(Math.PI / 2).translate(0, 0.36, -0.65), '#2a2b2c'));
+    n.push(part(new THREE.CylinderGeometry(0.09, 0.1, 0.55, 8).translate(0, 0.5, 0.3), '#2a2b2c'));
+  } else {
+    n.push(part(new THREE.BoxGeometry(0.4, 0.32, 0.65).translate(0, 0.4, 0.15), '#9aa1a8'));
+    n.push(part(new THREE.BoxGeometry(0.3, 0.2, 0.35).translate(0, 0.66, 0.1), '#9aa1a8'));
+    n.push(part(new THREE.CylinderGeometry(0.02, 0.02, 0.7, 4).translate(0, 0.95, 0.05), '#4a4d50'));
+    n.push(part(new THREE.CylinderGeometry(0.1, 0.12, 0.35, 8).translate(0, 0.45, 0.6), '#5d6369'));
+    for (const z of [-0.8, -0.45]) {
+      n.push(part(new THREE.BoxGeometry(0.22, 0.12, 0.22).translate(0, 0.31, z), '#6a7177'));
+      n.push(part(new THREE.CylinderGeometry(0.025, 0.025, 0.45, 6).rotateX(Math.PI / 2).translate(0, 0.33, z - 0.28), '#3c4044'));
+    }
+    if (look === 'cruiser') for (const x of [-0.18, 0.18]) n.push(part(new THREE.BoxGeometry(0.14, 0.14, 0.45).translate(x, 0.32, 0.95), '#5d6369'));
+  }
+  team.push(new THREE.BoxGeometry(wid + 0.01, 0.06, 0.35).translate(0, 0.15, len * 0.35));
+  return model(n, team, parent);
+}
+
+/** Dock: shore building with a pier; the pier side is rotated toward the water per instance. */
+function dockModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(1.4, 0.7, 1.2).translate(-0.6, 0.35, 0.4), '#8f6c4a'));
+  n.push(part(new THREE.BoxGeometry(1.0, 0.08, 3.0).translate(0.7, 0.12, -0.9), '#a7865f')); // pier, reaching toward -z
+  for (let i = 0; i < 5; i++) for (const x of [0.25, 1.15]) n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 5).translate(x, -0.15, 0.4 - i * 0.65), DARK_WOOD));
+  n.push(part(new THREE.BoxGeometry(0.08, 1.4, 0.08).translate(-1.1, 0.7, -0.6), WOOD)); // crane
+  n.push(part(new THREE.BoxGeometry(0.08, 0.08, 0.9).translate(-1.1, 1.35, -0.95), WOOD));
+  return model(n, [roof(1.55, 0.45, 1.35, -0.6, 0.7, 0.4)], parent);
+}
+
 /** Library: a small colonnaded temple of learning. */
 function libraryModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -494,6 +569,15 @@ export class EntityRenderer {
       [EntityKind.BattleTank]: armorModel(this.group, 2),
       [EntityKind.Factory]: factoryModel(this.group),
       [EntityKind.OilWell]: oilWellModel(this.group),
+      [EntityKind.Dock]: dockModel(this.group),
+      [EntityKind.Transport]: sailShip(this.group, 'transport'),
+      [EntityKind.Galley]: sailShip(this.group, 'galley'),
+      [EntityKind.WarGalley]: sailShip(this.group, 'wargalley'),
+      [EntityKind.Galleon]: sailShip(this.group, 'galleon'),
+      [EntityKind.Frigate]: sailShip(this.group, 'frigate'),
+      [EntityKind.Ironclad]: steelShip(this.group, 'ironclad'),
+      [EntityKind.Destroyer]: steelShip(this.group, 'destroyer'),
+      [EntityKind.Cruiser]: steelShip(this.group, 'cruiser'),
       [EntityKind.Market]: marketModel(this.group),
     };
     // Health bars: camera-facing quads, shown for damaged or selected entities.
@@ -527,6 +611,31 @@ export class EntityRenderer {
     this.group.add(this.bigRings);
   }
 
+  private dockFacings = new Map<number, number>();
+  /** Turn a dock so its pier points at the most water around it. */
+  private dockFacing(e: RenderEnt): number {
+    let a = this.dockFacings.get(e.id);
+    if (a !== undefined) return a;
+    const S = this.map.size;
+    const water = (x: number, z: number) => {
+      const tx = Math.floor(x), tz = Math.floor(z);
+      if (tx < 0 || tz < 0 || tx >= S || tz >= S) return 0;
+      const t = this.map.terrain[tz * S + tx];
+      return t === 0 || t === 1 ? 1 : 0;
+    };
+    // Model pier points to -z (heading 0 = facing +z in atan2 terms → rotate by angle).
+    const dirs: [number, number, number][] = [[0, -1, 0], [1, 0, -Math.PI / 2], [0, 1, Math.PI], [-1, 0, Math.PI / 2]];
+    let best = 0, bw = -1;
+    for (const [dx, dz, ang] of dirs) {
+      let wv = 0;
+      for (let k = 2; k <= 4; k++) for (let s2 = -1; s2 <= 1; s2++) wv += water(e.rx + dx * k + dz * s2, e.rz + dz * k + dx * s2);
+      if (wv > bw) { bw = wv; best = ang; }
+    }
+    a = best;
+    this.dockFacings.set(e.id, a);
+    return a;
+  }
+
   private updateBars(camera: THREE.Camera) {
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
@@ -543,7 +652,7 @@ export class EntityRenderer {
       const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
       const h = def.building ? 0.13 : 0.09;
       const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 1.1;
-      const y = sampleHeight(this.map, e.rx, e.rz) + above;
+      const y = (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(e.rx, y, e.rz);
       m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
       this.barBg.setMatrixAt(n, m);
@@ -622,10 +731,20 @@ export class EntityRenderer {
           sampleHeight(this.map, e.rx - h, e.rz + h), sampleHeight(this.map, e.rx + h, e.rz + h),
           sampleHeight(this.map, e.rx, e.rz),
         );
-        q.identity();
+        // Shore buildings (docks) stand on their land side, never below the waterline.
+        if (y < WATER_Y + 0.1) y = Math.max(WATER_Y + 0.1, sampleHeight(this.map, e.rx, e.rz));
+        if (e.kind === EntityKind.Dock) q.setFromAxisAngle(up, this.dockFacing(e));
+        else q.identity();
         const k = e.build >= 1000 ? 1 : 0.12 + 0.88 * (e.build / 1000);
         mat.compose(v.set(e.rx, y, e.rz), q, scl.set(1, k, 1));
         this.models[e.kind]?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
+      } else if (def.naval) {
+        y = WATER_Y + Math.sin(now / 700 + e.id * 1.7) * 0.04;
+        q.setFromAxisAngle(up, e.heading);
+        const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(now / 900 + e.id) * 0.04);
+        q.multiply(roll);
+        mat.compose(v.set(e.rx, y, e.rz), q, one);
+        this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       } else {
         y = sampleHeight(this.map, e.rx, e.rz);
         // Working citizens bob gently so the economy looks alive.

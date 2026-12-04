@@ -104,6 +104,18 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
     case 'onOre':
       if (!coversOre) return { ok: false, reason: 'Must be built on an ore deposit' };
       break;
+    case 'coast': {
+      let water = 0;
+      for (let ty = y0 - 1; ty <= y1 + 1; ty++) {
+        for (let tx = x0 - 1; tx <= x1 + 1; tx++) {
+          if (tx >= x0 && tx <= x1 && ty >= y0 && ty <= y1) continue;
+          if (tx < 0 || ty < 0 || tx >= m.size || ty >= m.size) continue;
+          if (TERRAIN[m.terrain[ty * m.size + tx] as Terrain].navalPassable) water++;
+        }
+      }
+      if (water < 3) return { ok: false, reason: 'Docks must touch the water' };
+      break;
+    }
     case 'onOil':
       if (!coversOil) return { ok: false, reason: 'Must be built on an oil deposit' };
       break;

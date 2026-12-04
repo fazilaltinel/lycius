@@ -28,7 +28,7 @@ function snapshot() {
   const buf = new Int32Array(e.count * SNAP_STRIDE);
   let n = 0;
   for (let i = 0; i < e.count; i++) {
-    if (!e.alive[i]) continue;
+    if (!e.alive[i] || e.hidden[i]) continue;
     const o = n * SNAP_STRIDE;
     buf[o] = i;
     buf[o + 1] = e.kind[i];
@@ -39,7 +39,7 @@ function snapshot() {
     const def = ENTITY_DEFS[e.kind[i]];
     buf[o + 6] = e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
     buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3);
-    buf[o + 8] = def.building ? e.workers[i] : e.attacking[i] ? e.attackTarget[i] : e.target[i];
+    buf[o + 8] = def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }
   let fog: Uint8Array | undefined;

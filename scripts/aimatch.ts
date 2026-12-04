@@ -8,7 +8,7 @@ const minutes = Number(process.argv[3] ?? 20);
 const diff = (process.argv[4] ?? 'hard') as Difficulty;
 const players = Number(process.argv[5] ?? 2);
 const w = new World({
-  seed, mapSize: 'medium', mapType: 'continental', startResources: 'deathmatch',
+  seed, mapSize: 'medium', mapType: (process.argv[6] ?? 'continental') as any, startResources: 'deathmatch',
   players: Array.from({ length: players }, (_, i) => ({ nation: 'aurelia', color: i, team: i, ai: true, difficulty: diff })),
 });
 const t0 = performance.now();
