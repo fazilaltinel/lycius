@@ -8,7 +8,7 @@ import '@fontsource/cinzel/600.css';
 import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
-import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind } from './data/entities';
+import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, WONDERS } from './data/entities';
 import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
 import { AGES } from './data/ages';
 import { RESOURCE_LABEL, ResourceId } from './data/resources';
@@ -18,7 +18,7 @@ import { PLAYER_COLORS } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
 import { FP } from './sim/fixed';
-import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
+import { DOOMSDAY_LIMIT, GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
@@ -62,7 +62,8 @@ const reveal = params.get('reveal') === '1';
 const groups = new Map<number, number[]>();
 let lastGroupKey = { n: -1, t: 0 };
 /** Command card page for citizens. */
-let menu: 'root' | 'build' = 'root';
+let menu: 'root' | 'build' | 'special' = 'root';
+let doomsday = 0;
 /** Building being placed, if any. */
 let placing: EntityKind | null = null;
 let queues: QueueSnap[] = [];
@@ -110,7 +111,11 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       lastBuild.set(e.id, e.build);
     }
     refreshCommands();
-    hud.setClock(m.tick / TICK_HZ);
+    hud.setClock(m.tick / TICK_HZ, setup.timeLimit ?? 0);
+    hud.setScore(me.score);
+    doomsday = m.doomsday;
+    const anySilo = [...scene.entities.ents.values()].some((e) => e.kind === EntityKind.MissileSilo && e.seen);
+    hud.setDoomsday(m.doomsday, DOOMSDAY_LIMIT, anySilo || m.doomsday > 0);
   }
 }
 
@@ -166,7 +171,7 @@ function handleEvent(ev: SimEvent) {
     case 'defeat': {
       if (ev.owner === LOCAL && !gameOver) {
         // Out of the game: show the summary, but let the AIs play on if they want to watch.
-        showEndScreen(uiRoot, false, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {
+        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {
           scene!.fog.enabled = false;
           minimap!.setFog(null);
         });
@@ -179,9 +184,30 @@ function handleEvent(ev: SimEvent) {
       if (gameOver) break;
       gameOver = true;
       const won = ev.team === setup.players[LOCAL].team;
-      if (won || !lastPlayers[LOCAL]?.defeated) showEndScreen(uiRoot, won, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
+      const result = won ? (ev.reason === 'score' ? 'score-win' : 'win') : (ev.reason === 'score' ? 'score-loss' : 'loss');
+      if (won || !lastPlayers[LOCAL]?.defeated) showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
       break;
     }
+    case 'launch': {
+      s.effects.launch(ev.x / FP, ev.y / FP, ev.tx / FP, ev.ty / FP, ev.ticks, 1000 / TICK_HZ);
+      // Everyone hears a launch.
+      hud!.feed(ev.owner === LOCAL ? 'Missile away' : 'Nuclear launch detected', 'danger', () => s.camera.lookAt(ev.tx / FP, ev.ty / FP + 4));
+      break;
+    }
+    case 'nuke':
+      s.effects.nuke(ev.x / FP, ev.y / FP);
+      break;
+    case 'wonder': {
+      const d = ENTITY_DEFS[ev.kind];
+      hud!.feed(ev.owner === LOCAL ? `${d.name} completed` : `A rival has completed the ${d.name}`, ev.owner === LOCAL ? 'info' : 'warn', () => s.camera.lookAt(ev.x / FP, ev.y / FP + 4));
+      break;
+    }
+    case 'armageddon':
+      if (!gameOver) {
+        gameOver = true;
+        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
+      }
+      break;
     case 'attrition':
       if (ev.owner === LOCAL) alertOnce('attrition', 20000, 'Attrition: your units are losing health in enemy territory', 'warn', ev.x / FP, ev.y / FP);
       break;
@@ -234,7 +260,23 @@ function refreshCommands() {
   const buttons: CommandButton[] = [];
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
-  if (units.length && menu === 'build') {
+  if (units.length && menu === 'special') {
+    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F'];
+    WONDERS.forEach((k, i) => {
+      const d = ENTITY_DEFS[k];
+      const locked = (d.minAge ?? 0) > (me?.age ?? 0);
+      const taken = [...scene!.entities.ents.values()].some((e) => e.kind === k);
+      buttons.push({
+        id: `place:${k}`, key: keys[i], icon: 'wonder', title: d.name,
+        desc: taken ? `Already standing somewhere in the world. ${d.desc}` : locked ? `Requires the ${AGES[d.minAge!].name}. Wonder: ${d.desc}` : `Wonder: ${d.desc} One per world; worth 500 score.`,
+        enabled: !locked && !taken, cost: d.cost, time: d.time,
+      });
+    });
+    const silo = ENTITY_DEFS[EntityKind.MissileSilo];
+    const siloLocked = (silo.minAge ?? 0) > (me?.age ?? 0);
+    buttons.push({ id: `place:${EntityKind.MissileSilo}`, key: 'G', icon: 'silo', title: silo.name, desc: siloLocked ? `Requires the ${AGES[silo.minAge!].name}. ${silo.desc}` : silo.desc, enabled: !siloLocked, cost: silo.cost, time: silo.time });
+    buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to the build menu.', enabled: true });
+  } else if (units.length && menu === 'build') {
     const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
@@ -245,6 +287,7 @@ function refreshCommands() {
         enabled: !locked, cost: d.cost, time: d.time,
       });
     });
+    buttons.push({ id: 'special-menu', key: 'T', icon: 'wonder', title: 'Wonders and silo', desc: 'Wonders (one of each per world) and the missile silo.', enabled: true });
     buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
   } else if (units.length) {
     buttons.push(
@@ -286,6 +329,9 @@ function refreshCommands() {
       });
       buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
     }
+    if (b.build >= 1000 && b.kind === EntityKind.MissileSilo) {
+      buttons.push({ id: 'launch', key: 'W', icon: 'nuke', title: 'Launch', desc: `Fire a stored missile at the point you click. Moves the doomsday clock to ${doomsday + 1} of ${DOOMSDAY_LIMIT}; at ${DOOMSDAY_LIMIT} the world ends and everyone loses.`, enabled: b.aux > 0, badge: b.aux || undefined });
+    }
     if (b.build >= 1000 && b.kind === EntityKind.Library && me) {
       if (me.age < AGES.length - 1) buttons.push(techButton(TECH_BASE + me.age + 1, 'Q'));
       LIBRARY_LINES.forEach((line, i) => {
@@ -301,7 +347,7 @@ function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
-  } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload') {
+  } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload' || id === 'launch') {
     armed = id;
     placing = null;
     s_hideGhost();
@@ -310,8 +356,11 @@ function runCommand(id: string, shift = false) {
   } else if (id === 'build-menu') {
     menu = 'build';
     refreshCommands();
+  } else if (id === 'special-menu') {
+    menu = 'special';
+    refreshCommands();
   } else if (id === 'back') {
-    menu = 'root';
+    menu = menu === 'special' ? 'build' : 'root';
     cancelPlacing();
   } else if (id.startsWith('place:')) {
     const kind = Number(id.slice(6)) as EntityKind;
@@ -599,6 +648,16 @@ function setupInput() {
           disarm();
           rightClick(e.clientX, e.clientY, false);
         }
+        return;
+      }
+      if (armed === 'launch') {
+        const p = s.pickGround(e.clientX, e.clientY);
+        const silo = selectedEnts().find((x) => x.kind === EntityKind.MissileSilo && x.owner === LOCAL);
+        if (p && silo) {
+          send({ t: 'cmd', cmd: { type: 'launch', silo: silo.id, x: Math.round(p.x * FP), y: Math.round(p.z * FP) } });
+          s.markers.spawn(p.x, s.groundY(p.x, p.z), p.z, FX.attack);
+        }
+        disarm();
         return;
       }
       if (armed === 'unload') {

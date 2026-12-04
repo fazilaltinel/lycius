@@ -526,6 +526,96 @@ function airbaseModel(parent: THREE.Object3D) {
   return model(n, [new THREE.BoxGeometry(0.42, 0.04, 0.42).translate(-1.15, 1.13, 0.55), new THREE.BoxGeometry(1.32, 0.06, 0.2).translate(-0.6, 0.56, -0.6)], parent);
 }
 
+// ---------------------------------------------------------------- wonders & silo
+
+const SANDSTONE = '#d8c08a', MARBLE = '#ece3cf', LACQUER = '#9c3a2c', GOLD = '#c8a36a', COPPER = '#6fa89a';
+
+function wonderModel(parent: THREE.Object3D, kind: EntityKind) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const base = (c: string) => n.push(part(new THREE.BoxGeometry(3.8, 0.15, 3.8).translate(0, 0.075, 0), c));
+  switch (kind) {
+    case EntityKind.Pyramids:
+      base(SANDSTONE);
+      n.push(part(new THREE.ConeGeometry(2.3, 2.6, 4).rotateY(Math.PI / 4).translate(-0.3, 1.45, -0.3), SANDSTONE));
+      n.push(part(new THREE.ConeGeometry(0.9, 1.0, 4).rotateY(Math.PI / 4).translate(1.25, 0.65, 1.25), '#cdb37c'));
+      team.push(new THREE.ConeGeometry(0.28, 0.32, 4).rotateY(Math.PI / 4).translate(-0.3, 2.62, -0.3));
+      break;
+    case EntityKind.Colossus:
+      base('#a7a08e');
+      n.push(part(new THREE.CylinderGeometry(0.9, 1.1, 0.9, 8).translate(0, 0.6, 0), '#bdb5a0'));
+      n.push(part(new THREE.CylinderGeometry(0.28, 0.35, 1.6, 8).translate(0, 1.85, 0), COPPER)); // body
+      for (const x of [-0.15, 0.15]) n.push(part(new THREE.CylinderGeometry(0.1, 0.12, 0.9, 6).translate(x, 1.3, 0), COPPER));
+      n.push(part(new THREE.SphereGeometry(0.22, 10, 8).translate(0, 2.85, 0), COPPER));
+      n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 1.0, 6).rotateZ(-0.3).translate(0.45, 3.1, 0), COPPER)); // raised arm
+      team.push(new THREE.ConeGeometry(0.12, 0.3, 8).translate(0.6, 3.7, 0)); // torch flame
+      break;
+    case EntityKind.GreatLibrary:
+      base(MARBLE);
+      n.push(part(new THREE.BoxGeometry(3.2, 0.3, 2.6).translate(0, 0.3, 0), MARBLE));
+      n.push(part(new THREE.BoxGeometry(2.4, 1.4, 1.8).translate(0, 1.15, -0.2), '#e4d3b2'));
+      for (let i = 0; i < 8; i++) n.push(part(new THREE.CylinderGeometry(0.09, 0.1, 1.4, 8).translate(-1.4 + i * 0.4, 1.15, 0.95), MARBLE));
+      n.push(part(new THREE.CylinderGeometry(0.7, 0.7, 0.3, 16).translate(0, 2.0, -0.2), MARBLE));
+      team.push(new THREE.SphereGeometry(0.7, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 2.15, -0.2));
+      break;
+    case EntityKind.GreatWall:
+      base('#9a917e');
+      for (let i = 0; i < 4; i++) n.push(part(new THREE.BoxGeometry(0.9, 0.9, 0.55).translate(-1.4 + i * 0.95, 0.6, 0.6 - i * 0.4), '#b4ab99'));
+      for (const [x, z] of [[-1.7, 0.85], [1.75, -0.85]]) {
+        n.push(part(new THREE.BoxGeometry(0.75, 1.6, 0.75).translate(x, 0.95, z), '#b4ab99'));
+        team.push(roof(0.9, 0.45, 0.9, x, 1.75, z));
+      }
+      break;
+    case EntityKind.ForbiddenCity:
+      base('#b4ab99');
+      for (let t = 0; t < 3; t++) {
+        const w = 3.0 - t * 0.8;
+        n.push(part(new THREE.BoxGeometry(w * 0.8, 0.55, w * 0.65).translate(0, 0.42 + t * 0.85, 0), LACQUER));
+        team.push(roof(w, 0.35, w * 0.85, 0, 0.7 + t * 0.85, 0));
+      }
+      n.push(part(new THREE.SphereGeometry(0.12, 8, 6).translate(0, 3.0, 0), GOLD));
+      break;
+    case EntityKind.RoyalPalace:
+      base('#cfc4ad');
+      n.push(part(new THREE.BoxGeometry(3.4, 1.1, 1.2).translate(0, 0.7, -0.9), MARBLE));
+      for (const x of [-1.4, 1.4]) n.push(part(new THREE.BoxGeometry(0.7, 1.1, 2.4).translate(x, 0.7, 0.3), MARBLE));
+      n.push(part(new THREE.BoxGeometry(1.0, 1.5, 1.0).translate(0, 0.9, -0.9), MARBLE));
+      team.push(roof(3.5, 0.35, 1.3, 0, 1.25, -0.9));
+      team.push(new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).translate(0, 1.65, -0.9));
+      for (let i = 0; i < 5; i++) n.push(part(new THREE.ConeGeometry(0.15, 0.5, 6).translate(-0.8 + i * 0.4, 0.4, 1.3), '#5e7a46')); // garden
+      break;
+    case EntityKind.LibertyStatue:
+      base('#8a8f86');
+      n.push(part(new THREE.BoxGeometry(1.4, 1.3, 1.4).translate(0, 0.8, 0), '#b4ab99'));
+      n.push(part(new THREE.CylinderGeometry(0.3, 0.45, 1.6, 10).translate(0, 2.25, 0), COPPER));
+      n.push(part(new THREE.SphereGeometry(0.2, 10, 8).translate(0, 3.2, 0), COPPER));
+      n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 0.9, 6).translate(0.32, 3.4, 0), COPPER));
+      for (let i = 0; i < 7; i++) n.push(part(new THREE.ConeGeometry(0.035, 0.18, 4).rotateZ((i - 3) * 0.35).translate(Math.sin((i - 3) * 0.35) * 0.18, 3.42, 0), COPPER)); // crown
+      team.push(new THREE.ConeGeometry(0.11, 0.28, 8).translate(0.32, 3.98, 0));
+      break;
+    case EntityKind.SpaceProgram:
+      base('#5d5a52');
+      n.push(part(new THREE.BoxGeometry(0.4, 3.6, 0.4).translate(-0.6, 1.85, 0), '#c9564a')); // gantry
+      n.push(part(new THREE.CylinderGeometry(0.3, 0.32, 3.0, 12).translate(0.2, 1.65, 0), '#ece3cf'));
+      n.push(part(new THREE.ConeGeometry(0.3, 0.7, 12).translate(0.2, 3.5, 0), '#ece3cf'));
+      for (const a of [0, 2.1, 4.2]) n.push(part(new THREE.BoxGeometry(0.06, 0.6, 0.4).rotateY(a).translate(0.2 + Math.sin(a) * 0.3, 0.45, Math.cos(a) * 0.3), '#3c4044'));
+      n.push(part(new THREE.SphereGeometry(0.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2).rotateX(-1.0).translate(1.3, 0.6, 1.2), '#cfc4ad')); // dish
+      team.push(new THREE.CylinderGeometry(0.31, 0.31, 0.25, 12).translate(0.2, 2.4, 0));
+      break;
+  }
+  return model(n, team, parent);
+}
+
+function siloModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.8, 0.12, 2.8).translate(0, 0.06, 0), '#6d6a64'));
+  n.push(part(new THREE.CylinderGeometry(0.75, 0.75, 0.2, 16).translate(0.4, 0.15, 0.2), '#3c4044'));
+  n.push(part(new THREE.BoxGeometry(0.75, 0.08, 1.5).translate(0.02, 0.26, 0.2), '#c9564a'));
+  n.push(part(new THREE.BoxGeometry(0.9, 0.6, 0.7).translate(-0.85, 0.36, -0.85), '#8d949b'));
+  for (let i = 0; i < 6; i++) n.push(part(new THREE.BoxGeometry(0.04, 0.5, 0.04).translate(-1.35 + i * 0.54, 0.3, 1.35), '#3c4044'));
+  return model(n, [new THREE.BoxGeometry(0.92, 0.06, 0.72).translate(-0.85, 0.69, -0.85)], parent);
+}
+
 /** Library: a small colonnaded temple of learning. */
 function libraryModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -653,6 +743,15 @@ export class EntityRenderer {
       [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.Dock]: dockModel(this.group),
       [EntityKind.Airbase]: airbaseModel(this.group),
+      [EntityKind.MissileSilo]: siloModel(this.group),
+      [EntityKind.Pyramids]: wonderModel(this.group, EntityKind.Pyramids),
+      [EntityKind.Colossus]: wonderModel(this.group, EntityKind.Colossus),
+      [EntityKind.GreatLibrary]: wonderModel(this.group, EntityKind.GreatLibrary),
+      [EntityKind.GreatWall]: wonderModel(this.group, EntityKind.GreatWall),
+      [EntityKind.ForbiddenCity]: wonderModel(this.group, EntityKind.ForbiddenCity),
+      [EntityKind.RoyalPalace]: wonderModel(this.group, EntityKind.RoyalPalace),
+      [EntityKind.LibertyStatue]: wonderModel(this.group, EntityKind.LibertyStatue),
+      [EntityKind.SpaceProgram]: wonderModel(this.group, EntityKind.SpaceProgram),
       [EntityKind.Biplane]: planeModel(this.group, 'biplane'),
       [EntityKind.Fighter]: planeModel(this.group, 'fighter'),
       [EntityKind.JetFighter]: planeModel(this.group, 'jet'),

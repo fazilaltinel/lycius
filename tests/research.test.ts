@@ -61,8 +61,9 @@ describe('research and ages', () => {
     const p = w.players[0];
     expect(p.cityLimit).toBe(3);
     expect(w.territory.owner.filter((o) => o === 0).length).toBeGreaterThan(owned0);
-    expect(p.caps.food).toBe(BASE_CAPS.food + CAP_STEP.food);
-    expect(p.caps.knowledge).toBe(BASE_CAPS.knowledge + CAP_STEP.knowledge);
+    // Aurelian nation bonus: caps +20% on top of Commerce.
+    expect(p.caps.food).toBe(Math.floor(((BASE_CAPS.food + CAP_STEP.food) * p.mods.capPct) / 100));
+    expect(p.caps.knowledge).toBe(Math.floor(((BASE_CAPS.knowledge + CAP_STEP.knowledge) * p.mods.capPct) / 100));
   });
 
   it('unit upgrades convert existing units and new training', () => {

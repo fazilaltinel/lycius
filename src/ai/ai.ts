@@ -1,9 +1,10 @@
-import { canAfford, Cost, ENTITY_DEFS, EntityKind, UnitLine } from '../data/entities';
+import { canAfford, Cost, ENTITY_DEFS, EntityKind, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
 import { Command } from '../sim/commands';
 import { FP, isqrt } from '../sim/fixed';
 import { checkPlacement, snapBuilding } from '../sim/placement';
+import { DOOMSDAY_LIMIT } from '../sim/world';
 import type { Difficulty, World } from '../sim/world';
 
 /**
@@ -280,7 +281,23 @@ export class AiPlayer {
       if (place(kind)) return;
       break;
     }
-    // 3. Expand with a new city.
+    // 3. A wonder when rich (keeps a cushion for the army).
+    if (!building.some((b) => ENTITY_DEFS[e.kind[b]].wonder)) {
+      const owned = v.buildings.filter((b) => ENTITY_DEFS[e.kind[b]].wonder).length;
+      if (owned < 1 + Math.floor(me.age / 2)) {
+        for (const k of WONDERS) {
+          const d = ENTITY_DEFS[k];
+          if ((d.minAge ?? 0) > me.age || w.wonderTaken(k)) continue;
+          const cushion: Cost = {};
+          for (const [r, val] of Object.entries(d.cost)) (cushion as Record<string, number>)[r] = Math.round((val as number) * 1.6);
+          if (this.afford(cushion) && place(k)) return;
+          break;
+        }
+      }
+    }
+    // 4. Nuclear deterrent (hard and tough only).
+    if (this.profile.counters && me.age >= 7 && !v.buildings.some((b) => e.kind[b] === EntityKind.MissileSilo) && place(EntityKind.MissileSilo)) return;
+    // 5. Expand with a new city.
     if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
       place(EntityKind.City);
     }
@@ -322,7 +339,7 @@ export class AiPlayer {
     const origins = near ? [near] : v.cities.map((c) => ({ x: e.x[c], y: e.y[c] }));
     // Cities go toward the edge of our land; everything else hugs the center.
     const r0 = kind === EntityKind.City ? 11 : kind === EntityKind.Farm ? 3 : 5;
-    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : kind === EntityKind.Dock ? 16 : 12;
+    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : kind === EntityKind.Dock || ENTITY_DEFS[kind].wonder ? 16 : 12;
     for (let r = r0; r <= r1; r++) {
       for (const o of origins) {
         // Walk the ring in a fixed order (deterministic), stepping 2 tiles.
@@ -475,12 +492,13 @@ export class AiPlayer {
   private waveSize(): number {
     // Grows with the age but never past ~40% of the population cap.
     const byAge = this.profile.waveBase + this.profile.wavePerAge * this.me.age;
-    return Math.max(this.profile.waveBase, Math.min(byAge, 36, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+    return Math.max(this.profile.waveBase, Math.min(byAge, 28, Math.floor((this.w.popCap(this.player) * 40) / 100)));
   }
 
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     const w = this.w;
     const e = w.ents;
+    this.nuclear(v, tick, issue);
     if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
 
@@ -547,6 +565,30 @@ export class AiPlayer {
       }
       issue({ type: 'attackMove', ids: v.army.filter((u) => !near.includes(u) || !city), x: this.targetX, y: this.targetY });
       this.lastOrder = tick;
+    }
+  }
+
+  private lastLaunch = -1e9;
+
+  /** Build missiles and fire one now and then at the biggest known enemy city, never near midnight. */
+  private nuclear(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    if (!this.profile.counters) return;
+    for (const silo of v.buildings) {
+      if (e.kind[silo] !== EntityKind.MissileSilo || !e.built[silo]) continue;
+      const stored = w.nukes.get(silo) ?? 0;
+      if (!stored && !w.trainQueues.get(silo)?.length && this.afford(ENTITY_DEFS[EntityKind.Nuke].cost)) {
+        issue({ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 });
+      }
+      if (stored && w.doomsday < DOOMSDAY_LIMIT - 2 && tick - this.lastLaunch > 1800) {
+        const cities = v.enemyBuildings.filter((b) => e.kind[b] === EntityKind.City);
+        if (cities.length) {
+          const c = cities[0];
+          issue({ type: 'launch', silo, x: e.x[c], y: e.y[c] });
+          this.lastLaunch = tick;
+        }
+      }
     }
   }
 

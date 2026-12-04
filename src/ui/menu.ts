@@ -1,4 +1,5 @@
 import { NATIONS } from '../data/nations';
+import { NATION_BONUS } from '../data/bonuses';
 import { PLAYER_COLORS } from '../data/players';
 import { StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
@@ -30,6 +31,7 @@ export class MainMenu {
     mapType: 'continental' as MapType,
     mapSize: 'medium' as MapSize,
     startResources: 'deathmatch' as StartResources,
+    timeLimit: 0,
     seed: newSeed(),
   };
 
@@ -98,7 +100,8 @@ export class MainMenu {
       sw.addEventListener('click', () => { s.color = this.nextColor(s.color); this.render(); });
       const name = el('span', 'slot-name', s.ai ? `Computer ${i}` : 'You');
       const nation = select(NATIONS.map((n) => [n.id, n.name]), s.nation, (v) => { s.nation = v; });
-      nation.title = NATIONS.find((n) => n.id === s.nation)?.blurb ?? '';
+      nation.title = `${NATIONS.find((n) => n.id === s.nation)?.name ?? ''}: ${NATION_BONUS[s.nation]?.text ?? ''}`;
+      nation.addEventListener('change', () => this.render());
       const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); });
       const diff = s.ai
         ? select([['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard'], ['tough', 'Tough']], s.difficulty, (v) => { s.difficulty = v as Difficulty; })
@@ -111,6 +114,8 @@ export class MainMenu {
       table.appendChild(row);
     });
     sec.appendChild(table);
+    const yours = NATION_BONUS[this.slots[0]?.nation ?? ''];
+    if (yours) sec.appendChild(el('div', 'nation-note', `<span class="label">Your nation</span> ${yours.text}`));
     if (this.slots.length < 4) {
       const add = el('button', 'btn ghost small', `${ICONS.pop}<span>Add computer player</span>`);
       add.addEventListener('click', () => {
@@ -134,6 +139,7 @@ export class MainMenu {
     row('Map', segmented([['continental', 'Continental'], ['highlands', 'Highlands'], ['coastal', 'Coastal'], ['islands', 'Islands']], this.settings.mapType, (v) => { this.settings.mapType = v as MapType; this.render(); }));
     row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; }));
     row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
+    row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const seedBox = el('div', 'seed');
     const seed = el('input', 'input') as HTMLInputElement;
     seed.value = String(this.settings.seed);
@@ -162,6 +168,7 @@ export class MainMenu {
         mapType: this.settings.mapType,
         mapSize: this.settings.mapSize,
         startResources: this.settings.startResources,
+        timeLimit: this.settings.timeLimit || undefined,
         players,
       });
     });
@@ -195,7 +202,9 @@ export class MainMenu {
       ['Economy', 'Farms, camps and mines never run out, but each resource has a gather cap. Commerce research raises it.'],
       ['Borders', 'Cities claim land. You can only build inside your borders; enemy land wears your army down.'],
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
-      ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them.'],
+      ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them. With a time limit, the highest score wins.'],
+      ['Wonders', 'Each wonder can stand only once in the world. It gives a lasting bonus and 500 score.'],
+      ['Nukes', 'From the Information Age a missile silo fires nuclear missiles. Six launches and the world ends: everyone loses.'],
       ['Camera', 'Arrow keys or screen edges to pan, wheel to zoom, Home for your capital, Space for the selection.'],
       ['Groups', 'Ctrl+1–9 sets a group, 1–9 selects it (twice to jump), "." finds idle citizens.'],
     ];

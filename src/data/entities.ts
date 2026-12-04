@@ -70,6 +70,18 @@ export const enum EntityKind {
   AttackHelicopter = 66,
   AAGun = 67,
   MobileSAM = 68,
+  // Wonders
+  Pyramids = 69,
+  Colossus = 70,
+  GreatLibrary = 71,
+  GreatWall = 72,
+  ForbiddenCity = 73,
+  RoyalPalace = 74,
+  LibertyStatue = 75,
+  SpaceProgram = 76,
+  // Nuclear
+  MissileSilo = 77,
+  Nuke = 78,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
@@ -176,6 +188,8 @@ export interface EntityDef {
   fuel?: number;
   /** Can shoot at aircraft. */
   antiAir?: boolean;
+  /** Wonder: one of a kind per game, worth score and a lasting bonus. */
+  wonder?: boolean;
   desc: string;
 }
 
@@ -348,8 +362,44 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     bonus: { air: 300, infantry: 30, ranged: 30, cavalry: 30, armor: 20, siege: 30, citizen: 30, building: 10, naval: 20 },
     desc: 'Flak gun. Shreds aircraft; nearly useless against the ground.',
   },
+  // ---------------------------------------------------------------- nuclear
+  [EntityKind.MissileSilo]: {
+    kind: EntityKind.MissileSilo, name: 'Missile silo', building: true, footprint: 3, hp: 2500, speed: 0, sight: 6, radius: 0,
+    cost: { metal: 600, oil: 400, wealth: 400 }, time: 60, placement: 'territory', armor: 'building', minAge: 7,
+    trains: [EntityKind.Nuke],
+    desc: 'Builds and launches nuclear missiles. Every launch moves the doomsday clock toward midnight.',
+  },
+  [EntityKind.Nuke]: {
+    kind: EntityKind.Nuke, name: 'Nuclear missile', building: false, footprint: 0, hp: 1, speed: 0, sight: 0, radius: 0,
+    cost: { metal: 800, oil: 800, wealth: 500 }, time: 45, armor: 'siege', minAge: 7,
+    desc: 'Stored in the silo until launched. Destroys everything in a wide blast.',
+  },
+  ...wonders(),
 };
 Object.assign(ENTITY_DEFS, upgradeTiers(ENTITY_DEFS));
+
+/** Eight wonders across the ages. Effects live in src/data/bonuses.ts. */
+function wonders(): Record<number, EntityDef> {
+  const w = (kind: EntityKind, name: string, age: number, cost: Cost, time: number, desc: string): [number, EntityDef] => [kind, {
+    kind, name, building: true, footprint: 4, hp: 4000 + age * 500, speed: 0, sight: 8, radius: 0,
+    cost, time, placement: 'territory', armor: 'building', minAge: age, wonder: true, desc,
+  }];
+  return Object.fromEntries([
+    w(EntityKind.Pyramids, 'Pyramids', 0, { food: 600, timber: 400, metal: 300, wealth: 200 }, 90, '+40 population cap.'),
+    w(EntityKind.Colossus, 'Colossus', 1, { timber: 600, metal: 500, wealth: 300 }, 100, 'All gather caps +20%.'),
+    w(EntityKind.GreatLibrary, 'Great Library', 1, { timber: 700, wealth: 400, knowledge: 400 }, 100, 'Research 25% cheaper.'),
+    w(EntityKind.GreatWall, 'Great Wall', 2, { timber: 800, metal: 700 }, 110, 'Enemies in your land suffer +3% attrition.'),
+    w(EntityKind.ForbiddenCity, 'Forbidden City', 3, { food: 900, timber: 900, wealth: 600 }, 120, '+2 city limit.'),
+    w(EntityKind.RoyalPalace, 'Royal Palace', 4, { timber: 1000, metal: 800, wealth: 800 }, 130, 'Units train 25% faster.'),
+    w(EntityKind.LibertyStatue, 'Liberty Statue', 5, { metal: 1200, wealth: 1000, oil: 400 }, 140, '+60 population cap.'),
+    w(EntityKind.SpaceProgram, 'Space Program', 7, { metal: 2000, wealth: 1500, oil: 1500, knowledge: 1500 }, 160, 'Satellites reveal the entire map.'),
+  ]);
+}
+
+export const WONDERS: EntityKind[] = [
+  EntityKind.Pyramids, EntityKind.Colossus, EntityKind.GreatLibrary, EntityKind.GreatWall,
+  EntityKind.ForbiddenCity, EntityKind.RoyalPalace, EntityKind.LibertyStatue, EntityKind.SpaceProgram,
+];
 
 /**
  * Upgrade tiers, built from each line's base unit: +22% HP and damage per tier,

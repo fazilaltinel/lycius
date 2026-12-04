@@ -54,6 +54,10 @@ export const ICONS = {
   heli: wrap(`<path d="M3 5h18M12 5v4"/><path d="M6 13a6 4 0 0012 0 6 4 0 00-12 0z" fill="currentColor"/><path d="M18 13h4M8 19h8"/>`),
   flak: wrap(`<path d="M4 20h16"/><path d="M8 20v-4h8v4"/><path d="M10 16l6-11M13 16l6-9"/>`),
   airbase: wrap(`<path d="M2 21h20"/><path d="M3 21v-6a6 6 0 0112 0v6"/><path d="M18 21V9h3v12"/>`),
+  trophy: wrap(`<path d="M7 4h10v5a5 5 0 01-10 0z" fill="currentColor"/><path d="M7 6H4a3 3 0 003 4M17 6h3a3 3 0 01-3 4M12 14v4M8 21h8"/>`),
+  wonder: wrap(`<path d="M2 21h20"/><path d="M12 3l8 18H4z" fill="currentColor"/>`),
+  silo: wrap(`<path d="M3 21h18"/><path d="M9 21V9l3-6 3 6v12" fill="currentColor"/><path d="M7 21v-4M17 21v-4"/>`),
+  nuke: wrap(`<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 10L9 4a8 8 0 016 0zM13.7 13l6.3-.5a8 8 0 01-3 5.2zM10.3 13L4 12.5a8 8 0 003 5.2z" fill="currentColor"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

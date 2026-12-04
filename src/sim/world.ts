@@ -1,7 +1,7 @@
 import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE, UnitLine } from '../data/entities';
 import {
   BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, POP_BASE, POP_PER_MILITARY,
-  SCIENCE_BUILD_PCT, techCost, TECHS,
+  SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
@@ -14,6 +14,7 @@ import { Visibility } from './visibility';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './placement';
 import { Territory } from './territory';
 import { AiPlayer } from '../ai/ai';
+import { computeMods, Mods } from '../data/bonuses';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -46,6 +47,8 @@ export interface GameSetup {
   mapSize: MapSize;
   mapType: MapType;
   startResources: StartResources;
+  /** Minutes; 0 or missing = no limit. At the limit the highest-scoring team wins. */
+  timeLimit?: number;
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;
@@ -75,7 +78,14 @@ export interface PlayerState {
   tiers: Record<UnitLine, EntityKind>;
   defeated: boolean;
   stats: PlayerStats;
+  /** Nation and wonder modifiers. */
+  mods: Mods;
 }
+
+/** Launches that end the world. */
+export const DOOMSDAY_LIMIT = 6;
+/** Blast radius of a nuclear strike, tiles. */
+export const NUKE_RADIUS = 6;
 
 export type CappedResource = keyof typeof BASE_CAPS;
 
@@ -101,7 +111,11 @@ export type SimEvent =
   | { t: 'attrition'; owner: number; x: number; y: number }
   | { t: 'tech'; owner: number; tech: number }
   | { t: 'defeat'; owner: number }
-  | { t: 'victory'; team: number };
+  | { t: 'victory'; team: number; reason: 'conquest' | 'score' }
+  | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number }
+  | { t: 'nuke'; owner: number; x: number; y: number }
+  | { t: 'armageddon' }
+  | { t: 'wonder'; owner: number; kind: number; x: number; y: number };
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
@@ -268,8 +282,13 @@ export class World {
   private brains: AiPlayer[] = [];
   /** AI commands issued this tick, applied next tick. */
   private aiPending: StampedCommand[] = [];
-  /** Winning team once the game is decided, else -1. */
+  /** Winning team once the game is decided, else -1 (-2 after armageddon). */
   winnerTeam = -1;
+  /** Missiles stored in each silo. */
+  readonly nukes = new Map<number, number>();
+  private strikes: { owner: number; x: number; y: number; ticks: number }[] = [];
+  /** Nuclear launches so far; at DOOMSDAY_LIMIT the world ends and nobody wins. */
+  doomsday = 0;
   /** Events produced since the last drain (read by the worker). */
   events: SimEvent[] = [];
   // spatial hash (1 tile cells) rebuilt every tick for separation
@@ -313,12 +332,14 @@ export class World {
       caps: { ...BASE_CAPS },
       cityLimit: CITY_LIMIT_START,
       age: 0,
+      mods: computeMods(p.nation, []),
       techs: [],
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
       defeated: false,
       stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
       tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar, naval: EntityKind.Galley, fighter: EntityKind.Biplane, bomber: EntityKind.Bomber, heli: EntityKind.Gunship, antiair: EntityKind.AAGun },
     }));
+    for (const p of this.players) this.applyMods(p.id);
     this.map.starts.forEach((s, pid) => {
       // Even footprint: anchor on a tile corner so the model centers on its footprint.
       const cx = s.x * FP;
@@ -374,7 +395,7 @@ export class World {
     const teams = new Set(this.players.filter((p) => !p.defeated).map((p) => p.setup.team));
     if (teams.size <= 1 && this.players.length > 1) {
       this.winnerTeam = teams.size === 1 ? [...teams][0] : 0;
-      this.events.push({ t: 'victory', team: this.winnerTeam });
+      this.events.push({ t: 'victory', team: this.winnerTeam, reason: 'conquest' });
     }
   }
 
@@ -386,6 +407,10 @@ export class World {
       if (f) { x = f[0] * FP + FP / 2; y = f[1] * FP + FP / 2; }
     }
     const id = this.ents.spawn(kind, owner, x, y);
+    if (def.line && owner >= 0) {
+      const pct = this.players[owner].mods.lineSpeedPct[def.line];
+      if (pct) this.ents.speed[id] = Math.round((def.speed * FP * pct) / (TICK_HZ * 100));
+    }
     if (def.building) {
       const blocks = kind !== EntityKind.Farm;
       this.grid.stampBuilding(x, y, def.footprint, 1, blocks);
@@ -417,7 +442,7 @@ export class World {
       const def = ENTITY_DEFS[e.kind[i]];
       if (!def.border) continue;
       const civic = this.players[e.owner[i]].levels.civic;
-      cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border + civic });
+      cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border + civic + this.players[e.owner[i]].mods.borderBonus });
     }
     this.territory.recompute(cities);
   }
@@ -443,7 +468,7 @@ export class World {
 
   /** Advance one tick. Commands must already be sorted deterministically. */
   step(cmds: StampedCommand[]): void {
-    if (this.winnerTeam >= 0) return;
+    if (this.winnerTeam !== -1) return;
     const ai = this.aiPending;
     this.aiPending = [];
     for (const c of cmds) this.apply(c);
@@ -461,7 +486,9 @@ export class World {
     if (this.tick % ATTRITION_EVERY === 0) this.attritionSystem();
     this.tick++;
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
+    this.strikeSystem();
     if (this.tick % 20 === 0) this.checkElimination();
+    if (this.setup.timeLimit && this.tick === this.setup.timeLimit * 60 * TICK_HZ && this.winnerTeam === -1) this.endOnScore();
     for (const b of this.brains) b.tick(this.tick, (cmd) => this.aiPending.push({ tick: this.tick + 1, player: b.player, cmd }));
   }
 
@@ -603,7 +630,8 @@ export class World {
         const [x, y] = snapBuilding(cmd.kind, cmd.x, cmd.y);
         if (!checkPlacement(this.placement, c.player, cmd.kind, x, y).ok) return;
         if (cmd.kind === EntityKind.City && this.cityCount(c.player) >= this.players[c.player].cityLimit) return;
-        if (!this.pay(c.player, def.cost)) return;
+        if (def.wonder && this.wonderTaken(cmd.kind)) return;
+        if (!this.pay(c.player, this.itemCost(c.player, cmd.kind))) return;
         const b = this.spawnAt(cmd.kind, c.player, x, y, false);
         this.players[c.player].stats.buildingsBuilt++;
         for (const id of ids) { this.orders.delete(id); this.assignTask(id, b); }
@@ -636,7 +664,7 @@ export class World {
         if ((ENTITY_DEFS[kind].minAge ?? 0) > pl.age) return;
         const n = Math.max(1, Math.min(10, cmd.count | 0));
         for (let k = 0; k < n && q.length < 15; k++) {
-          if (!this.pay(c.player, ENTITY_DEFS[kind].cost)) break;
+          if (!this.pay(c.player, this.itemCost(c.player, kind))) break;
           q.push(kind);
         }
         if (q.length) this.trainQueues.set(b, q);
@@ -651,6 +679,12 @@ export class World {
         this.refund(c.player, this.itemCost(c.player, k));
         if (idx === 0) e.trainProgress[b] = 0;
         if (!q.length) this.trainQueues.delete(b);
+        break;
+      }
+      case 'launch': {
+        const b = cmd.silo;
+        if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.kind[b] === EntityKind.MissileSilo && e.built[b])) return;
+        this.launch(b, cmd.x, cmd.y);
         break;
       }
       case 'surrender': {
@@ -1103,6 +1137,10 @@ export class World {
     const def = ENTITY_DEFS[e.kind[b]];
     e.built[b] = 1;
     e.hp[b] = def.hp;
+    if (def.wonder) {
+      this.refreshMods(e.owner[b]);
+      this.events.push({ t: 'wonder', owner: e.owner[b], kind: e.kind[b], x: e.x[b], y: e.y[b] });
+    }
     if (def.border) this.recomputeTerritory();
     if (e.kind[b] === EntityKind.WoodCamp) this.computeCampSpots(b);
     const builders: number[] = [];
@@ -1147,12 +1185,17 @@ export class World {
       const owner = e.owner[b];
       // Units wait while you are at the population cap.
       if (!isTech(kind) && this.population(owner) >= this.popCap(owner)) continue;
-      if (++e.trainProgress[b] < this.itemTime(kind) * TICK_HZ) continue;
+      const need = isTech(kind) ? this.itemTime(kind) * TICK_HZ : Math.ceil((this.itemTime(kind) * TICK_HZ * this.players[owner].mods.trainPct) / 100);
+      if (++e.trainProgress[b] < need) continue;
       e.trainProgress[b] = 0;
       q.shift();
       if (!q.length) this.trainQueues.delete(b);
       if (isTech(kind)) {
         this.applyTech(owner, kind);
+        continue;
+      }
+      if (kind === EntityKind.Nuke) {
+        this.nukes.set(b, (this.nukes.get(b) ?? 0) + 1);
         continue;
       }
       // Exit on the side facing the rally point (south by default).
@@ -1393,6 +1436,102 @@ export class World {
     }
   }
 
+  // ------------------------------------------------------------------ bonuses, wonders, nukes, score
+
+  /** Caps and city limit from research and modifiers. */
+  private applyMods(player: number) {
+    const pl = this.players[player];
+    for (const r of Object.keys(BASE_CAPS) as CappedResource[]) {
+      pl.caps[r] = Math.floor(((BASE_CAPS[r] + CAP_STEP[r] * pl.levels.commerce) * pl.mods.capPct) / 100);
+    }
+    pl.cityLimit = CITY_LIMIT_START + pl.levels.civic + pl.mods.cityBonus;
+  }
+
+  /** Rebuild a player's modifiers after a wonder is finished or lost. */
+  private refreshMods(player: number) {
+    const e = this.ents;
+    const owned: EntityKind[] = [];
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && e.built[i] && ENTITY_DEFS[e.kind[i]].wonder) owned.push(e.kind[i]);
+    const pl = this.players[player];
+    const border = pl.mods.borderBonus;
+    pl.mods = computeMods(pl.setup.nation, owned);
+    this.applyMods(player);
+    if (pl.mods.borderBonus !== border) this.recomputeTerritory();
+  }
+
+  /** Each wonder can stand only once in the world (finished or under construction). */
+  wonderTaken(kind: number): boolean {
+    const e = this.ents;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.kind[i] === kind) return true;
+    return false;
+  }
+
+  private launch(silo: number, x: number, y: number) {
+    const e = this.ents;
+    const n = this.nukes.get(silo) ?? 0;
+    if (!n) return;
+    this.nukes.set(silo, n - 1);
+    const dx = x - e.x[silo], dy = y - e.y[silo];
+    const ticks = 40 + Math.floor(isqrt(dx * dx + dy * dy) / (FP * 3));
+    this.strikes.push({ owner: e.owner[silo], x, y, ticks });
+    this.doomsday++;
+    this.events.push({ t: 'launch', owner: e.owner[silo], x: e.x[silo], y: e.y[silo], tx: x, ty: y, ticks });
+  }
+
+  private strikeSystem(): void {
+    if (!this.strikes.length) return;
+    const keep: typeof this.strikes = [];
+    for (const st of this.strikes) {
+      if (--st.ticks > 0) { keep.push(st); continue; }
+      this.events.push({ t: 'nuke', owner: st.owner, x: st.x, y: st.y });
+      const e = this.ents;
+      const r = NUKE_RADIUS * FP;
+      for (let i = 0; i < e.count; i++) {
+        if (!e.alive[i] || e.hidden[i]) continue;
+        const dx = e.x[i] - st.x, dy = e.y[i] - st.y;
+        if (dx * dx + dy * dy > r * r) continue;
+        const def = ENTITY_DEFS[e.kind[i]];
+        // Units vanish; buildings lose three quarters of their structure (siege damage: cities are razed, not captured).
+        const dmg = def.building ? Math.max(1, Math.floor((def.hp * 75) / 100)) : e.hp[i];
+        this.damage(i, dmg, -1, st.owner, true);
+      }
+    }
+    this.strikes = keep;
+    if (this.doomsday >= DOOMSDAY_LIMIT && !this.strikes.length && this.winnerTeam === -1) {
+      this.winnerTeam = -2;
+      this.events.push({ t: 'armageddon' });
+    }
+  }
+
+  /** Score: what you built, hold, learned and destroyed. */
+  score(player: number): number {
+    const e = this.ents;
+    const p = this.players[player];
+    let units = 0, buildings = 0, wonders = 0, cities = 0;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.owner[i] !== player) continue;
+      const d = ENTITY_DEFS[e.kind[i]];
+      if (!d.building) units++;
+      else if (e.built[i]) {
+        buildings++;
+        if (d.wonder) wonders++;
+        if (e.kind[i] === EntityKind.City) cities++;
+      }
+    }
+    return units * 4 + buildings * 8 + cities * 60 + wonders * 500 + p.age * 150 + p.techs.length * 15 +
+      p.stats.kills * 2 + p.stats.buildingsRazed * 10 + p.stats.citiesCaptured * 120;
+  }
+
+  /** Time is up: the team with the highest total score wins. */
+  private endOnScore() {
+    const totals = new Map<number, number>();
+    for (const p of this.players) if (!p.defeated) totals.set(p.setup.team, (totals.get(p.setup.team) ?? 0) + this.score(p.id));
+    let best = -1, bestScore = -1;
+    for (const [team, sc] of [...totals].sort((a, b) => a[0] - b[0])) if (sc > bestScore) { bestScore = sc; best = team; }
+    this.winnerTeam = best;
+    this.events.push({ t: 'victory', team: best, reason: 'score' });
+  }
+
   // ------------------------------------------------------------------ research
 
   buildNeed(kind: number): number {
@@ -1404,7 +1543,14 @@ export class World {
   }
 
   itemCost(player: number, kind: number): Cost {
-    return isTech(kind) ? techCost(TECHS[kind], this.players[player].levels.science) : ENTITY_DEFS[kind].cost;
+    const m = this.players[player].mods;
+    if (isTech(kind)) return scaleCost(techCost(TECHS[kind], this.players[player].levels.science), m.researchPct);
+    const d = ENTITY_DEFS[kind];
+    let pct = 100;
+    if (kind === EntityKind.City) pct = m.cityCostPct;
+    else if (d.line && m.lineCostPct[d.line]) pct = m.lineCostPct[d.line]!;
+    else if ((d.naval || kind === EntityKind.Dock) && m.lineCostPct.naval) pct = m.lineCostPct.naval;
+    return pct === 100 ? d.cost : scaleCost(d.cost, pct);
   }
 
   population(player: number): number {
@@ -1415,7 +1561,8 @@ export class World {
   }
 
   popCap(player: number): number {
-    return POP_BASE + this.players[player].levels.military * POP_PER_MILITARY;
+    const p = this.players[player];
+    return POP_BASE + p.levels.military * POP_PER_MILITARY + p.mods.popBonus;
   }
 
   /** Research queued anywhere by this player. */
@@ -1451,12 +1598,8 @@ export class World {
     } else if (t.type === 'line') {
       const line = t.line!;
       pl.levels[line] = t.level!;
-      if (line === 'civic') {
-        pl.cityLimit = CITY_LIMIT_START + pl.levels.civic;
-        this.recomputeTerritory();
-      } else if (line === 'commerce') {
-        for (const r of Object.keys(BASE_CAPS) as CappedResource[]) pl.caps[r] = BASE_CAPS[r] + CAP_STEP[r] * pl.levels.commerce;
-      }
+      if (line === 'civic' || line === 'commerce') this.applyMods(player);
+      if (line === 'civic') this.recomputeTerritory();
     } else if (t.type === 'upgrade') {
       pl.tiers[t.unitLine!] = t.to!;
       // Every existing unit of the line upgrades in place, keeping its health share.
@@ -1468,7 +1611,7 @@ export class World {
         if ((from.tier ?? 0) >= (to.tier ?? 0)) continue;
         e.hp[i] = Math.max(1, Math.floor((e.hp[i] * to.hp) / from.hp));
         e.kind[i] = to.kind;
-        e.speed[i] = Math.round((to.speed * FP) / TICK_HZ);
+        e.speed[i] = Math.round((to.speed * FP * (pl.mods.lineSpeedPct[to.line!] ?? 100)) / (TICK_HZ * 100));
         e.radius[i] = Math.round(to.radius * FP);
       }
       for (const q of this.trainQueues.values()) {
@@ -1767,8 +1910,11 @@ export class World {
       const l = this.cargo.get(e.carrier[id]);
       if (l) this.cargo.set(e.carrier[id], l.filter((u) => u !== id));
     }
+    const owner = e.owner[id];
     e.remove(id);
+    this.nukes.delete(id);
     if (load) for (const u of load) if (e.alive[u]) this.kill(u, killer);
+    if (def.wonder) this.refreshMods(owner);
     if (def.border) this.recomputeTerritory();
   }
 
@@ -1779,8 +1925,9 @@ export class World {
       if (!e.alive[id] || e.radius[id] === 0 || e.hidden[id] || ENTITY_DEFS[e.kind[id]].air) continue;
       const o = this.territory.ownerAt(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP));
       if (!this.isEnemy(e.owner[id], o)) continue;
-      const pct = ATTRITION_PCT + this.players[o].levels.civic;
-      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * pct) / 100));
+      const pct = ATTRITION_PCT + this.players[o].levels.civic + this.players[o].mods.attritionDealtBonus;
+      const taken = this.players[e.owner[id]].mods.attritionTakenPct;
+      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * pct * taken) / 10000));
       e.hp[id] -= loss;
       this.events.push({ t: 'attrition', owner: e.owner[id], x: e.x[id], y: e.y[id] });
       if (e.hp[id] <= 0) this.kill(id, o);
@@ -1794,6 +1941,12 @@ export class World {
       if (!e.alive[id] || e.hidden[id]) continue;
       const def = ENTITY_DEFS[e.kind[id]];
       this.vis.reveal(e.owner[id], Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP), def.sight);
+    }
+    // Satellites (Space Program) see everything.
+    for (const p of this.players) {
+      if (!p.mods.revealMap) continue;
+      this.vis.visible[p.id].fill(1);
+      this.vis.explored[p.id].fill(1);
     }
     // Allies share vision.
     const P = this.players.length;
@@ -1821,6 +1974,9 @@ export class World {
       h ^= (v >>> 24) & 0xff; h = Math.imul(h, 0x01000193);
     };
     mix(this.tick);
+    mix(this.doomsday);
+    for (const st of this.strikes) { mix(st.x); mix(st.y); mix(st.ticks); }
+    for (const [b, n] of this.nukes) { mix(b); mix(n); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
     const e = this.ents;
     for (let i = 0; i < e.count; i++) {

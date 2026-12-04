@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
 import { LocalCommandQueue } from './net/commandQueue';
-import { ENTITY_DEFS } from './data/entities';
+import { ENTITY_DEFS, EntityKind } from './data/entities';
 import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
 import { SimEvent, TICK_HZ, World } from './sim/world';
 
@@ -41,7 +41,7 @@ function snapshot() {
       ? Math.floor((e.fuel[i] * 1000) / (def.fuel * TICK_HZ))
       : e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
     buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3) | (e.landed[i] << 4);
-    buf[o + 8] = def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
+    buf[o + 8] = e.kind[i] === EntityKind.MissileSilo ? (w.nukes.get(i) ?? 0) : def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }
   let fog: Uint8Array | undefined;
@@ -77,6 +77,7 @@ function snapshot() {
       territory,
       queues,
       events: pendingEvents,
+      doomsday: w.doomsday,
       tick: w.tick,
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
       ents: buf,
@@ -95,6 +96,7 @@ function snapshot() {
         pop: w.population(p.id),
         defeated: p.defeated,
         stats: { ...p.stats },
+        score: w.score(p.id),
         popCap: w.popCap(p.id),
       })),
     },

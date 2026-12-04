@@ -87,9 +87,11 @@ export class PauseMenu {
 }
 
 /** Victory / defeat summary with per-player stats. */
+export type EndResult = 'win' | 'loss' | 'score-win' | 'score-loss' | 'armageddon';
+
 export function showEndScreen(
   parent: HTMLElement,
-  won: boolean,
+  result: EndResult,
   setup: GameSetup,
   players: PlayerSnap[],
   seconds: number,
@@ -98,11 +100,20 @@ export function showEndScreen(
 ) {
   const root = el('div', 'overlay show end');
   const card = el('div', 'dialog wide');
-  card.appendChild(el('div', `end-title ${won ? 'win' : 'loss'}`, won ? 'Victory' : 'Defeat'));
+  const won = result === 'win' || result === 'score-win';
+  const title = result === 'armageddon' ? 'Armageddon' : won ? 'Victory' : 'Defeat';
+  const sub = {
+    win: 'Every rival city has fallen.',
+    loss: 'Your last city has fallen.',
+    'score-win': 'Time is up, and your score leads.',
+    'score-loss': 'Time is up, and a rival leads on score.',
+    armageddon: 'The doomsday clock struck midnight. Nobody wins.',
+  }[result];
+  card.appendChild(el('div', `end-title ${won ? 'win' : 'loss'}`, title));
   const m = Math.floor(seconds / 60), s = Math.floor(seconds % 60);
-  card.appendChild(el('div', 'end-sub', `${won ? 'Every rival city has fallen.' : 'Your last city has fallen.'} · ${m}:${String(s).padStart(2, '0')}`));
+  card.appendChild(el('div', 'end-sub', `${sub} · ${m}:${String(s).padStart(2, '0')}`));
   const t = el('table', 'stats-table');
-  t.innerHTML = '<thead><tr><th>Player</th><th>Units trained</th><th>Kills</th><th>Losses</th><th>Buildings razed</th><th>Cities captured</th></tr></thead>';
+  t.innerHTML = '<thead><tr><th>Player</th><th>Score</th><th>Units trained</th><th>Kills</th><th>Losses</th><th>Buildings razed</th><th>Cities captured</th></tr></thead>';
   const body = el('tbody');
   players.forEach((p, i) => {
     const ps = setup.players[i];
@@ -110,7 +121,7 @@ export function showEndScreen(
     const nation = NATIONS.find((n) => n.id === ps.nation)?.name ?? '';
     const tr = el('tr', p.defeated ? 'out' : '');
     tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].hex}"></span>${name}<span class="muted"> · ${nation}</span></td>` +
-      `<td>${p.stats.unitsTrained}</td><td>${p.stats.kills}</td><td>${p.stats.unitsLost}</td><td>${p.stats.buildingsRazed}</td><td>${p.stats.citiesCaptured}</td>`;
+      `<td>${p.score.toLocaleString('en-US')}</td><td>${p.stats.unitsTrained}</td><td>${p.stats.kills}</td><td>${p.stats.unitsLost}</td><td>${p.stats.buildingsRazed}</td><td>${p.stats.citiesCaptured}</td>`;
     body.appendChild(tr);
   });
   t.appendChild(body);

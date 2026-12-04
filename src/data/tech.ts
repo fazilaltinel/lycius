@@ -72,7 +72,11 @@ const AGE_COST: Cost[] = [
   { food: 6000, timber: 4500, metal: 3400, wealth: 2600, knowledge: 3400 },
 ];
 
-function scaleCost(base: Cost, k: number): Cost {
+export function scaleCost(base: Cost, pct: number): Cost {
+  return scaleBy(base, pct / 100);
+}
+
+function scaleBy(base: Cost, k: number): Cost {
   const out: Cost = {};
   for (const [r, v] of Object.entries(base)) (out as Record<string, number>)[r] = Math.round(((v as number) * k) / 5) * 5;
   return out;
@@ -98,7 +102,7 @@ function build(): Record<number, TechDef> {
         id, type: 'line', line, level: lvl,
         name: `${LINE_INFO[line].names[lvl - 1]}`,
         desc: `${line[0].toUpperCase() + line.slice(1)} ${lvl}. ${LINE_INFO[line].effect(lvl)}`,
-        cost: scaleCost(base, 1 + (lvl - 1) * 0.8), time: 20 + lvl * 5, age: lvl - 1, at: EntityKind.Library,
+        cost: scaleBy(base, 1 + (lvl - 1) * 0.8), time: 20 + lvl * 5, age: lvl - 1, at: EntityKind.Library,
       };
     }
   });
@@ -110,7 +114,7 @@ function build(): Record<number, TechDef> {
       id: 3000 + def.kind, type: 'upgrade', unitLine: def.line, from: prev.kind, to: def.kind,
       name: `Upgrade to ${def.name}`,
       desc: `Every ${prev.name.toLowerCase()} becomes a ${def.name.toLowerCase()}. ${def.desc}`,
-      cost: scaleCost(def.cost, 4), time: 25 + def.tier * 5, age: def.minAge ?? def.tier, at,
+      cost: scaleBy(def.cost, 4), time: 25 + def.tier * 5, age: def.minAge ?? def.tier, at,
     };
   }
   return t;
@@ -120,7 +124,7 @@ export const TECHS: Record<number, TechDef> = build();
 
 /** Research cost after Science discounts. */
 export function techCost(t: TechDef, scienceLevel: number): Cost {
-  return scaleCost(t.cost, Math.max(0.4, 1 - (SCIENCE_DISCOUNT_PCT * scienceLevel) / 100));
+  return scaleBy(t.cost, Math.max(0.4, 1 - (SCIENCE_DISCOUNT_PCT * scienceLevel) / 100));
 }
 
 export const lineTechId = (line: LibraryLine, level: number) => 2000 + LIBRARY_LINES.indexOf(line) * 10 + level;

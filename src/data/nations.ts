@@ -1,4 +1,4 @@
-// Original nations. Bonuses are filled in at milestone 10; themes guide design.
+// Original nations. Their bonuses live in src/data/bonuses.ts.
 export interface NationDef {
   id: string;
   name: string;
@@ -7,10 +7,10 @@ export interface NationDef {
 }
 
 export const NATIONS: NationDef[] = [
-  { id: 'aurelia', name: 'Aurelian Concord', theme: 'economy', blurb: 'Merchant princes. Higher gather caps and cheaper markets.' },
-  { id: 'ironmark', name: 'Ironmark', theme: 'military', blurb: 'Forge states. Faster unit production and tougher infantry.' },
-  { id: 'solmir', name: 'Solmir Dominion', theme: 'expansion', blurb: 'Settlers of the sun. One extra city and wider borders.' },
-  { id: 'elyria', name: 'Elyrian Republic', theme: 'science', blurb: 'Scholars first. Cheaper research and a free tech each age.' },
-  { id: 'thessara', name: 'Thessaran League', theme: 'naval', blurb: 'Island traders. Cheaper ships and faster fishing.' },
-  { id: 'varka', name: 'Varkan Steppe Host', theme: 'cavalry', blurb: 'Horse lords. Fast cavalry that ignores half of attrition.' },
+  { id: 'aurelia', name: 'Aurelian Concord', theme: 'economy', blurb: 'Merchant princes. Gather caps +20%.' },
+  { id: 'ironmark', name: 'Ironmark', theme: 'military', blurb: 'Forge states. Units train 20% faster; heavy infantry 10% cheaper.' },
+  { id: 'solmir', name: 'Solmir Dominion', theme: 'expansion', blurb: 'Settlers of the sun. +1 city limit, wider borders, cheaper cities.' },
+  { id: 'elyria', name: 'Elyrian Republic', theme: 'science', blurb: 'Scholars first. Research 20% cheaper.' },
+  { id: 'thessara', name: 'Thessaran League', theme: 'naval', blurb: 'Island traders. Ships, transports and docks 25% cheaper.' },
+  { id: 'varka', name: 'Varkan Steppe Host', theme: 'cavalry', blurb: 'Horse lords. Faster cavalry and armor; half attrition.' },
 ];

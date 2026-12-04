@@ -52,6 +52,8 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Dock]: 'dock',
   [EntityKind.Transport]: 'transport',
   [EntityKind.Airbase]: 'airbase',
+  [EntityKind.MissileSilo]: 'silo',
+  [EntityKind.Nuke]: 'nuke',
 };
 
 const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult', armor: 'tank', naval: 'ship', fighter: 'plane', bomber: 'bomber', heli: 'heli', antiair: 'flak' };
@@ -66,6 +68,7 @@ export function iconFor(id: number): IconName {
     return LINE_ICON[t.unitLine!];
   }
   const d = ENTITY_DEFS[id];
+  if (d?.wonder) return 'wonder';
   return KIND_ICON[id] ?? (d?.line ? LINE_ICON[d.line] : 'alert');
 }
 
@@ -90,6 +93,8 @@ export class Hud {
   private ageName: HTMLElement;
   private clock: HTMLElement;
   private popEl: HTMLElement;
+  private scoreEl: HTMLElement;
+  private doomEl: HTMLElement;
   private portrait: HTMLElement;
   private selBody: HTMLElement;
   private cmdGrid: HTMLElement;
@@ -137,13 +142,22 @@ export class Hud {
     this.popEl = el('span', 'num', '0');
     pop.appendChild(this.popEl);
     this.attachTooltip(pop, () => ({ title: 'Population', key: '', desc: 'Units you control. The cap rises with Military research.' }));
+    const score = el('div', 'stat');
+    score.innerHTML = ICONS.trophy;
+    this.scoreEl = el('span', 'num', '0');
+    score.appendChild(this.scoreEl);
+    this.attachTooltip(score, () => ({ title: 'Score', key: '', desc: 'Units, buildings, cities, wonders, ages, research and victories in battle. Decides the game when a time limit runs out.' }));
+    this.doomEl = el('div', 'stat doom');
+    this.doomEl.innerHTML = `${ICONS.nuke}<span class="num"></span>`;
+    this.doomEl.style.display = 'none';
+    this.attachTooltip(this.doomEl, () => ({ title: 'Doomsday clock', key: '', desc: 'Every nuclear launch moves the clock toward midnight. At midnight the world ends and everyone loses.' }));
     const clk = el('div', 'stat');
     clk.innerHTML = ICONS.clock;
     this.clock = el('span', 'num', '00:00');
     clk.appendChild(this.clock);
     const menu = el('button', 'tb-btn', `${ICONS.menu}<span>Menu</span><kbd>F10</kbd>`);
     menu.addEventListener('click', () => this.onMenu());
-    top.append(pop, clk, menu);
+    top.append(this.doomEl, score, pop, clk, menu);
     root.appendChild(top);
 
     // --- bottom HUD
@@ -205,10 +219,25 @@ export class Hud {
     this.ageName.textContent = AGES[age].name;
   }
 
-  setClock(seconds: number) {
-    const m = Math.floor(seconds / 60);
-    const s = Math.floor(seconds % 60);
-    const txt = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  setScore(n: number) {
+    const t = n.toLocaleString('en-US');
+    if (this.scoreEl.textContent !== t) this.scoreEl.textContent = t;
+  }
+
+  setDoomsday(count: number, limit: number, show: boolean) {
+    this.doomEl.style.display = show ? '' : 'none';
+    const t = `${count} / ${limit}`;
+    const num = this.doomEl.querySelector('.num')!;
+    if (num.textContent !== t) num.textContent = t;
+  }
+
+  /** Elapsed time, or time left when there is a limit. */
+  setClock(seconds: number, limitMinutes = 0) {
+    const shown = limitMinutes ? Math.max(0, limitMinutes * 60 - seconds) : seconds;
+    const m = Math.floor(shown / 60);
+    const s = Math.floor(shown % 60);
+    const txt = `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}${limitMinutes ? ' left' : ''}`;
+    this.clock.parentElement!.classList.toggle('capped', !!limitMinutes && shown < 120);
     if (this.clock.textContent !== txt) this.clock.textContent = txt;
   }
 

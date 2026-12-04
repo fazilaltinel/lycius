@@ -41,6 +41,7 @@ export interface PlayerSnap {
   popCap: number;
   defeated: boolean;
   stats: PlayerStats;
+  score: number;
 }
 
 export type FromWorker =
@@ -55,4 +56,6 @@ export type FromWorker =
       queues: QueueSnap[];
       /** Sim events since the previous snapshot. */
       events: SimEvent[];
+      /** Nuclear launches so far (doomsday clock). */
+      doomsday: number;
     };
