@@ -14,3 +14,11 @@ CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/), attribution:
 
 CC0 1.0 (public domain):
   bombard.glb     "Cannon" by Quaternius — https://poly.pizza/m/J15vlPVvKK
+
+Added later:
+CC BY 3.0:
+  drakkar.glb     "Drakkar" by Aimé Tribolet — https://poly.pizza/m/6jiLHSU15wB
+  truck.glb       "M939 Truck" by J-Toastie — https://poly.pizza/m/y8lBpvMlim
+CC0 1.0:
+  transport.glb   "Small Ship" by Quaternius — https://poly.pizza/m/W2vMzztgIi
+  longship.glb    "Viking Boat" by Quaternius — https://poly.pizza/m/J7SCPiNoSy

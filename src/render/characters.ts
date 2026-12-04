@@ -205,6 +205,8 @@ interface Baked {
   frames: number[];
   /** Saddle bone (horse) per pose/frame. */
   back: THREE.Matrix4[][];
+  /** Top of the body above the saddle bone, per pose/frame (where a rider sits). */
+  saddleTop: number[][];
   /** A single posed copy (rawClip bakes): geometry instead of instanced models. */
   raw?: { n: G; t: G; pelvis: THREE.Vector3 };
   durations: number[];
@@ -382,17 +384,17 @@ export class CharacterBank {
       t.setAttribute('position', posAttr); t.setIndex(teamIndex);
       for (const mx of mixers) mx.stopAllAction();
       return {
-        models: [], frames: [1, 1, 1, 1], durations: [1, 1, 1, 1], back: [[boneMat(back)]],
+        models: [], frames: [1, 1, 1, 1], durations: [1, 1, 1, 1], back: [[boneMat(back)]], saddleTop: [[0]],
         hand: [[boneMat(handR)]], head: [[boneMat(head)]], lhand: [[boneMat(handL)]],
         raw: { n: n.toNonIndexed(), t: t.toNonIndexed(), pelvis: new THREE.Vector3().setFromMatrixPosition(boneMat(pelvis)) },
       };
     }
-    const b: Baked = { models: [], frames, durations: [], hand: [], head: [], lhand: [], back: [] };
+    const b: Baked = { models: [], frames, durations: [], hand: [], head: [], lhand: [], back: [], saddleTop: [] };
     rig.clips.forEach((name, pose) => {
       const c = clip(name);
       mixers.forEach((mx, i) => { mx.stopAllAction(); mx.clipAction(c, roots[i]).reset().play(); });
       b.durations[pose] = Math.max(0.3, c.duration);
-      b.models[pose] = []; b.hand[pose] = []; b.head[pose] = []; b.lhand[pose] = []; b.back[pose] = [];
+      b.models[pose] = []; b.hand[pose] = []; b.head[pose] = []; b.lhand[pose] = []; b.back[pose] = []; b.saddleTop[pose] = [];
       for (let f = 0; f < frames[pose]; f++) {
         for (const mx of mixers) mx.setTime((f / frames[pose]) * c.duration);
         const p = sampleFrame();
@@ -408,7 +410,15 @@ export class CharacterBank {
         const m = new InstancedModel(n, t, this.parent, CAP);
         this.all.push(m);
         b.models[pose].push(m);
-        b.back[pose].push(boneMat(back));
+        const bm = boneMat(back);
+        b.back[pose].push(bm);
+        // Highest point of the body around the saddle: the rider sits on the back, not inside it.
+        const sx = bm.elements[12], sz = bm.elements[14];
+        let top = bm.elements[13];
+        for (let i = 0; i < base; i++) {
+          if (Math.abs(p[i * 3] - sx) < 0.07 && Math.abs(p[i * 3 + 2] - sz) < 0.1) top = Math.max(top, p[i * 3 + 1]);
+        }
+        b.saddleTop[pose].push(top);
         b.hand[pose].push(boneMat(handR));
         b.head[pose].push(boneMat(head));
         b.lhand[pose].push(boneMat(handL));
@@ -445,7 +455,8 @@ export class CharacterBank {
         let hand = r.hand[pose][f], head = r.head[pose][f], lhand = r.lhand[pose][f];
         if (seat?.raw) {
           const saddle = new THREE.Vector3().setFromMatrixPosition(r.back[pose][f]);
-          const P = new THREE.Matrix4().makeTranslation(saddle.x - seat.raw.pelvis.x, saddle.y - seat.raw.pelvis.y + 0.03, saddle.z - seat.raw.pelvis.z + 0.02);
+          saddle.y = r.saddleTop[pose][f];
+          const P = new THREE.Matrix4().makeTranslation(saddle.x - seat.raw.pelvis.x, saddle.y - seat.raw.pelvis.y + 0.06, saddle.z - seat.raw.pelvis.z + 0.02);
           n.push(seat.raw.n.clone().applyMatrix4(P));
           t.push(seat.raw.t.clone().applyMatrix4(P));
           t.push(new THREE.BoxGeometry(0.24, 0.02, 0.28).translate(saddle.x, saddle.y + 0.005, saddle.z + 0.02)); // saddle cloth

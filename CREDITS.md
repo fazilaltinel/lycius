@@ -66,10 +66,13 @@ The files and a licence note are in `public/models/zsky/`.
 | "artileria" | Andreev Evgeny | Field gun |
 | "CANON.LONG.FAR.AWAY" | Семён Хазам | Howitzer |
 | "Gun Cannon Turret", "Missile Turret" | Zsky | AA gun, mobile SAM |
+| "Drakkar" | Aimé Tribolet | War galley |
+| "M939 Truck" | J-Toastie | Rocket artillery (with an added rocket rack) |
 
 All licensed CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/); recoloured,
 rotated and rescaled. Links to each model are in `public/models/pp/License.txt`.
-The bombard is Quaternius's "Cannon" (CC0). Cavalry and scouts ride Quaternius's
+The bombard is Quaternius's "Cannon", the galley his "Viking Boat" and the
+transport his "Small Ship" (all CC0). Cavalry and scouts ride Quaternius's
 animated horse with a seated rider baked from the character set.
 
 No assets from 0 A.D. are included. Their art is CC BY-SA 3.0, so using it would

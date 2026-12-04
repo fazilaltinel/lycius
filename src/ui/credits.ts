@@ -8,7 +8,7 @@ const el = (tag: string, cls: string, html = '') => {
 
 const LINES: [string, string][] = [
   ['Low Poly Military Vehicles', 'by <a href="https://poly.pizza/bundle/Low-Poly-Military-Vehicles-lSgBuYh48X" target="_blank" rel="noopener">Zsky</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>. Helicopters and armoured car, recoloured.'],
-  ['Aircraft, ships, artillery', 'CC BY 3.0 models from Poly Pizza: "plane 2" by Jake Blakeley, "Aeroplane" by Gilang Romadhan, "Jet" by jeremy, "Low poly Fighter" by Stephen Graybill, "low poly battleship" by angelo raffaele Catalano, "Simple Battleship" by Thomas de Rivaz, "artileria" by Andreev Evgeny, "CANON.LONG.FAR.AWAY" by Семён Хазам, turrets by Zsky. Recoloured and rescaled.'],
+  ['Aircraft, ships, artillery', 'CC BY 3.0 models from Poly Pizza: "plane 2" by Jake Blakeley, "Aeroplane" by Gilang Romadhan, "Jet" by jeremy, "Low poly Fighter" by Stephen Graybill, "low poly battleship" by angelo raffaele Catalano, "Simple Battleship" by Thomas de Rivaz, "artileria" by Andreev Evgeny, "CANON.LONG.FAR.AWAY" by Семён Хазам, "Drakkar" by Aimé Tribolet, "M939 Truck" by J-Toastie, turrets by Zsky. Recoloured and rescaled.'],
   ['Quaternius', '<a href="https://quaternius.com" target="_blank" rel="noopener">quaternius.com</a>, CC0. Buildings, trees, animals, characters, animations, tanks.'],
   ['Kenney', '<a href="https://kenney.nl" target="_blank" rel="noopener">kenney.nl</a>, CC0. Modern city blocks, ships, siege engines, props.'],
   ['Fonts', 'Inter, Barlow Condensed and Cinzel, SIL Open Font License.'],

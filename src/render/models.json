@@ -227,6 +227,10 @@
   "howitzer",
   "bombard",
   "aagun",
-  "sam"
+  "sam",
+  "transport",
+  "drakkar",
+  "longship",
+  "truck"
  ]
 }

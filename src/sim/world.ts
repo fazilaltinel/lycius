@@ -411,7 +411,7 @@ export class World {
           if (tx > 4 && ty > 4 && tx < this.map.size - 4 && ty < this.map.size - 4 && !this.grid.blocked(tx, ty)) this.spawnAt(EntityKind.City, pid, tx * FP, ty * FP, true);
         }
         const w = this.waterGrid.nearestFree(s.x, s.y);
-        if (w) [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.Destroyer].forEach((k, j) => this.spawnAt(k, pid, (w[0] + j * 2) * FP, w[1] * FP));
+        if (w) [EntityKind.Galleon, EntityKind.Frigate, EntityKind.Galley, EntityKind.WarGalley, EntityKind.Transport, EntityKind.Destroyer].forEach((k, j) => this.spawnAt(k, pid, (w[0] + j * 2) * FP, w[1] * FP));
       }
       for (let k = 0; k < (setup.devUnits ?? 0); k++) {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);

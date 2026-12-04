@@ -73,7 +73,9 @@ function ppTeam(name: string, mat: string, c: THREE.Color): boolean {
   const hsl = { h: 0, s: 0, l: 0 };
   c.getHSL(hsl);
   const red = (hsl.h < 0.04 || hsl.h > 0.95) && hsl.s > 0.45;
-  return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser') && red;
+  const blue = hsl.h > 0.55 && hsl.h < 0.7 && hsl.s > 0.35;
+  if (name === 'longship') return blue; // striped sail
+  return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser' || name === 'drakkar') && red;
 }
 
 /** Fantasy town banners are team cloth whatever their colour. */

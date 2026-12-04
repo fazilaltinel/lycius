@@ -712,7 +712,15 @@ export class EntityRenderer {
         && !!t.push(new THREE.BoxGeometry(0.3, 0.05, 0.25).translate(0, 0.3, 0.35)), (p) => artilleryModel(p, 3)),
       [EntityKind.FieldGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/fieldgun', 0, 0, 0.8, -1, 1.2, 0), (p) => artilleryModel(p, 4)),
       [EntityKind.Howitzer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/howitzer', 0, 0, 1.5, -1, 0.85, -Math.PI / 2), (p) => artilleryModel(p, 5)),
-      [EntityKind.RocketArtillery]: artilleryModel(this.group, 6),
+      [EntityKind.RocketArtillery]: kitOr(this.group, (n, t) => {
+        if (!fit(n, t, 'pp/truck', 0, 0, 0.62, -1, 1.3, -Math.PI / 2)) return false;
+        // Rocket rack on the bed, raised toward the front; team-coloured frame.
+        for (let i = 0; i < 4; i++) for (let j = 0; j < 2; j++) {
+          n.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.62, 6).rotateX(Math.PI / 2 - 0.45).translate(-0.12 + i * 0.08, 0.62 + j * 0.075, 0.28), GUNMETAL));
+        }
+        t.push(new THREE.BoxGeometry(0.36, 0.04, 0.5).rotateX(-0.45).translate(0, 0.54, 0.3));
+        return true;
+      }, (p) => artilleryModel(p, 6)),
       [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.75, -1, 1.15, Math.PI), (p) => armorModel(p, 0)),
       [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.3, -1, 0.85, Math.PI / 2), (p) => armorModel(p, 1)),
       [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.45, -1, 0.95, Math.PI / 2), (p) => armorModel(p, 2)),
@@ -742,9 +750,9 @@ export class EntityRenderer {
       [EntityKind.AttackHelicopter]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/helicopter', 0, 0, 1.45, -1, 1.45, Math.PI), (p) => heliModel(p, 1)),
       [EntityKind.AAGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/aagun', 0, 0, 0.8, -1, 0.8, Math.PI), (p) => flakModel(p, false)),
       [EntityKind.MobileSAM]: kitOr(this.group, (n, t) => fit(n, t, 'pp/sam', 0, 0, 0.85, -1, 0.85, Math.PI), (p) => flakModel(p, true)),
-      [EntityKind.Transport]: sailShip(this.group, 'transport'),
-      [EntityKind.Galley]: sailShip(this.group, 'galley'),
-      [EntityKind.WarGalley]: sailShip(this.group, 'wargalley'),
+      [EntityKind.Transport]: kitOr(this.group, (n, t) => fit(n, t, 'pp/transport', 0, 0, 0.8, -1, 1.7, Math.PI / 2, -0.1), (p) => sailShip(p, 'transport')),
+      [EntityKind.Galley]: kitOr(this.group, (n, t) => fit(n, t, 'pp/longship', 0, 0, 0.8, -1, 1.9, Math.PI, -0.12), (p) => sailShip(p, 'galley')),
+      [EntityKind.WarGalley]: kitOr(this.group, (n, t) => fit(n, t, 'pp/drakkar', 0, 0, 1.0, -1, 2.2, 0.4, -0.12), (p) => sailShip(p, 'wargalley')),
       [EntityKind.Galleon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-medium', 0, 0, 0.9, 0, 2.1, Math.PI, -0.2), (p) => sailShip(p, 'galleon')),
       [EntityKind.Frigate]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/ship-large', 0, 0, 0.95, 0, 2.5, Math.PI, -0.2), (p) => sailShip(p, 'frigate')),
       [EntityKind.Ironclad]: steelShip(this.group, 'ironclad'),
