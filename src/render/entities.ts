@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { FX } from '../data/palette';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { BRONZE, CAP, DARK_WOOD, GUNMETAL, InstancedModel, IRON, KHAKI, model, OLIVE, part, roof, SKIN, STONE, WOOD } from './kit';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { PLAYER_COLORS } from '../data/players';
 import { MapData } from '../sim/mapgen';
@@ -8,8 +9,8 @@ import { FP } from '../sim/fixed';
 import { SNAP_STRIDE } from '../protocol';
 import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
+import { eraBuildings, eraOf } from './architecture';
 
-const CAP = 2048;
 
 /** Interpolated render view of one sim entity. */
 export interface RenderEnt {
@@ -37,46 +38,6 @@ export interface RenderEnt {
   /** Raw fixed-point position. */
   fx: number;
   fy: number;
-}
-
-function part(geo: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
-  const c = new THREE.Color(color);
-  const n = geo.attributes.position.count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) { arr[i * 3] = c.r; arr[i * 3 + 1] = c.g; arr[i * 3 + 2] = c.b; }
-  geo.setAttribute('color', new THREE.BufferAttribute(arr, 3));
-  return geo.index ? geo.toNonIndexed() : geo;
-}
-
-/** Instanced model: a neutral part (vertex colors) and a team-tinted part. */
-class InstancedModel {
-  neutral: THREE.InstancedMesh;
-  team: THREE.InstancedMesh;
-  count = 0;
-  constructor(neutralGeo: THREE.BufferGeometry, teamGeo: THREE.BufferGeometry, parent: THREE.Object3D) {
-    this.neutral = new THREE.InstancedMesh(neutralGeo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), CAP);
-    this.team = new THREE.InstancedMesh(teamGeo, new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true }), CAP);
-    for (const m of [this.neutral, this.team]) {
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.frustumCulled = false;
-      m.count = 0;
-      parent.add(m);
-    }
-  }
-  begin() { this.count = 0; }
-  push(mat: THREE.Matrix4, color: THREE.Color) {
-    const i = this.count++;
-    this.neutral.setMatrixAt(i, mat);
-    this.team.setMatrixAt(i, mat);
-    this.team.setColorAt(i, color);
-  }
-  end() {
-    this.neutral.count = this.team.count = this.count;
-    this.neutral.instanceMatrix.needsUpdate = true;
-    this.team.instanceMatrix.needsUpdate = true;
-    if (this.team.instanceColor) this.team.instanceColor.needsUpdate = true;
-  }
 }
 
 function citizenModel(parent: THREE.Object3D) {
@@ -172,15 +133,6 @@ function mineModel(parent: THREE.Object3D) {
   return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
 }
 
-const WOOD = '#8a6a4a', DARK_WOOD = '#5d4330', SKIN = '#e2bf9c', IRON = '#9aa1a6', BRONZE = '#b8925a', STONE = '#b4ab99';
-
-/** Roof prism: a 4-sided cone stretched to a rectangle. */
-const roof = (w: number, h: number, d: number, x: number, y: number, z: number) =>
-  new THREE.ConeGeometry(Math.SQRT1_2, h, 4).rotateY(Math.PI / 4).scale(w, 1, d).translate(x, y + h / 2, z);
-
-const nonIdx = (g: THREE.BufferGeometry) => (g.index ? g.toNonIndexed() : g);
-const model = (neutral: THREE.BufferGeometry[], team: THREE.BufferGeometry[], parent: THREE.Object3D) =>
-  new InstancedModel(mergeGeometries(neutral)!, mergeGeometries(team.map(nonIdx))!, parent);
 
 function footSoldier(parent: THREE.Object3D, weapon: 'spear' | 'bow', look = 0) {
   const n: THREE.BufferGeometry[] = [];
@@ -270,7 +222,6 @@ function bombardModel(parent: THREE.Object3D) {
   return model(n, [new THREE.BoxGeometry(0.42, 0.05, 0.3).translate(0, 0.31, 0.32)], parent);
 }
 
-const KHAKI = '#7d7457', OLIVE = '#5e6447', GUNMETAL = '#3c4044';
 
 /** Gunpowder-to-modern infantry. `role` picks the weapon; `look` 4..7 the era. */
 function modernSoldier(parent: THREE.Object3D, role: 'line' | 'grenadier' | 'mg' | 'at' | 'missile', look: number) {
@@ -683,6 +634,9 @@ export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
   private models: Record<number, InstancedModel>;
+  private eraModels: Partial<Record<number, InstancedModel[]>>;
+  /** Each player's current age (drives building architecture). */
+  playerAges: number[] = [];
   private rings: THREE.InstancedMesh;
   private bigRings: THREE.InstancedMesh;
   private lastSnapTime = 0;
@@ -702,6 +656,7 @@ export class EntityRenderer {
   localPlayer = 0;
 
   constructor(private map: MapData, private fog: FogLayer) {
+    this.eraModels = eraBuildings(this.group);
     this.models = {
       [EntityKind.City]: cityModel(this.group),
       [EntityKind.Citizen]: citizenModel(this.group),
@@ -855,7 +810,7 @@ export class EntityRenderer {
       const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
       if (e.task !== 0 || !still) continue;
       this.idleCitizens.push(e);
-      p.set(e.rx, sampleHeight(this.map, e.rx, e.rz) + 1.18 + Math.sin(now / 300 + e.id) * 0.04, e.rz);
+      p.set(e.rx, sampleHeight(this.map, e.rx, e.rz) + 1.42 + Math.sin(now / 300 + e.id) * 0.04, e.rz);
       m.compose(p, q, one);
       this.idleMarks.setMatrixAt(n++, m);
     }
@@ -878,7 +833,7 @@ export class EntityRenderer {
       if (def.building && e.build < 1000 && !this.selected.has(e.id)) continue;
       const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
       const h = def.building ? 0.13 : 0.09;
-      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.45 : 0.98;
+      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.75 : 1.2;
       const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
       m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
@@ -937,12 +892,17 @@ export class EntityRenderer {
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     for (const m of Object.values(this.models)) m.begin();
+    for (const set of Object.values(this.eraModels)) for (const m of set!) m.begin();
     const mat = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
     const v = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
     const scl = new THREE.Vector3();
+    // Land units are drawn a size up for readability, as in RoN.
+    const unitScale = new THREE.Vector3(1.25, 1.25, 1.25);
+    const tilt = new THREE.Quaternion();
+    const zAxis = new THREE.Vector3(0, 0, 1);
     let r = 0;
     let br = 0;
     for (const e of this.ents.values()) {
@@ -961,7 +921,9 @@ export class EntityRenderer {
         else q.identity();
         const k = e.build >= 1000 ? 1 : 0.12 + 0.88 * (e.build / 1000);
         mat.compose(v.set(e.rx, y, e.rz), q, scl.set(1, k, 1));
-        this.models[e.kind]?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
+        const variants = this.eraModels[e.kind];
+        const mdl = variants ? variants[eraOf(this.playerAges[e.owner] ?? 0)] : this.models[e.kind];
+        mdl?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
       } else if (def.air) {
         const ground = sampleHeight(this.map, e.rx, e.rz);
         let ax = e.rx, az = e.rz, heading = e.heading, bank = 0;
@@ -1008,7 +970,15 @@ export class EntityRenderer {
           lz = Math.cos(e.heading) * k * (melee ? 1 : -1);
         }
         q.setFromAxisAngle(up, e.heading);
-        mat.compose(v.set(e.rx + lx, y + bob, e.rz + lz), q, one);
+        // Walking gait: a quick bounce and a slight sway while moving.
+        const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 1e-3;
+        let walk = 0;
+        if (moving) {
+          const ph = now / (def.armor === 'cavalry' ? 110 : 140) + e.id;
+          walk = Math.abs(Math.sin(ph)) * (def.armor === 'cavalry' ? 0.08 : 0.06);
+          q.multiply(tilt.setFromAxisAngle(zAxis, Math.sin(ph) * 0.06));
+        }
+        mat.compose(v.set(e.rx + lx, y + bob + walk, e.rz + lz), q, unitScale);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       }
       if (this.selected.has(e.id)) {
@@ -1023,6 +993,7 @@ export class EntityRenderer {
       }
     }
     for (const m of Object.values(this.models)) m.end();
+    for (const set of Object.values(this.eraModels)) for (const m of set!) m.end();
     this.updateBars(camera);
     this.updateIdle(now);
     this.rings.count = r;

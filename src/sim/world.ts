@@ -56,6 +56,8 @@ export interface GameSetup {
   devArmy?: number;
   /** Dev/testing: everyone starts in this age with every unit upgrade for it. */
   devAge?: number;
+  /** Fog of war: normal; explored (terrain known, units hidden); revealed (everything visible to everyone). */
+  mapVisibility?: 'normal' | 'explored' | 'revealed';
   /** Starting age for everyone (0 = Ancient … 7 = Information): upgrades and Library lines come with it. */
   startAge?: number;
 }
@@ -1956,9 +1958,11 @@ export class World {
       const def = ENTITY_DEFS[e.kind[id]];
       this.vis.reveal(e.owner[id], Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP), def.sight);
     }
-    // Satellites (Space Program) see everything.
+    // Satellites (Space Program) see everything; so does everyone on a revealed map.
+    const revealed = this.setup.mapVisibility === 'revealed';
+    if (this.setup.mapVisibility === 'explored' && this.tick === 0) for (const ex of this.vis.explored) ex.fill(1);
     for (const p of this.players) {
-      if (!p.mods.revealMap) continue;
+      if (!p.mods.revealMap && !revealed) continue;
       this.vis.visible[p.id].fill(1);
       this.vis.explored[p.id].fill(1);
     }

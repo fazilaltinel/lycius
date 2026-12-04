@@ -9,7 +9,8 @@ import { MoveMarkers } from './markers';
 import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
-import { buildTerrain, flattenUnder, sampleHeight, WATER_Y } from './terrain';
+import { RoadLayer } from './roads';
+import { buildTerrain, clearDecor, flattenUnder, sampleHeight, WATER_Y } from './terrain';
 import { footprintRect } from '../sim/placement';
 
 export class GameScene {
@@ -23,6 +24,7 @@ export class GameScene {
   readonly ghost: PlacementGhost;
   readonly rally: THREE.Group;
   readonly effects: Effects;
+  readonly roads: RoadLayer;
   private sun: THREE.DirectionalLight;
   private water: THREE.Object3D | undefined;
   private clockStart = performance.now();
@@ -36,9 +38,10 @@ export class GameScene {
 
     this.scene.background = new THREE.Color(UI.void);
 
-    const hemi = new THREE.HemisphereLight('#e4ecff', '#6b5a44', 1.6);
+    // Bright, warm afternoon light (RoN's sunny look).
+    const hemi = new THREE.HemisphereLight('#d9e6ff', '#7a6a50', 1.45);
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight('#fff0da', 2.6);
+    this.sun = new THREE.DirectionalLight('#fff1d6', 3.0);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
@@ -58,6 +61,7 @@ export class GameScene {
     this.entities.onNewBuilding = (kind, fx, fy) => {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
       flattenUnder(ground, map, x0, y0, x1, y1);
+      clearDecor(map, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
     };
     this.scene.add(this.entities.group);
     this.fog.applyAll(this.entities.group);
@@ -67,6 +71,8 @@ export class GameScene {
     this.scene.add(this.borders.group);
     this.ghost = new PlacementGhost(map);
     this.scene.add(this.ghost.group);
+    this.roads = new RoadLayer(map, (m) => this.fog.apply(m));
+    this.scene.add(this.roads.group);
     this.effects = new Effects(map, this.entities);
     this.scene.add(this.effects.group);
     this.rally = rallyFlag();
@@ -136,6 +142,7 @@ export class GameScene {
     if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
     this.fog.update(dt);
     this.entities.update(now, tickMs, this.camera.cam);
+    this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.markers.update(dt);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera.cam);

@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
+import { fbm } from '../sim/noise';
 
 export const HEIGHT_SCALE = 0.055;
 export const WATER_Y = SEA_LEVEL * HEIGHT_SCALE - 0.15;
@@ -31,6 +32,13 @@ export function sampleHeight(map: MapData, x: number, y: number): number {
   const top = a + (b - a) * tx;
   const bot = c + (d - c) * tx;
   return (top + (bot - top) * ty) * HEIGHT_SCALE;
+}
+
+/** Raw tile height near a vertex (clamped to the map), for slope shading. */
+function vertexRaw(map: MapData, vx: number, vy: number): number {
+  const s = map.size;
+  const x = Math.max(0, Math.min(s - 1, vx)), y = Math.max(0, Math.min(s - 1, vy));
+  return Math.max(map.height[y * s + x], SEA_LEVEL - 14);
 }
 
 /** Height of a ground-mesh vertex: the average of the four tiles around it. */
@@ -92,6 +100,9 @@ export function buildTerrain(map: MapData): THREE.Group {
   const acc = new THREE.Color();
   const snow = new THREE.Color('#e9e7ef');
   const forestTint = new THREE.Color('#4f7a3a');
+  const lush = new THREE.Color('#5f9a3e');
+  const dry = new THREE.Color('#b3a866');
+  const rock = new THREE.Color('#8b806d');
   for (let vy = 0; vy <= s; vy++) {
     for (let vx = 0; vx <= s; vx++) {
       let hs = 0;
@@ -118,6 +129,13 @@ export function buildTerrain(map: MapData): THREE.Group {
       pos[vi * 3 + 2] = vy;
       acc.r /= n; acc.g /= n; acc.b /= n;
       if (forestN > 0) acc.lerp(forestTint, (forestN / n) * 0.55);
+      // Painterly variation: broad patches of lush and dry grass.
+      const patch = fbm(vx / 14, vy / 14, 991, 3) - 0.5;
+      if (patch > 0) acc.lerp(lush, Math.min(0.35, patch * 1.2));
+      else acc.lerp(dry, Math.min(0.3, -patch * 1.0));
+      // Steep ground shows bare rock.
+      const slope = Math.abs(vertexRaw(map, vx + 1, vy) - vertexRaw(map, vx - 1, vy)) + Math.abs(vertexRaw(map, vx, vy + 1) - vertexRaw(map, vx, vy - 1));
+      if (slope > 14 && h > SEA_LEVEL + 4) acc.lerp(rock, Math.min(0.75, (slope - 14) / 30));
       if (h > 205) acc.lerp(snow, Math.min(1, (h - 205) / 30));
       // subtle per-vertex variation so large fields don't look flat
       const jitter = (hash2(vx, vy, 77) - 0.5) * 0.06;
@@ -167,6 +185,7 @@ export function buildTerrain(map: MapData): THREE.Group {
   group.add(water);
 
   group.add(buildForests(map));
+  group.add(buildDecor(map));
   group.add(buildDeposits(map));
   return group;
 }
@@ -321,4 +340,63 @@ function buildDeposits(map: MapData): THREE.Group {
   }
   group.add(oil);
   return group;
+}
+
+/** Instances of ground clutter per tile, so buildings can clear them. */
+const decorByTile = new Map<number, [THREE.InstancedMesh, number][]>();
+
+/** Ground clutter: bushes, grass tufts, flowers and pebbles on open land. */
+function buildDecor(map: MapData): THREE.Group {
+  const s = map.size;
+  decorByTile.clear();
+  const kinds = [
+    { geo: new THREE.IcosahedronGeometry(0.22, 0).scale(1, 0.75, 1), color: '#4e7f37', y: 0.12, p: 0.05 },   // bush
+    { geo: new THREE.ConeGeometry(0.08, 0.28, 4), color: '#86ad55', y: 0.12, p: 0.10 },                       // grass tuft
+    { geo: new THREE.SphereGeometry(0.045, 5, 4), color: '#f0e2a8', y: 0.06, p: 0.035 },                     // flowers (light)
+    { geo: new THREE.SphereGeometry(0.045, 5, 4), color: '#d98aa6', y: 0.06, p: 0.02 },                      // flowers (rose)
+    { geo: new THREE.DodecahedronGeometry(0.1, 0).scale(1.2, 0.6, 1), color: '#8f8a80', y: 0.04, p: 0.03 }, // pebbles
+  ];
+  const group = new THREE.Group();
+  const m = new THREE.Matrix4();
+  const q = new THREE.Quaternion();
+  const up = new THREE.Vector3(0, 1, 0);
+  const v = new THREE.Vector3();
+  const sc = new THREE.Vector3();
+  kinds.forEach((k, ki) => {
+    const spots: [number, number, number][] = [];
+    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
+      const i = y * s + x;
+      const t = map.terrain[i];
+      if (map.forest[i] || (t !== Terrain.Grass && t !== Terrain.Steppe && t !== Terrain.Hill)) continue;
+      if (map.deposits.some((d) => Math.abs(d.x - x) <= 1 && Math.abs(d.y - y) <= 1)) continue;
+      const clusters = ki === 1 ? 3 : 1;
+      for (let c = 0; c < clusters; c++) if (hash2(x * 5 + c, y * 7 + ki, 401) < k.p) spots.push([x + 0.1 + hash2(x, y + c, 402 + ki) * 0.8, y + 0.1 + hash2(x + c, y, 403 + ki) * 0.8, i]);
+    }
+    const mesh = new THREE.InstancedMesh(k.geo, new THREE.MeshLambertMaterial({ color: k.color, flatShading: true }), Math.max(1, spots.length));
+    spots.forEach(([px, pz, tile], j) => {
+      const size = 0.7 + hash2(Math.floor(px * 10), Math.floor(pz * 10), 404) * 0.6;
+      q.setFromAxisAngle(up, px * 13.7);
+      m.compose(v.set(px, sampleHeight(map, px, pz) + k.y * size, pz), q, sc.set(size, size, size));
+      mesh.setMatrixAt(j, m);
+      const l = decorByTile.get(tile) ?? [];
+      l.push([mesh, j]);
+      decorByTile.set(tile, l);
+    });
+    mesh.count = spots.length;
+    mesh.receiveShadow = true;
+    if (ki === 0) mesh.castShadow = true;
+    group.add(mesh);
+  });
+  return group;
+}
+
+/** Remove clutter from tiles covered by a building. */
+export function clearDecor(map: MapData, x0: number, y0: number, x1: number, y1: number) {
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    for (const [mesh, j] of decorByTile.get(y * map.size + x) ?? []) {
+      mesh.setMatrixAt(j, zero);
+      mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
 }

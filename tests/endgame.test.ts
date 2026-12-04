@@ -133,3 +133,15 @@ describe('starting age', () => {
     expect(p.cityLimit).toBeGreaterThan(5);
   });
 });
+
+describe('map visibility', () => {
+  it('explored shows all terrain; revealed shows everything', () => {
+    const ex = new World(setup(['aurelia', 'ironmark'], { mapVisibility: 'explored' }));
+    const s1 = ex.map.starts[1];
+    const i1 = s1.y * ex.map.size + s1.x;
+    expect(ex.vis.explored[0][i1]).toBe(1);
+    expect(ex.vis.visible[0][i1]).toBe(0);
+    const rv = new World(setup(['aurelia', 'ironmark'], { mapVisibility: 'revealed' }));
+    expect(rv.vis.visible[0][i1]).toBe(1);
+  });
+});

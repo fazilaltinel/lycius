@@ -36,6 +36,7 @@ export class MainMenu {
     startResources: 'deathmatch' as StartResources,
     timeLimit: 0,
     startAge: 0,
+    mapVisibility: 'normal' as 'normal' | 'explored' | 'revealed',
     seed: newSeed(),
   };
 
@@ -162,6 +163,7 @@ export class MainMenu {
     row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
     const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
     row('Start age', ageSel);
+    row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], this.settings.mapVisibility, (v) => { this.settings.mapVisibility = v as 'normal' | 'explored' | 'revealed'; }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const seedBox = el('div', 'seed');
     const seed = el('input', 'input') as HTMLInputElement;
@@ -193,6 +195,7 @@ export class MainMenu {
         startResources: this.settings.startResources,
         timeLimit: this.settings.timeLimit || undefined,
         startAge: this.settings.startAge || undefined,
+        mapVisibility: this.settings.mapVisibility,
         players,
       });
     });

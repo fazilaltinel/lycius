@@ -106,6 +106,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     if (m.tick > 0 && m.tick % 3000 === 0 && !gameOver) { saveIsAuto = true; send({ t: 'save' }); }
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
+    scene.entities.playerAges = m.players.map((p) => p.age);
     lastPlayers = m.players;
     queues = m.queues;
     const visible: ResourceId[] = ['food', 'timber', 'metal', 'wealth', 'knowledge'];
@@ -312,7 +313,9 @@ function refreshCommands() {
     const siloLocked = (silo.minAge ?? 0) > (me?.age ?? 0);
     buttons.push({ id: `place:${EntityKind.MissileSilo}`, key: 'G', icon: 'silo', title: silo.name, desc: siloLocked ? `Requires the ${AGES[silo.minAge!].name}. ${silo.desc}` : silo.desc, enabled: !siloLocked, cost: silo.cost, time: silo.time });
     buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to the build menu.', enabled: true });
-  } else if (units.length && menu === 'build') {
+  } else if (units.length && (menu === 'build' || units.every((u) => u.kind === EntityKind.Citizen))) {
+    // Citizens show what they can build straight away (move with right-click).
+    const onlyCitizens = units.every((u) => u.kind === EntityKind.Citizen);
     const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V'];
     CITIZEN_BUILDS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
@@ -324,7 +327,8 @@ function refreshCommands() {
       });
     });
     buttons.push({ id: 'special-menu', key: 'T', icon: 'wonder', title: 'Wonders and silo', desc: 'Wonders (one of each per world) and the missile silo.', enabled: true });
-    buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
+    if (onlyCitizens) buttons.push({ id: 'stop', key: 'B', icon: 'stop', title: 'Stop', desc: 'Halt all current orders. Right-click the ground to move, a building to build or work there.', enabled: true });
+    else buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
   } else if (units.length) {
     buttons.push(
       { id: 'move', key: 'Q', icon: 'move', title: 'Move', desc: 'Move to a location. Right-click does the same; Shift queues waypoints.', enabled: true },

@@ -17,6 +17,9 @@ export class RtsCamera {
   panSpeed = 1;
   /** Set while a menu is open so the camera stays put. */
   paused = false;
+  /** Heights (px) of the HUD bars above and below the playable view. */
+  viewTop = 34;
+  viewBottom = 164;
 
   constructor(dom: HTMLElement, private mapSize: number) {
     this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
@@ -80,14 +83,17 @@ export class RtsCamera {
     if (k.has('arrowright')) dx += 1;
     if (k.has('arrowup')) dz -= 1;
     if (k.has('arrowdown')) dz += 1;
-    if (this.edgeScroll && this.mouse.inside && !this.drag && !this.paused) {
-      // Within 14 px of an edge; faster the closer you get.
+    // Edge scrolling only at the borders of the playable view (between the top
+    // bar and the bottom HUD); the HUD itself never moves the camera.
+    const top = this.viewTop, bottom = window.innerHeight - this.viewBottom;
+    const my = this.mouse.y;
+    if (this.edgeScroll && this.mouse.inside && !this.drag && !this.paused && my >= top && my <= bottom) {
       const m = 14;
       const ramp = (d: number) => (d <= m ? 0.45 + 0.55 * (1 - Math.max(0, d) / m) : 0);
       dx -= ramp(this.mouse.x);
       dx += ramp(window.innerWidth - 1 - this.mouse.x);
-      dz -= ramp(this.mouse.y);
-      dz += ramp(window.innerHeight - 1 - this.mouse.y);
+      dz -= ramp(my - top);
+      dz += ramp(bottom - my);
     }
     this.target.x += dx * speed;
     this.target.z += dz * speed;
