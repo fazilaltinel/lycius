@@ -1,0 +1,35 @@
+/** Credits for third-party art (CC BY requires visible attribution). */
+const el = (tag: string, cls: string, html = '') => {
+  const e = document.createElement(tag);
+  e.className = cls;
+  e.innerHTML = html;
+  return e;
+};
+
+const LINES: [string, string][] = [
+  ['Low Poly Military Vehicles', 'by <a href="https://poly.pizza/bundle/Low-Poly-Military-Vehicles-lSgBuYh48X" target="_blank" rel="noopener">Zsky</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>. Helicopters and armoured car, recoloured.'],
+  ['Quaternius', '<a href="https://quaternius.com" target="_blank" rel="noopener">quaternius.com</a>, CC0. Buildings, trees, animals, characters, animations, tanks.'],
+  ['Kenney', '<a href="https://kenney.nl" target="_blank" rel="noopener">kenney.nl</a>, CC0. Modern city blocks, ships, siege engines, props.'],
+  ['Fonts', 'Inter, Barlow Condensed and Cinzel, SIL Open Font License.'],
+];
+
+export function openCredits(parent: HTMLElement) {
+  const root = el('div', 'overlay show');
+  const card = el('div', 'dialog settings-dialog');
+  card.appendChild(el('h2', 'dialog-title', 'Credits'));
+  card.appendChild(el('p', 'credits-intro', 'Lycius is made with these freely licensed art packs. Thank you to their authors.'));
+  for (const [name, text] of LINES) {
+    const row = el('div', 'set-row credits-row');
+    row.append(el('span', 'set-name', name), el('span', 'credits-text', text));
+    card.appendChild(row);
+  }
+  const actions = el('div', 'dialog-actions');
+  const done = el('button', 'btn primary', '<span>Done</span>');
+  const close = () => root.remove();
+  done.addEventListener('click', close);
+  root.addEventListener('mousedown', (e) => { if (e.target === root) close(); });
+  actions.append(done);
+  card.appendChild(actions);
+  root.appendChild(card);
+  parent.appendChild(root);
+}

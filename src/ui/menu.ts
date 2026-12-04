@@ -2,6 +2,7 @@ import { NATIONS } from '../data/nations';
 import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
 import { openSettings } from './settings';
+import { openCredits } from './credits';
 import { deleteSave, SaveMeta } from '../net/saves';
 import { PLAYER_COLORS } from '../data/players';
 import { StartResources } from '../data/resources';
@@ -88,6 +89,7 @@ export class MainMenu {
     item('Multiplayer', 'Coming soon', null);
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
+    item('Credits', 'Art and licences', () => openCredits(document.getElementById('ui')!));
     const foot = el('div', 'menu-foot', `<span>${VERSION}</span><span>lycius.io</span>`);
     this.panel.append(logo, tag, nav, foot);
   }
