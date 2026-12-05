@@ -120,7 +120,7 @@ export class Hud {
   constructor(root: HTMLElement) {
     // --- top bar
     const top = el('div', 'topbar');
-    const brand = el('div', 'brand-cell', '<img src="/brand/lycius-mark.svg" alt="Lycius" />');
+    const brand = el('div', 'brand-cell', '<img src="/brand/lycius-mark.svg" alt="" /><span class="brand-name">LYCIUS<em>.io</em></span>');
     top.appendChild(brand);
     const list = el('div', 'res-list');
     for (const r of RESOURCES) {
@@ -157,7 +157,9 @@ export class Hud {
     clk.innerHTML = ICONS.clock;
     this.clock = el('span', 'num', '00:00');
     clk.appendChild(this.clock);
-    const menu = el('button', 'tb-btn', `${ICONS.menu}<span>Menu</span><kbd>F10</kbd>`);
+    const menu = el('button', 'tb-btn tb-icon', ICONS.menu);
+    menu.title = 'Menu (F10)';
+    menu.setAttribute('aria-label', 'Menu');
     menu.addEventListener('click', () => this.onMenu());
     top.append(this.doomEl, score, pop, clk, menu);
     root.appendChild(top);

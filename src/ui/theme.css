@@ -292,10 +292,17 @@ html, body {
 
 /* ---------- brand ---------- */
 .brand-cell {
-  width: var(--topbar-h); flex: none; display: grid; place-items: center;
+  flex: none; display: flex; align-items: center; gap: 8px; padding: 0 14px 0 10px;
   border-right: var(--hair); background: var(--void);
 }
 .brand-cell img { width: 22px; height: 22px; display: block; }
+.brand-name {
+  font-family: 'Cinzel', serif; font-weight: 700; font-size: 15px; letter-spacing: 0.12em;
+  color: var(--bronze, #C8A36A); line-height: 1; white-space: nowrap;
+}
+.brand-name em { font-family: var(--font-ui); font-style: normal; font-weight: 600; font-size: 12px; letter-spacing: 0.02em; color: var(--text-1); margin-left: 1px; }
+.tb-btn.tb-icon { padding: 0 14px; }
+.tb-btn.tb-icon svg { width: 18px; height: 18px; }
 
 .stat.capped .num { color: var(--warn); }
 
