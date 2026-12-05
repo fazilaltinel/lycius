@@ -977,6 +977,7 @@ document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closes
 let mainMenu: MainMenu | null = null;
 let backdrop: Backdrop | null = null;
 if (devStart) {
+  document.getElementById('intro-poster')?.remove();
   startGame({ ...setup, seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e6)) });
 } else {
   backdrop = new Backdrop(assetsLoading);

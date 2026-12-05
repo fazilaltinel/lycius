@@ -66,6 +66,12 @@ export class Backdrop {
       if (this.disposed) return;
       this.scene = new GameScene(this.canvas, this.map);
       this.scene.fog.enabled = false;
+      // Start the film from its first shot (the still shown while loading), then fade it in.
+      this.t0 = this.lastFrame = performance.now();
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        this.canvas.classList.add('live');
+        setTimeout(() => document.getElementById('intro-poster')?.remove(), 1200);
+      }));
       this.resize();
       window.addEventListener('resize', this.resize);
       this.raf = requestAnimationFrame(this.loop);
@@ -195,6 +201,9 @@ export class Backdrop {
     this.cam.position.addScaledVector(right, -7);
     this.cam.lookAt(focus.clone().addScaledVector(right, -7));
     this.scene.renderCinematic(this.cam, focus, dt, now, TICK_MS);
+    if (import.meta.env.DEV && (window as unknown as { __poster?: boolean }).__poster === true) {
+      (window as unknown as { __poster?: boolean | string }).__poster = this.canvas.toDataURL('image/webp', 0.82);
+    }
     this.raf = requestAnimationFrame(this.loop);
   };
 
@@ -284,5 +293,6 @@ export class Backdrop {
     this.scene?.renderer.dispose();
     this.scene?.renderer.forceContextLoss();
     this.canvas.remove();
+    document.getElementById('intro-poster')?.remove();
   }
 }

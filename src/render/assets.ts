@@ -263,33 +263,36 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   const sjobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(SKINNED)) for (const n of names) sjobs.push([pack, n]);
   const all = jobs.length + tjobs.length + sjobs.length;
-  await Promise.all(sjobs.map(async ([pack, name]) => {
-    try {
-      const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
-      skinned.set(`${pack}/${name}`, { scene: gltf.scene, clips: gltf.animations });
-    } catch (err) {
-      console.warn(`model ${pack}/${name} failed to load`, err);
-    }
-    onProgress?.(++done, all);
-  }));
-  await Promise.all(tjobs.map(async ([pack, name]) => {
-    try {
-      const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
-      textured.set(`${pack}/${name}`, keepTextured(gltf.scene));
-    } catch (err) {
-      console.warn(`model ${pack}/${name} failed to load`, err);
-    }
-    onProgress?.(++done, all);
-  }));
-  await Promise.all(jobs.map(async ([pack, name]) => {
-    try {
-      const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
-      library.set(`${pack}/${name}`, bake(pack, name, gltf.scene));
-    } catch (err) {
-      console.warn(`model ${pack}/${name} failed to load`, err);
-    }
-    onProgress?.(++done, all);
-  }));
+  // Fetch everything at once: three batches one after another left the network idle between them.
+  await Promise.all([
+    ...sjobs.map(async ([pack, name]) => {
+      try {
+        const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
+        skinned.set(`${pack}/${name}`, { scene: gltf.scene, clips: gltf.animations });
+      } catch (err) {
+        console.warn(`model ${pack}/${name} failed to load`, err);
+      }
+      onProgress?.(++done, all);
+    }),
+    ...tjobs.map(async ([pack, name]) => {
+      try {
+        const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
+        textured.set(`${pack}/${name}`, keepTextured(gltf.scene));
+      } catch (err) {
+        console.warn(`model ${pack}/${name} failed to load`, err);
+      }
+      onProgress?.(++done, all);
+    }),
+    ...jobs.map(async ([pack, name]) => {
+      try {
+        const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
+        library.set(`${pack}/${name}`, bake(pack, name, gltf.scene));
+      } catch (err) {
+        console.warn(`model ${pack}/${name} failed to load`, err);
+      }
+      onProgress?.(++done, all);
+    }),
+  ]);
   ready = true;
 }
 
