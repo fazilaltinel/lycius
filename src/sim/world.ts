@@ -1,10 +1,10 @@
-import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE, lineAt, UnitLine } from '../data/entities';
+import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FISH_FOOD, FOREST_RANGE, lineAt, UnitLine, WHALE_FOOD, WHALE_METAL } from '../data/entities';
 import {
   BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, POP_BASE, POP_PER_MILITARY,
   SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
-import { MapSize, MapType } from '../data/terrain';
+import { DepositKind, MapSize, MapType, RARE_INCOME } from '../data/terrain';
 import { StampedCommand } from './commands';
 import { FP, isqrt } from './fixed';
 import { PassGrid } from './grid';
@@ -129,7 +129,8 @@ export type SimEvent =
   | { t: 'nuke'; owner: number; x: number; y: number }
   | { t: 'armageddon' }
   | { t: 'wonder'; owner: number; kind: number; x: number; y: number }
-  | { t: 'hunted'; owner: number; kind: number; food: number; x: number; y: number };
+  | { t: 'hunted'; owner: number; kind: number; food: number; x: number; y: number }
+  | { t: 'ruin'; owner: number; index: number; res: string; amount: number; x: number; y: number };
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
@@ -288,6 +289,12 @@ export class World {
   readonly territory: Territory;
   /** Training queues of buildings (entity kinds). */
   readonly trainQueues = new Map<number, number[]>();
+  /** Fishing boat → the fish or whale deposit (index) it has claimed. */
+  readonly fishing = new Map<number, number>();
+  /** Ruins (deposit indices) already collected. */
+  readonly ruinsTaken = new Set<number>();
+  /** Rare resources inside each player's borders, refreshed when borders change. */
+  private rareCache = { version: -1, owner: [] as number[] };
   /** City names by entity id; a city keeps its name when captured. */
   readonly cityNames = new Map<number, string>();
   /** Cities each player has founded (for the capital and the name roll). */
@@ -322,6 +329,7 @@ export class World {
       size: setup.mapSize,
       type: setup.mapType,
       players: setup.players.length,
+      teams: setup.players.map((p) => p.team),
     });
     this.grid = new PassGrid(this.map);
     this.pathfinder = new Pathfinder(this.grid);
@@ -485,12 +493,13 @@ export class World {
     }
     if (def.building) {
       const blocks = kind !== EntityKind.Farm;
-      this.grid.stampBuilding(x, y, def.footprint, 1, blocks);
+      // Platforms stand at sea: they block ships, not land units.
+      (def.placement === 'onSeaOil' ? this.waterGrid : this.grid).stampBuilding(x, y, def.footprint, 1, blocks);
       if (!built) {
         this.ents.built[id] = 0;
         this.ents.hp[id] = Math.max(1, Math.floor(def.hp / 10));
       }
-      if (blocks) this.evictUnits(id);
+      if (blocks && def.placement !== 'onSeaOil') this.evictUnits(id);
     }
     return id;
   }
@@ -699,7 +708,7 @@ export class World {
         if (!def || !def.building || !def.placement) return;
         if ((def.minAge ?? 0) > this.players[c.player].age) return;
         const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
-        if (!ids.length) return;
+        if (!ids.length && !def.selfBuild) return;
         const [x, y] = snapBuilding(cmd.kind, cmd.x, cmd.y);
         if (!checkPlacement(this.placement, c.player, cmd.kind, x, y).ok) return;
         if (cmd.kind === EntityKind.City && this.cityCount(c.player) >= this.players[c.player].cityLimit) return;
@@ -1325,6 +1334,16 @@ export class World {
         if (e.progress[b] >= need && !completed.includes(b)) completed.push(b);
       }
     }
+    // Buildings that raise themselves (oil platforms at sea).
+    for (let b = 0; b < e.count; b++) {
+      if (!e.alive[b] || e.built[b] || !ENTITY_DEFS[e.kind[b]].selfBuild) continue;
+      const def = ENTITY_DEFS[e.kind[b]];
+      const need = this.buildNeed(e.kind[b]);
+      e.progress[b] += 100;
+      const hp = Math.floor(def.hp / 10) + Math.floor(((def.hp - Math.floor(def.hp / 10)) * Math.min(need, e.progress[b])) / need);
+      if (hp > e.hp[b]) e.hp[b] = hp;
+      if (e.progress[b] >= need && !completed.includes(b)) completed.push(b);
+    }
     for (const b of completed) this.completeBuilding(b);
 
     // Gathering with per-player caps.
@@ -1333,12 +1352,16 @@ export class World {
       for (const r of RESOURCES) pl.rawRates[r] = 0;
     }
     for (let b = 0; b < e.count; b++) {
-      if (!e.alive[b] || !e.built[b] || !e.workers[b]) continue;
+      if (!e.alive[b] || !e.built[b]) continue;
       const g = ENTITY_DEFS[e.kind[b]].gather;
       if (!g) continue;
-      this.players[e.owner[b]].rawRates[g.resource] += Math.min(e.workers[b], g.slots) * g.rate;
+      const crew = g.auto ? g.slots : Math.min(e.workers[b], g.slots);
+      if (crew) this.players[e.owner[b]].rawRates[g.resource] += crew * g.rate;
     }
     this.huntingSystem();
+    this.fishingSystem();
+    this.ruinsSystem();
+    this.rareIncome();
     for (let p = 0; p < P; p++) {
       const pl = this.players[p];
       for (const r of RESOURCES) {
@@ -1350,6 +1373,101 @@ export class World {
         if (whole) { pl.res[r] += whole; pl.resAcc[r] -= whole * 600; }
       }
     }
+  }
+
+  /**
+   * Fishing boats find work on their own: an idle boat claims the nearest free
+   * fish or whale, sails there and works it. A player's move order releases it.
+   */
+  private fishingSystem(): void {
+    const e = this.ents;
+    const deps = this.map.deposits;
+    for (const [b] of this.fishing) if (!e.alive[b] || e.kind[b] !== EntityKind.FishingBoat) this.fishing.delete(b);
+    const taken = new Set(this.fishing.values());
+    for (let b = 0; b < e.count; b++) {
+      if (!e.alive[b] || e.kind[b] !== EntityKind.FishingBoat) continue;
+      if (e.order[b] === Order.Move && e.moving[b]) {
+        // Sent elsewhere by its player.
+        if (this.fishing.has(b)) { taken.delete(this.fishing.get(b)!); this.fishing.delete(b); }
+        e.working[b] = 0;
+        continue;
+      }
+      let d = this.fishing.get(b);
+      if (d === undefined) {
+        if (e.moving[b] || (this.tick + b) % 10) continue;
+        let best = -1, bd = 40 * 40;
+        const bx = e.x[b] / FP, by = e.y[b] / FP;
+        deps.forEach((dep, i) => {
+          if ((dep.kind !== DepositKind.Fish && dep.kind !== DepositKind.Whale) || taken.has(i)) return;
+          // Not in enemy waters: attrition would sink the boat.
+          const o = this.territory.ownerAt(dep.x, dep.y);
+          if (o >= 0 && o !== e.owner[b] && this.isEnemy(e.owner[b], o)) return;
+          const dd = (dep.x + 0.5 - bx) ** 2 + (dep.y + 0.5 - by) ** 2;
+          if (dd < bd) { bd = dd; best = i; }
+        });
+        if (best < 0) continue;
+        d = best;
+        this.fishing.set(b, d);
+        taken.add(d);
+        e.order[b] = Order.None;
+        this.startMove([b], [{ x: deps[d].x * FP + FP / 2, y: deps[d].y * FP + FP / 2 }]);
+      }
+      const dep = deps[d];
+      const dx = e.x[b] - (dep.x * FP + FP / 2), dy = e.y[b] - (dep.y * FP + FP / 2);
+      const close = dx * dx + dy * dy <= (FP * 3 / 2) * (FP * 3 / 2);
+      e.working[b] = close ? 1 : 0;
+      if (close) {
+        const pl = this.players[e.owner[b]];
+        if (dep.kind === DepositKind.Whale) { pl.rawRates.food += WHALE_FOOD; pl.rawRates.metal += WHALE_METAL; }
+        else pl.rawRates.food += FISH_FOOD;
+      } else if (!e.moving[b] && (this.tick + b) % 20 === 0) {
+        this.startMove([b], [{ x: dep.x * FP + FP / 2, y: dep.y * FP + FP / 2 }]);
+      }
+    }
+  }
+
+  /** Ruins: the first land unit to reach them collects a bounty of its owner's scarcest resource. */
+  private ruinsSystem(): void {
+    if (this.tick % 5) return;
+    const e = this.ents;
+    const R = FP * 3 / 2;
+    this.map.deposits.forEach((d, idx) => {
+      if (d.kind !== DepositKind.Ruins || this.ruinsTaken.has(idx)) return;
+      const cx = d.x * FP + FP / 2, cy = d.y * FP + FP / 2;
+      for (let i = 0; i < e.count; i++) {
+        if (!e.alive[i] || e.owner[i] < 0 || e.hidden[i]) continue;
+        const def = ENTITY_DEFS[e.kind[i]];
+        if (def.building || def.air || def.naval) continue;
+        const dx = e.x[i] - cx, dy = e.y[i] - cy;
+        if (dx * dx + dy * dy > R * R) continue;
+        const pl = this.players[e.owner[i]];
+        const pool: (keyof ResourceBag)[] = ['food', 'timber', 'wealth'];
+        if (pl.age >= 1) pool.push('metal');
+        if (pl.age >= 5) pool.push('oil');
+        let res = pool[0];
+        for (const r of pool) if (pl.res[r] < pl.res[res]) res = r;
+        const amount = 100 + 50 * pl.age + 25 * pl.levels.science;
+        pl.res[res] += amount;
+        this.ruinsTaken.add(idx);
+        this.events.push({ t: 'ruin', owner: e.owner[i], index: idx, res, amount, x: cx, y: cy });
+        return;
+      }
+    });
+  }
+
+  /** Rare resources pay whoever holds the land they lie on. */
+  private rareIncome(): void {
+    const c = this.rareCache;
+    if (c.version !== this.territory.version) {
+      c.version = this.territory.version;
+      c.owner = this.map.deposits.map((d) => (RARE_INCOME[d.kind] ? this.territory.ownerAt(d.x, d.y) : -1));
+    }
+    this.map.deposits.forEach((d, i) => {
+      const o = c.owner[i];
+      if (o < 0 || !this.players[o] || this.players[o].defeated) return;
+      const inc = RARE_INCOME[d.kind]!;
+      for (const r in inc) this.players[o].rawRates[r as keyof ResourceBag] += inc[r as keyof ResourceBag]!;
+    });
   }
 
   private completeBuilding(b: number) {
@@ -2142,7 +2260,7 @@ export class World {
     }
     this.events.push({ t: 'death', id, kind: e.kind[id], owner: e.owner[id], x: e.x[id], y: e.y[id] });
     if (def.building) {
-      this.grid.stampBuilding(e.x[id], e.y[id], def.footprint, -1, e.kind[id] !== EntityKind.Farm);
+      (def.placement === 'onSeaOil' ? this.waterGrid : this.grid).stampBuilding(e.x[id], e.y[id], def.footprint, -1, e.kind[id] !== EntityKind.Farm);
       this.trainQueues.delete(id);
       this.campSpots.delete(id);
     }

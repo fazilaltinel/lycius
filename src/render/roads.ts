@@ -61,7 +61,7 @@ export class RoadLayer {
       if (e.build < 1000 || e.owner < 0) continue;
       const o = byOwner.get(e.owner) ?? byOwner.set(e.owner, { cities: [], others: [] }).get(e.owner)!;
       if (e.kind === EntityKind.City) o.cities.push(e);
-      else if (e.kind !== EntityKind.Farm && !d.naval) o.others.push(e);
+      else if (e.kind !== EntityKind.Farm && e.kind !== EntityKind.OilPlatform && !d.naval) o.others.push(e);
     }
     const key = blocks.map((b) => `${b.id}:${b.build >= 1000 ? 1 : 0}`).sort().join('.') + '|' + [...byOwner.keys()].map((o) => eraOf(ages[o] ?? 0)).join(',');
     if (key === this.key) return;

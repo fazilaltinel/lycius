@@ -33,6 +33,7 @@ import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
 import { CITY_NAMES } from './data/cities';
+import { mapStyle, RANDOM_MAP } from './data/maps';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -47,7 +48,7 @@ const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age', 'town'].some(
 let setup: GameSetup = {
   seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e9)),
   mapSize: (params.get('size') as GameSetup['mapSize']) ?? 'medium',
-  mapType: (params.get('map') as GameSetup['mapType']) ?? 'continental',
+  mapType: (params.get('map') as GameSetup['mapType']) ?? 'anatolian-plateau',
   startResources: 'deathmatch',
   devUnits: Number(params.get('units') ?? 0),
   devArmy: Number(params.get('army') ?? 0),
@@ -135,6 +136,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.setEconomy(me, visible);
     hud.setAge(me.age);
     scene.setOilVisible(me.age >= 5);
+    scene.setRuinsTaken(m.ruins);
     minimap!.setOilVisible(me.age >= 5);
     if (m.territory) {
       territory = m.territory;
@@ -197,6 +199,15 @@ function handleEvent(ev: SimEvent) {
       const city = ev.kind === EntityKind.City ? cityNames.get(ev.id) : undefined;
       if (ev.owner === LOCAL && def.building) hud!.feed(`${city ?? def.name} destroyed`, 'danger', () => s.camera.lookAt(x, z + 4));
       else if (city && s.fog.visibleAt(x, z)) hud!.feed(`${city} razed`, 'info', () => s.camera.lookAt(x, z + 4));
+      break;
+    }
+    case 'ruin': {
+      const x = ev.x / FP, z = ev.y / FP;
+      if (ev.owner === LOCAL) {
+        hud!.feed(`Ruins explored: +${ev.amount} ${RESOURCE_LABEL[ev.res as ResourceId].toLowerCase()}`, 'info', () => s.camera.lookAt(x, z + 4));
+        sound.play('research');
+      }
+      if (s.fog.visibleAt(x, z)) s.effects.capture(x, z, '#e4d3b2');
       break;
     }
     case 'capture': {
@@ -308,7 +319,7 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   hud.onMenu = () => pauseMenu!.toggle();
   setupInput();
   refreshCommands();
-  hud.feed(`${m.map.type[0].toUpperCase()}${m.map.type.slice(1)} map · seed ${m.map.seed}`);
+  hud.feed(`${mapStyle(m.map.type).name} · ${m.map.climate} · seed ${m.map.seed}`);
   hud.feed('Deathmatch: race through the ages and destroy every rival city.', 'warn');
   requestAnimationFrame(frame);
 }
@@ -404,6 +415,14 @@ function refreshCommands() {
         }
       });
       buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
+    }
+    if (b.build >= 1000 && b.kind === EntityKind.Dock && b.owner === LOCAL && me) {
+      const pf = ENTITY_DEFS[EntityKind.OilPlatform];
+      const locked = (pf.minAge ?? 0) > me.age;
+      buttons.push({
+        id: `place:${EntityKind.OilPlatform}`, key: 'G', icon: 'platform', title: 'Raise oil platform',
+        desc: locked ? `Requires the ${AGES[pf.minAge!].name}. ${pf.desc}` : pf.desc, enabled: !locked, cost: pf.cost, time: pf.time,
+      });
     }
     if (b.build >= 1000 && b.kind === EntityKind.MissileSilo) {
       buttons.push({ id: 'launch', key: 'W', icon: 'nuke', title: 'Launch', desc: `Fire a stored missile at the point you click. Moves the doomsday clock to ${doomsday + 1} of ${DOOMSDAY_LIMIT}; at ${DOOMSDAY_LIMIT} the world ends and everyone loses.`, enabled: b.aux > 0, badge: b.aux || undefined });
@@ -944,7 +963,7 @@ async function storeSave(data: SaveData) {
   saveIsAuto = false;
   const mins = Math.floor(data.tick / TICK_HZ / 60);
   const nation = nationOf(data.setup.players[LOCAL].nation).name;
-  const summary = `${nation} · ${data.setup.players.length} players · ${data.setup.mapType} · ${mins} min`;
+  const summary = `${nation} · ${data.setup.players.length} players · ${data.setup.mapType === RANDOM_MAP ? 'random map' : mapStyle(data.setup.mapType).name} · ${mins} min`;
   const id = auto ? 'auto' : `save-${Date.now()}`;
   try {
     await writeSave({ id, name: auto ? 'Autosave' : `Saved game`, savedAt: Date.now(), tick: data.tick, auto, summary }, data);

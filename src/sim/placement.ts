@@ -1,5 +1,5 @@
 import { DepositKind, TERRAIN, Terrain } from '../data/terrain';
-import { ENTITY_DEFS, EntityKind, FARM_RANGE, FARMS_PER_CITY, FOREST_RANGE } from '../data/entities';
+import { ENTITY_DEFS, EntityKind, FARM_RANGE, FARMS_PER_CITY, FOREST_RANGE, PLATFORM_RANGE } from '../data/entities';
 import { FP } from './fixed';
 import { MapData } from './mapgen';
 
@@ -48,6 +48,12 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
       if (tx < 0 || ty < 0 || tx >= m.size || ty >= m.size) return { ok: false, reason: 'Outside the map' };
       const i = ty * m.size + tx;
       const t = m.terrain[i] as Terrain;
+      if (def.placement === 'onSeaOil') {
+        // Out at sea: open water only; borders do not reach the open sea.
+        if (!TERRAIN[t].navalPassable) return { ok: false, reason: 'Oil platforms stand in open water' };
+        if (ctx.occupied(tx, ty)) return { ok: false, reason: 'Blocked by a building' };
+        continue;
+      }
       if (!TERRAIN[t].buildable) return { ok: false, reason: 'Cannot build on this terrain' };
       if (m.forest[i]) return { ok: false, reason: 'Blocked by forest' };
       if (ctx.occupied(tx, ty)) return { ok: false, reason: 'Blocked by a building' };
@@ -62,7 +68,7 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
     }
   }
   if (coversOre && def.placement !== 'onOre') return { ok: false, reason: 'Ore deposits are for mines' };
-  if (coversOil && def.placement !== 'onOil') return { ok: false, reason: 'Oil deposits are for oil wells' };
+  if (coversOil && def.placement !== 'onOil' && def.placement !== 'onSeaOil') return { ok: false, reason: 'Oil deposits are for oil wells' };
 
   const cx = x / FP, cy = y / FP;
   switch (def.placement) {
@@ -114,6 +120,14 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
         }
       }
       if (water < 3) return { ok: false, reason: 'Docks must touch the water' };
+      break;
+    }
+    case 'onSeaOil': {
+      if (!coversOil) return { ok: false, reason: 'Must be built over an offshore oil field' };
+      const docks = ctx.buildings().filter((b) => b.kind === EntityKind.Dock && b.owner === player);
+      if (!docks.some((d) => sq(d.x - cx) + sq(d.y - cy) <= PLATFORM_RANGE * PLATFORM_RANGE)) {
+        return { ok: false, reason: `Needs one of your docks within ${PLATFORM_RANGE} tiles` };
+      }
       break;
     }
     case 'onOil':

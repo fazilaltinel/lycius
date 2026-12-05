@@ -1,3 +1,4 @@
+import { EntityKind } from '../data/entities';
 import * as THREE from 'three';
 import { AnimalLayer } from './animals';
 import { FX, UI } from '../data/palette';
@@ -11,7 +12,7 @@ import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
 import { RoadLayer } from './roads';
-import { buildTerrain, clearDecor, clearTrees, flattenUnder, sampleHeight, WATER_Y } from './terrain';
+import { buildTerrain, clearDecor, clearTrees, flattenUnder, hideRuins, sampleHeight, WATER_Y } from './terrain';
 import { footprintRect } from '../sim/placement';
 
 export class GameScene {
@@ -62,6 +63,7 @@ export class GameScene {
     const ground = terrain.getObjectByName('ground') as THREE.Mesh;
     this.entities.onNewBuilding = (kind, fx, fy) => {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
+      if (kind === EntityKind.OilPlatform) return; // stands in the sea: leave the sea floor alone
       flattenUnder(ground, map, x0, y0, x1, y1);
       clearDecor(map, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
       clearTrees(x0, y0, x1, y1);
@@ -114,6 +116,14 @@ export class GameScene {
 
   dispose() {
     this.unwatch();
+  }
+
+  private ruinsShown = 0;
+  /** Explored ruins disappear from the map. */
+  setRuinsTaken(taken: number[]) {
+    if (taken.length === this.ruinsShown) return;
+    this.ruinsShown = taken.length;
+    hideRuins(this.scene, taken);
   }
 
   /** Oil seeps appear once the player can use them (Industrial age). */

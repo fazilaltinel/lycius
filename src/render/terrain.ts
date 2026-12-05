@@ -5,6 +5,7 @@ import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
 import { fbm } from '../sim/noise';
+import { climateLook } from './climate';
 
 export const HEIGHT_SCALE = 0.055;
 export const WATER_Y = SEA_LEVEL * HEIGHT_SCALE - 0.15;
@@ -18,6 +19,7 @@ export const TERRAIN_COLORS: Record<number, string> = {
   [Terrain.Steppe]: '#a9a764',
   [Terrain.Hill]: '#8f8a62',
   [Terrain.Mountain]: '#8e8b91',
+  [Terrain.Ford]: '#8aa596',
 };
 
 /**
@@ -102,17 +104,19 @@ export function buildTerrain(map: MapData): THREE.Group {
   const col = new Float32Array(vcount * 3);
   const tmp = new THREE.Color();
   const acc = new THREE.Color();
-  const snow = new THREE.Color('#e9e7ef');
-  const forestTint = new THREE.Color('#4f7a3a');
-  const lush = new THREE.Color('#5f9a3e');
-  const dry = new THREE.Color('#b3a866');
-  const rock = new THREE.Color('#8b806d');
+  const look = climateLook(map.climate);
+  const snow = new THREE.Color('#eef1f4');
+  const forestTint = new THREE.Color(look.forestTint);
+  const lush = new THREE.Color(look.lush);
+  const dry = new THREE.Color(look.dry);
+  const rock = new THREE.Color(look.rock);
   for (let vy = 0; vy <= s; vy++) {
     for (let vx = 0; vx <= s; vx++) {
       let hs = 0;
       let n = 0;
       acc.setRGB(0, 0, 0);
       let forestN = 0;
+      let mountainN = 0;
       for (let dy = -1; dy <= 0; dy++) {
         for (let dx = -1; dx <= 0; dx++) {
           const tx = vx + dx;
@@ -120,9 +124,10 @@ export function buildTerrain(map: MapData): THREE.Group {
           if (tx < 0 || ty < 0 || tx >= s || ty >= s) continue;
           const i = ty * s + tx;
           hs += Math.max(map.height[i], SEA_LEVEL - 14);
-          tmp.set(TERRAIN_COLORS[map.terrain[i]]);
+          tmp.set(look.ground[map.terrain[i] as Terrain]);
           acc.r += tmp.r; acc.g += tmp.g; acc.b += tmp.b;
           forestN += map.forest[i];
+          if (map.terrain[i] === Terrain.Mountain) mountainN++;
           n++;
         }
       }
@@ -140,7 +145,8 @@ export function buildTerrain(map: MapData): THREE.Group {
       // Steep ground shows bare rock.
       const slope = Math.abs(vertexRaw(map, vx + 1, vy) - vertexRaw(map, vx - 1, vy)) + Math.abs(vertexRaw(map, vx, vy + 1) - vertexRaw(map, vx, vy - 1));
       if (slope > 14 && h > SEA_LEVEL + 4) acc.lerp(rock, Math.min(0.75, (slope - 14) / 30));
-      if (h > 205) acc.lerp(snow, Math.min(1, (h - 205) / 30));
+      // Ridges read as bare rock; in snowy lands their tops are white.
+      if (mountainN) acc.lerp(look.snowPeaks ? snow : rock, (mountainN / n) * (look.snowPeaks ? 0.85 : 0.5));
       // subtle per-vertex variation so large fields don't look flat
       const jitter = (hash2(vx, vy, 77) - 0.5) * 0.06;
       col[vi * 3] = acc.r + jitter;
@@ -174,9 +180,9 @@ export function buildTerrain(map: MapData): THREE.Group {
 
   // --- water plane
   const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(s + 40, s + 40),
+    new THREE.PlaneGeometry(s + 400, s + 400), // open sea well past the edge, never a void
     new THREE.MeshPhongMaterial({
-      color: '#4c7fa8',
+      color: look.water,
       transparent: true,
       opacity: 0.78,
       shininess: 90,
@@ -188,6 +194,7 @@ export function buildTerrain(map: MapData): THREE.Group {
   water.name = 'water';
   group.add(water);
 
+  group.add(buildFords(map));
   group.add(buildForests(map));
   group.add(buildDecor(map));
   group.add(buildDeposits(map));
@@ -303,6 +310,7 @@ function kitForest(trees: { x: number; y: number; z: number; sc: number; pine: b
 
 function buildForests(map: MapData): THREE.Group {
   const s = map.size;
+  const pineShare = climateLook(map.climate).pines;
   const trees: { x: number; y: number; z: number; sc: number; pine: boolean }[] = [];
   for (let y = 0; y < s; y++) {
     for (let x = 0; x < s; x++) {
@@ -314,7 +322,7 @@ function buildForests(map: MapData): THREE.Group {
         const jy = hash2(x, y * 3 + t, 12);
         const px = x + 0.15 + jx * 0.7;
         const pz = y + 0.15 + jy * 0.7;
-        const pine = map.terrain[i] === Terrain.Hill || hash2(x, y, 13) > 0.65;
+        const pine = map.terrain[i] === Terrain.Hill || hash2(x, y, 13) > 1 - pineShare;
         trees.push({ x: px, y: sampleHeight(map, px, pz), z: pz, sc: 0.75 + hash2(x, y, 14 + t) * 0.5, pine });
       }
     }
@@ -438,8 +446,10 @@ function rareModel(kind: DepositKind): THREE.BufferGeometry | null {
 function buildDeposits(map: MapData): THREE.Group {
   const group = new THREE.Group();
   const ores = map.deposits.filter((d) => d.kind === DepositKind.Ore);
-  const rares = map.deposits.filter((d) => d.kind !== DepositKind.Ore && d.kind !== DepositKind.Oil);
-  const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil);
+  const rares = map.deposits.filter((d) => d.kind >= DepositKind.Spices && d.kind <= DepositKind.Horses);
+  const wet = (d: { x: number; y: number }) => map.terrain[d.y * map.size + d.x] <= Terrain.Shallows;
+  const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil && !wet(d));
+  const seaOils = map.deposits.filter((d) => d.kind === DepositKind.Oil && wet(d));
 
   const rockGeo = new THREE.DodecahedronGeometry(0.35, 0);
   const rocks = new THREE.InstancedMesh(
@@ -515,7 +525,131 @@ function buildDeposits(map: MapData): THREE.Group {
     tar.position.set(px, y + 0.01, pz);
     oil.add(rim, tar);
   }
+  // Offshore fields: a dark sheen on the water with a marker buoy.
+  const slickMat = new THREE.MeshPhongMaterial({ color: '#16130f', shininess: 160, specular: new THREE.Color('#b6a7d8'), transparent: true, opacity: 0.75, depthWrite: false });
+  const buoyGeo = mergeGeometries([
+    painted(new THREE.CylinderGeometry(0.09, 0.12, 0.2, 8).translate(0, 0.08, 0), '#c9503f'),
+    painted(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 4).translate(0, 0.32, 0), '#3a3f38'),
+    painted(new THREE.BoxGeometry(0.12, 0.08, 0.02).translate(0.06, 0.42, 0), '#e4d3b2'),
+  ])!;
+  const buoyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  for (const d of seaOils) {
+    const px = d.x + 0.5, pz = d.y + 0.5;
+    const slick = new THREE.Mesh(seep(d.x * 5 + d.y * 11), slickMat);
+    slick.scale.set(1.6, 1, 1.3);
+    slick.position.set(px, WATER_Y + 0.02, pz);
+    const buoy = new THREE.Mesh(buoyGeo, buoyMat);
+    buoy.position.set(px + 0.6, WATER_Y, pz - 0.4);
+    slick.renderOrder = 3;
+    oil.add(slick, buoy);
+  }
   group.add(oil);
+
+  // Fish: rings on the water and fins breaking the surface. Whales: a dark back and a blow.
+  const fish = map.deposits.filter((d) => d.kind === DepositKind.Fish);
+  const whales = map.deposits.filter((d) => d.kind === DepositKind.Whale);
+  const waterSet = (list: typeof fish, geo: THREE.BufferGeometry, transparent = false) => {
+    if (!list.length) return;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true, transparent, opacity: transparent ? 0.85 : 1, depthWrite: !transparent }), list.length);
+    list.forEach((d, i) => {
+      q.setFromEuler(e.set(0, hash2(d.x, d.y, 43) * Math.PI * 2, 0));
+      m.compose(v.set(d.x + 0.5, WATER_Y + 0.01, d.y + 0.5), q, sc.set(1, 1, 1));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.renderOrder = 3; // over the water surface
+    group.add(mesh);
+  };
+  const fin = (x: number, z: number, r: number) => new THREE.ConeGeometry(0.07, 0.2, 3).rotateZ(-0.35).rotateY(r).translate(x, 0.07, z);
+  // A jumping fish: a silver body arcing out of the water.
+  const leaper = (x: number, z: number, r: number) => new THREE.SphereGeometry(0.1, 6, 4).scale(1.8, 0.7, 0.7).rotateZ(0.6).rotateY(r).translate(x, 0.22, z);
+  waterSet(fish, mergeGeometries([
+    painted(new THREE.RingGeometry(0.3, 0.38, 24).rotateX(-Math.PI / 2), '#f2fbfc'),
+    painted(new THREE.RingGeometry(0.62, 0.67, 28).rotateX(-Math.PI / 2), '#d6eef2'),
+    painted(new THREE.RingGeometry(0.92, 0.95, 32).rotateX(-Math.PI / 2), '#c2e2e8'),
+    painted(fin(0.18, -0.1, 0.3), '#b8c4ca'), painted(fin(-0.25, 0.15, 2.1), '#b8c4ca'), painted(fin(0.05, 0.3, 4.0), '#c9d3d8'),
+    painted(leaper(-0.05, -0.25, 1.2), '#dfe7ea'), painted(leaper(0.35, 0.25, 3.6), '#dfe7ea'),
+  ])!, true);
+  waterSet(whales, mergeGeometries([
+    painted(new THREE.SphereGeometry(0.5, 10, 6).scale(1.5, 0.28, 0.6).translate(0, 0.02, 0), '#2f3a42'),
+    painted(new THREE.ConeGeometry(0.22, 0.12, 3).rotateX(Math.PI / 2).scale(1.6, 1, 0.5).translate(-0.95, 0.06, 0), '#2f3a42'),
+    painted(new THREE.ConeGeometry(0.08, 0.45, 6).translate(0.45, 0.32, 0), '#e8f2f4'),
+    painted(new THREE.RingGeometry(0.85, 0.9, 28).rotateX(-Math.PI / 2), '#c9e3e8'),
+  ])!);
+
+  // Ruins: a fallen trilithon and a broken column. Hidden once explored (see hideRuins).
+  const ruinIdx: number[] = [];
+  map.deposits.forEach((d, i) => { if (d.kind === DepositKind.Ruins) ruinIdx.push(i); });
+  if (ruinIdx.length) {
+    const STONE = '#cfc4ad', DARKSTONE = '#a99f8a';
+    const geo = mergeGeometries([
+      painted(new THREE.BoxGeometry(1.2, 0.06, 1.0).translate(0, 0.03, 0), '#9a8f7a'),
+      painted(new THREE.BoxGeometry(0.18, 0.62, 0.2).translate(-0.3, 0.34, -0.1), STONE),
+      painted(new THREE.BoxGeometry(0.18, 0.62, 0.2).translate(0.22, 0.34, -0.1), STONE),
+      painted(new THREE.BoxGeometry(0.78, 0.14, 0.24).translate(-0.04, 0.72, -0.1), DARKSTONE),
+      painted(new THREE.CylinderGeometry(0.09, 0.1, 0.34, 8).translate(0.38, 0.2, 0.28), STONE),
+      painted(new THREE.CylinderGeometry(0.09, 0.09, 0.5, 8).rotateZ(Math.PI / 2).rotateY(0.6).translate(-0.25, 0.1, 0.3), DARKSTONE),
+    ])!;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), ruinIdx.length);
+    ruinIdx.forEach((di, i) => {
+      const d = map.deposits[di];
+      const px = d.x + 0.5, pz = d.y + 0.5;
+      q.setFromEuler(e.set(0, hash2(d.x, d.y, 44) * Math.PI * 2, 0));
+      m.compose(v.set(px, sampleHeight(map, px, pz), pz), q, sc.set(1, 1, 1));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    mesh.name = 'ruins';
+    mesh.userData.depositIndex = ruinIdx;
+    group.add(mesh);
+  }
+  return group;
+}
+
+/** Hide explored ruins (deposit indices). */
+export function hideRuins(root: THREE.Object3D, taken: Iterable<number>) {
+  const mesh = root.getObjectByName('ruins') as THREE.InstancedMesh | undefined;
+  if (!mesh) return;
+  const idx = mesh.userData.depositIndex as number[];
+  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
+  let changed = false;
+  for (const t of taken) {
+    const i = idx.indexOf(t);
+    if (i < 0) continue;
+    mesh.setMatrixAt(i, zero);
+    changed = true;
+  }
+  if (changed) mesh.instanceMatrix.needsUpdate = true;
+}
+
+/** Fords: pale gravel bars and stepping stones breaking the surface, so crossings read at a glance. */
+function buildFords(map: MapData): THREE.Group {
+  const group = new THREE.Group();
+  const tiles: number[] = [];
+  for (let i = 0; i < map.size * map.size; i++) if (map.terrain[i] === Terrain.Ford) tiles.push(i);
+  if (!tiles.length) return group;
+  const stone = new THREE.CylinderGeometry(0.16, 0.2, 0.08, 7);
+  const stones = new THREE.InstancedMesh(stone, new THREE.MeshLambertMaterial({ color: '#cfc4ad', flatShading: true }), tiles.length * 3);
+  const bar = new THREE.CircleGeometry(0.62, 10).rotateX(-Math.PI / 2);
+  const bars = new THREE.InstancedMesh(bar, new THREE.MeshLambertMaterial({ color: '#b9ab86', transparent: true, opacity: 0.55, depthWrite: false }), tiles.length);
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
+  let k = 0;
+  tiles.forEach((i, j) => {
+    const x = i % map.size, y = (i / map.size) | 0;
+    m.compose(v.set(x + 0.5, WATER_Y + 0.012, y + 0.5), q.identity(), sc.set(1, 1, 1));
+    bars.setMatrixAt(j, m);
+    for (let r = 0; r < 3; r++) {
+      if (hash2(x * 3 + r, y, 61) < 0.35) continue;
+      const px = x + 0.2 + hash2(x, y * 3 + r, 62) * 0.6, pz = y + 0.2 + hash2(x + r, y, 63) * 0.6;
+      const s = 0.7 + hash2(x, y, 64 + r) * 0.6;
+      q.setFromEuler(e.set(0, hash2(r, x, y) * 3, 0));
+      m.compose(v.set(px, WATER_Y + 0.02, pz), q, sc.set(s, 1, s));
+      stones.setMatrixAt(k++, m);
+    }
+  });
+  stones.count = k;
+  stones.receiveShadow = true;
+  group.add(bars, stones);
   return group;
 }
 

@@ -483,7 +483,13 @@ export class AiPlayer {
         const wantT = this.needsNavy(v) ? Math.min(6, Math.ceil(this.waveSize() / 10) + 1) : 0;
         const queuedT = q ? q.filter((k) => k === EntityKind.Transport).length : 0;
         const ship = this.me.tiers.naval;
-        if (v.transports.length + queuedT < wantT && this.afford(ENTITY_DEFS[EntityKind.Transport].cost)) {
+        // A few fishing boats work the home waters (they find fish by themselves).
+        const boats = e.count ? [...Array(e.count).keys()].filter((i) => e.alive[i] && e.owner[i] === this.player && e.kind[i] === EntityKind.FishingBoat).length : 0;
+        const queuedF = q ? q.filter((k) => k === EntityKind.FishingBoat).length : 0;
+        const wantF = w.map.deposits.some((d) => d.kind === DepositKind.Fish || d.kind === DepositKind.Whale) ? 2 + v.cities.length : 0;
+        if (boats + queuedF < wantF && this.afford(ENTITY_DEFS[EntityKind.FishingBoat].cost)) {
+          issue({ type: 'train', building: b, kind: EntityKind.FishingBoat, count: 1 });
+        } else if (v.transports.length + queuedT < wantT && this.afford(ENTITY_DEFS[EntityKind.Transport].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.Transport, count: 1 });
         } else if (v.fleet.length < Math.max(3, Math.floor(v.army.length / 4)) && (ENTITY_DEFS[ship].minAge ?? 0) <= this.me.age && this.afford(ENTITY_DEFS[ship].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.Galley, count: 1 });

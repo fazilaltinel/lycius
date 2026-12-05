@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ENTITY_DEFS, EntityKind } from '../src/data/entities';
-import { DepositKind } from '../src/data/terrain';
+import { DepositKind, RARE_INCOME } from '../src/data/terrain';
 import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
 import { checkPlacement, snapBuilding } from '../src/sim/placement';
@@ -10,6 +10,9 @@ const setup = (seed: number, res: GameSetup['startResources'] = 'deathmatch'): G
   seed, mapSize: 'medium', mapType: 'continental', startResources: res,
   players: [0, 1].map((i) => ({ nation: 'aurelia', color: i, team: i, ai: false })),
 });
+
+/** Farms alone: drop the rare resources (their income would add to the rates measured here). */
+const noRares = (w: World) => { w.map.deposits = w.map.deposits.filter((d) => !RARE_INCOME[d.kind]); return w; };
 
 const byKind = (w: World, p: number, k: EntityKind) => {
   const out: number[] = [];
@@ -38,7 +41,7 @@ function findSpot(w: World, p: number, kind: EntityKind, from?: { x: number; y: 
 
 describe('economy', () => {
   it('citizens build a farm, then gather food from it', () => {
-    const w = new World(setup(5));
+    const w = noRares(new World(setup(5)));
     const cits = byKind(w, 0, EntityKind.Citizen).slice(0, 4);
     const [fx, fy] = findSpot(w, 0, EntityKind.Farm);
     const timber0 = w.players[0].res.timber;
@@ -57,7 +60,7 @@ describe('economy', () => {
   });
 
   it('gather rate is capped', () => {
-    const w = new World(setup(5));
+    const w = noRares(new World(setup(5)));
     w.players[0].caps.food = 50;
     const cits = byKind(w, 0, EntityKind.Citizen).slice(0, 4);
     const [fx, fy] = findSpot(w, 0, EntityKind.Farm);

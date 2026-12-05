@@ -93,6 +93,8 @@ describe('navy', () => {
     run(w, 1, [{ type: 'attack', ids: [spear], target: ship }]);
     expect(w.ents.attackTarget[spear]).toBe(-1);
     const hp0 = w.ents.hp[dock];
+    // Ordered at the dock, the ship bombards it from the water.
+    run(w, 1, [{ type: 'attack', ids: [ship], target: dock }], 1);
     run(w, 300);
     expect(w.ents.hp[dock]).toBeLessThan(hp0);
   });

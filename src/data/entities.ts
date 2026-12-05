@@ -82,6 +82,9 @@ export const enum EntityKind {
   // Nuclear
   MissileSilo = 77,
   Nuke = 78,
+  // Sea economy
+  FishingBoat = 79,
+  OilPlatform = 80,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
@@ -132,7 +135,9 @@ export type PlacementRule =
   /** Footprint must cover an oil deposit. */
   | 'onOil'
   /** Land at the shore: water must touch the footprint. */
-  | 'coast';
+  | 'coast'
+  /** Open water over an offshore oil field, within reach of one of your docks. */
+  | 'onSeaOil';
 
 export interface GatherDef {
   resource: ResourceId;
@@ -140,6 +145,8 @@ export interface GatherDef {
   rate: number;
   /** Max workers. */
   slots: number;
+  /** Runs itself at full crew (oil platforms): no citizens needed. */
+  auto?: boolean;
 }
 
 export interface EntityDef {
@@ -170,6 +177,8 @@ export interface EntityDef {
   attack?: AttackDef;
   /** Earliest age (0 = Ancient) to build or train this. */
   minAge?: number;
+  /** Builds itself once placed (oil platforms, out at sea where citizens cannot go). */
+  selfBuild?: boolean;
   /** Upgrade line and tier (0 = base unit). */
   line?: UnitLine;
   /**
@@ -201,6 +210,12 @@ export interface EntityDef {
 }
 
 export const FARM_RANGE = 9;
+/** Fishing: income per boat working a spot, per minute. */
+export const FISH_FOOD = 30;
+export const WHALE_FOOD = 22;
+export const WHALE_METAL = 16;
+/** Oil platforms must be within this many tiles of one of your docks. */
+export const PLATFORM_RANGE = 24;
 export const FARMS_PER_CITY = 5;
 export const FOREST_RANGE = 4;
 
@@ -320,8 +335,19 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
   [EntityKind.Dock]: {
     kind: EntityKind.Dock, name: 'Dock', building: true, footprint: 3, hp: 1100, speed: 0, sight: 7, radius: 0,
     cost: { timber: 150 }, time: 25, placement: 'coast', armor: 'building',
-    trains: [EntityKind.Transport, EntityKind.Galley],
-    desc: 'Builds ships. Place it on the shore.',
+    trains: [EntityKind.FishingBoat, EntityKind.Transport, EntityKind.Galley],
+    desc: 'Builds ships and fishing boats; from the Industrial age it also raises oil platforms offshore. Place it on the shore.',
+  },
+  [EntityKind.FishingBoat]: {
+    kind: EntityKind.FishingBoat, name: 'Fishing boat', building: false, footprint: 0, hp: 120, speed: 3.6, sight: 7, radius: 0.5,
+    cost: { timber: 60 }, time: 10, armor: 'naval', naval: true,
+    desc: `Works fish (+${FISH_FOOD} food/min) and whales (+${WHALE_FOOD} food, +${WHALE_METAL} metal/min). Finds the nearest free school by itself; one boat per spot.`,
+  },
+  [EntityKind.OilPlatform]: {
+    kind: EntityKind.OilPlatform, name: 'Oil platform', building: true, footprint: 2, hp: 900, speed: 0, sight: 5, radius: 0,
+    cost: { timber: 150, metal: 150 }, time: 30, placement: 'onSeaOil', armor: 'building', minAge: 5, selfBuild: true,
+    gather: { resource: 'oil', rate: 30, slots: 3, auto: true },
+    desc: `Pumps an offshore oil field (+90 oil/min) with no crew. Raise it from a dock, within ${PLATFORM_RANGE} tiles; it builds itself.`,
   },
   [EntityKind.Transport]: {
     kind: EntityKind.Transport, name: 'Transport', building: false, footprint: 0, hp: 320, speed: 4.2, sight: 8, radius: 0.7,

@@ -8,6 +8,7 @@ import { deleteSave, SaveMeta } from '../net/saves';
 import { PLAYER_COLORS } from '../data/players';
 import { StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
+import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
 import { ICONS } from './icons';
 
@@ -32,7 +33,7 @@ export class MainMenu {
     { nation: 'kutaria', color: 2, team: 2, ai: true, difficulty: 'moderate' },
   ];
   private settings = {
-    mapType: 'continental' as MapType,
+    mapType: 'anatolian-plateau' as MapType,
     mapSize: 'medium' as MapSize,
     startResources: 'deathmatch' as StartResources,
     timeLimit: 0,
@@ -175,7 +176,16 @@ export class MainMenu {
     const row = (label: string, ctrl: HTMLElement) => {
       grid.append(el('span', 'set-label', label), ctrl);
     };
-    row('Map', segmented([['continental', 'Continental'], ['highlands', 'Highlands'], ['coastal', 'Coastal'], ['islands', 'Islands']], this.settings.mapType, (v) => { this.settings.mapType = v as MapType; this.render(); }));
+    // Map styles as in RoN: pick one, or let the seed choose.
+    if (this.settings.mapType !== RANDOM_MAP && !MAP_STYLES.some((m) => m.id === this.settings.mapType)) this.settings.mapType = mapStyle(this.settings.mapType).id;
+    const mapCell = el('div', 'map-pick');
+    const mapSel = select([[RANDOM_MAP, 'Random map'], ...MAP_STYLES.map((m) => [m.id, m.name] as [string, string])], this.settings.mapType, (v) => { this.settings.mapType = v as MapType; this.render(); });
+    const style = this.settings.mapType === RANDOM_MAP ? null : mapStyle(this.settings.mapType);
+    const AMOUNT = ['scarce', 'uncommon', 'average', 'plenty'];
+    mapCell.append(mapSel, el('div', 'map-blurb', style
+      ? `${style.blurb}<span class="map-res">Timber ${AMOUNT[style.timber]} · Metal ${AMOUNT[style.metal]} · Oil ${AMOUNT[style.oil]} · Rare goods ${AMOUNT[style.rares]}${style.fish ? ` · Fish ${AMOUNT[style.fish]}` : ''}</span>`
+      : 'One of the seventeen map styles, chosen when the game starts.'));
+    row('Map', mapCell);
     row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; }));
     row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
     const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
@@ -193,7 +203,6 @@ export class MainMenu {
     seedBox.append(seed, dice);
     row('Seed', seedBox);
     set.appendChild(grid);
-    if (this.settings.mapType === 'islands') set.appendChild(el('div', 'note', 'Islands need ships to reach rivals; navies arrive in a later version.'));
     p.appendChild(set);
 
     // Start

@@ -60,7 +60,7 @@ export class Backdrop {
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'backdrop';
     document.body.prepend(this.canvas);
-    this.map = generateMap({ seed: 12, size: 'small', type: 'coastal', players: 2 });
+    this.map = generateMap({ seed: 12, size: 'small', type: 'lycian-coast', players: 2 });
     this.layout();
     void assetsReady.then(() => {
       if (this.disposed) return;

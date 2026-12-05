@@ -83,6 +83,7 @@ function snapshot() {
       events: pendingEvents,
       doomsday: w.doomsday,
       cities: [...w.cityNames],
+      ruins: [...w.ruinsTaken],
       tick: w.tick,
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
       ents: buf,

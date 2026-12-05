@@ -406,6 +406,48 @@ function steelShip(parent: THREE.Object3D, look: 'ironclad' | 'destroyer' | 'cru
 }
 
 /** Dock: shore building with a pier; the pier side is rotated toward the water per instance. */
+/** A small fishing boat: open hull, a stub mast with a sail in team colours, a net boom. */
+function fishingBoatModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  n.push(...hull(1.0, 0.4, 0.22, '#7a5a3f', -0.08));
+  n.push(part(new THREE.BoxGeometry(0.36, 0.03, 0.6).translate(0, 0.14, 0.05), '#a7865f'));
+  n.push(part(new THREE.CylinderGeometry(0.02, 0.025, 0.7, 5).translate(0, 0.49, -0.05), DARK_WOOD));
+  team.push(new THREE.BoxGeometry(0.02, 0.32, 0.34).translate(0, 0.58, 0.1));
+  n.push(part(new THREE.CylinderGeometry(0.012, 0.012, 0.6, 4).rotateZ(1.0).translate(0.22, 0.38, 0.28), DARK_WOOD)); // net boom
+  n.push(part(new THREE.BoxGeometry(0.16, 0.1, 0.16).translate(0.08, 0.2, 0.3), '#c9b48a')); // catch basket
+  return model(n, team, parent);
+}
+
+/** Offshore oil platform: a deck on four legs, a lattice derrick, a crane and a flare stack. */
+function platformModel(parent: THREE.Object3D) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  const STEEL = '#8a8f93', RUST = '#8a5a3c';
+  for (const [x, z] of [[-0.65, -0.65], [0.65, -0.65], [0.65, 0.65], [-0.65, 0.65]]) {
+    n.push(part(new THREE.CylinderGeometry(0.09, 0.11, 1.1, 8).translate(x, -0.15, z), RUST));
+  }
+  n.push(part(new THREE.BoxGeometry(1.75, 0.14, 1.75).translate(0, 0.45, 0), STEEL));
+  n.push(part(new THREE.BoxGeometry(0.6, 0.35, 0.5).translate(0.45, 0.7, 0.5), '#b9b2a3')); // quarters
+  team.push(new THREE.BoxGeometry(0.62, 0.06, 0.52).translate(0.45, 0.9, 0.5));
+  // Derrick: four tapering legs and cross braces.
+  const H = 1.7, b0 = 0.28, b1 = 0.07;
+  for (const [sx, sz] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+    const g = new THREE.CylinderGeometry(0.02, 0.02, H, 4);
+    const lean = Math.atan2(b0 - b1, H);
+    g.rotateZ(-sx * lean).rotateX(sz * lean);
+    n.push(part(g.translate(sx * (b0 + b1) / 2 - 0.3, 0.52 + H / 2, sz * (b0 + b1) / 2 - 0.3), GUNMETAL));
+  }
+  for (let k = 1; k < 4; k++) {
+    const y = 0.52 + (k * H) / 4, w = b0 - ((b0 - b1) * k) / 4;
+    n.push(part(new THREE.BoxGeometry(w * 2, 0.03, w * 2).translate(-0.3, y, -0.3), GUNMETAL));
+  }
+  n.push(part(new THREE.CylinderGeometry(0.025, 0.025, 0.9, 5).rotateZ(0.9).translate(0.5, 0.95, -0.4), '#d9a23b')); // crane jib
+  n.push(part(new THREE.CylinderGeometry(0.04, 0.05, 0.8, 6).rotateZ(-0.5).translate(-0.8, 0.85, 0.6), STEEL)); // flare boom
+  n.push(part(new THREE.ConeGeometry(0.06, 0.18, 6).translate(-1.0, 1.3, 0.6), '#f0a040'));
+  return model(n, team, parent);
+}
+
 function dockModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
   n.push(part(new THREE.BoxGeometry(1.4, 0.7, 1.2).translate(-0.6, 0.35, 0.4), '#8f6c4a'));
@@ -744,6 +786,8 @@ export class EntityRenderer {
         && !!t.push(new THREE.BoxGeometry(2.52, 0.1, 0.02).translate(-0.15, 1.0, 0.51)), factoryModel),
       [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.Dock]: dockModel(this.group),
+      [EntityKind.FishingBoat]: fishingBoatModel(this.group),
+      [EntityKind.OilPlatform]: platformModel(this.group),
       [EntityKind.Airbase]: airbaseModel(this.group),
       [EntityKind.MissileSilo]: siloModel(this.group),
       [EntityKind.Pyramids]: wonderModel(this.group, EntityKind.Pyramids),

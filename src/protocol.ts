@@ -68,4 +68,6 @@ export type FromWorker =
       doomsday: number;
       /** Names of the cities standing: [entity id, name]. */
       cities: [number, string][];
+      /** Ruins already collected (deposit indices). */
+      ruins: number[];
     };

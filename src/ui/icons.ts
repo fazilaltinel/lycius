@@ -47,6 +47,8 @@ export const ICONS = {
   factory: wrap(`<path d="M2 21h20"/><path d="M3 21V11l5 3V11l5 3V11l5 3v7"/><path d="M18 14V4h3v17" fill="currentColor"/>`),
   ship: wrap(`<path d="M3 16h18l-3 4H6z" fill="currentColor"/><path d="M11 4v12M11 5l7 8h-7"/>`),
   transport: wrap(`<path d="M3 15h18l-3 5H6z" fill="currentColor"/><rect x="7" y="9" width="4" height="4"/><rect x="13" y="9" width="4" height="4"/>`),
+  fishboat: wrap(`<path d="M3 15h18l-3 5H6z" fill="currentColor"/><path d="M12 15V5M12 6l6 3"/><path d="M6 11c1.5-1.6 3.5-1.6 5 0-1.5 1.6-3.5 1.6-5 0z"/>`),
+  platform: wrap(`<path d="M2 20c3 0 3-1.5 5-1.5S10 20 12 20s3-1.5 5-1.5 3 1.5 5 1.5"/><path d="M6 17V12M18 17V12"/><rect x="4" y="9" width="16" height="3" fill="currentColor"/><path d="M12 9V3l3 6"/>`),
   dock: wrap(`<path d="M2 19c3 0 3-1.5 5-1.5S10 19 12 19s3-1.5 5-1.5 3 1.5 5 1.5"/><path d="M4 15V9l5-4 5 4v6"/><path d="M14 13h7"/>`),
   unload: wrap(`<path d="M3 13h18l-3 5H6z" fill="currentColor"/><path d="M12 3v7M9 7l3 3 3-3"/>`),
   plane: wrap(`<path d="M12 2v20M4 11l8 2 8-2M8 20l4-2 4 2"/>`),

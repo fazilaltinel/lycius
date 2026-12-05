@@ -507,3 +507,9 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 }
 .city-label.building { opacity: 0.6; }
 .cl-flag { display: block; width: 11px; height: 15px; flex: none; }
+
+/* ---------- lobby map picker ---------- */
+.map-pick { display: flex; flex-direction: column; gap: 6px; }
+.map-pick select { max-width: 260px; }
+.map-blurb { font-size: 12px; line-height: 1.45; color: var(--text-1); max-width: 520px; }
+.map-res { display: block; margin-top: 3px; font-family: var(--font-ui); font-size: var(--fs-xs); letter-spacing: 0.04em; color: var(--dim); }

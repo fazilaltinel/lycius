@@ -2,7 +2,7 @@ import { PLAYER_COLORS, colorOf } from '../data/players';
 import { UI } from '../data/palette';
 import { EntityKind } from '../data/entities';
 import { MapData } from '../sim/mapgen';
-import { TERRAIN_COLORS } from '../render/terrain';
+import { climateLook } from '../render/climate';
 import { RenderEnt } from '../render/entities';
 
 export class Minimap {
@@ -66,7 +66,7 @@ export class Minimap {
     const ctx = this.base.getContext('2d')!;
     const img = ctx.createImageData(m.size, m.size);
     const rgb = (hex: string) => [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
-    const pal = Object.fromEntries(Object.entries(TERRAIN_COLORS).map(([k, v]) => [k, rgb(v)]));
+    const pal = Object.fromEntries(Object.entries(climateLook(m.climate).ground).map(([k, v]) => [k, rgb(v)]));
     const forest = rgb('#3f6b3c');
     for (let i = 0; i < m.size * m.size; i++) {
       let c = pal[m.terrain[i]];

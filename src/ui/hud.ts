@@ -52,6 +52,8 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.OilWell]: 'oil',
   [EntityKind.Dock]: 'dock',
   [EntityKind.Transport]: 'transport',
+  [EntityKind.FishingBoat]: 'fishboat',
+  [EntityKind.OilPlatform]: 'platform',
   [EntityKind.Airbase]: 'airbase',
   [EntityKind.MissileSilo]: 'silo',
   [EntityKind.Nuke]: 'nuke',
