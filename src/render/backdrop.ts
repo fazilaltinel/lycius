@@ -1,5 +1,4 @@
 import * as THREE from 'three';
-import { AGES } from '../data/ages';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import { SNAP_STRIDE } from '../protocol';
@@ -13,7 +12,7 @@ import { sampleHeight } from './terrain';
  * The main-menu intro: one seaside town drawn with the real game renderer,
  * advancing through all eight ages. Buildings, roads, the marching army, the
  * fleet and (later) aircraft change with each age while the camera circles
- * slowly and a caption names the age. Nothing is simulated: positions are
+ * slowly. Nothing is simulated: positions are
  * scripted and fed to the renderer as snapshots.
  */
 const AGE_SECONDS = 8;
@@ -44,7 +43,6 @@ export class Backdrop {
   private canvas: HTMLCanvasElement;
   private scene: GameScene | null = null;
   private cam = new THREE.PerspectiveCamera(30, 1, 0.5, 600);
-  private caption: HTMLElement;
   private raf = 0;
   private t0 = performance.now();
   private lastTick = 0;
@@ -62,9 +60,6 @@ export class Backdrop {
     this.canvas = document.createElement('canvas');
     this.canvas.id = 'backdrop';
     document.body.prepend(this.canvas);
-    this.caption = document.createElement('div');
-    this.caption.className = 'intro-caption';
-    document.body.appendChild(this.caption);
     this.map = generateMap({ seed: 12, size: 'small', type: 'coastal', players: 2 });
     this.layout();
     void assetsReady.then(() => {
@@ -206,11 +201,6 @@ export class Backdrop {
   private enterAge(age: number) {
     this.age = age;
     this.scene!.entities.playerAges = [age, age];
-    const a = AGES[age];
-    this.caption.classList.remove('show');
-    void this.caption.offsetWidth; // restart the fade
-    this.caption.innerHTML = `<span class="ic-num">${a.short}</span><span class="ic-name">${a.name}</span>`;
-    this.caption.classList.add('show');
   }
 
   /** Build this tick's scripted snapshot and hand it to the renderer. */
@@ -294,6 +284,5 @@ export class Backdrop {
     this.scene?.renderer.dispose();
     this.scene?.renderer.forceContextLoss();
     this.canvas.remove();
-    this.caption.remove();
   }
 }

@@ -17,7 +17,6 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
   return e;
 };
 
-const VERSION = 'v0.6';
 
 interface SlotState extends PlayerSetup {
   difficulty: Difficulty;
@@ -90,8 +89,7 @@ export class MainMenu {
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('Credits', 'Art and licences', () => openCredits(document.getElementById('ui')!));
-    const foot = el('div', 'menu-foot', `<span>${VERSION}</span><span>lycius.io</span>`);
-    this.panel.append(logo, tag, nav, foot);
+    this.panel.append(logo, tag, nav);
   }
 
   // ------------------------------------------------------------ skirmish lobby
