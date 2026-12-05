@@ -33,8 +33,9 @@ export class GameScene {
   private water: THREE.Object3D | undefined;
   private clockStart = performance.now();
 
-  constructor(canvas: HTMLCanvasElement, readonly map: MapData) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  /** `shared`: draw with an existing renderer (the menu film keeps one for several places). */
+  constructor(canvas: HTMLCanvasElement, readonly map: MapData, shared?: THREE.WebGLRenderer) {
+    this.renderer = shared ?? new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
