@@ -1,4 +1,4 @@
-import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE, UnitLine } from '../data/entities';
+import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FOREST_RANGE, lineAt, UnitLine } from '../data/entities';
 import {
   BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, POP_BASE, POP_PER_MILITARY,
   SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
@@ -114,7 +114,7 @@ export const enum Order {
 
 /** Things the client should hear about (shots, deaths, captures, hits). */
 export type SimEvent =
-  | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot' | 'shell'; owner: number; x: number; y: number; target: number; ticks: number }
+  | { t: 'shot'; missile: 'arrow' | 'stone' | 'shot' | 'shell'; owner: number; x: number; y: number; target: number; ticks: number; src: number; kind: EntityKind }
   | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number; melee?: boolean }
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
@@ -720,8 +720,8 @@ export class World {
         }
         if (!def.trains?.includes(cmd.kind)) return;
         // Train the line's current tier.
-        const base = ENTITY_DEFS[cmd.kind];
-        const kind = base.line ? pl.tiers[base.line] : cmd.kind;
+        const line = lineAt(cmd.kind, pl.age);
+        const kind = line ? pl.tiers[line] : cmd.kind;
         if ((ENTITY_DEFS[kind].minAge ?? 0) > pl.age) return;
         const n = Math.max(1, Math.min(10, cmd.count | 0));
         for (let k = 0; k < n && q.length < 15; k++) {
@@ -1779,6 +1779,35 @@ export class World {
     return out;
   }
 
+  /**
+   * Lines past their last age (cavalry from the Industrial age) are refitted into
+   * their successor's current tier: units in the field keep their health share,
+   * and queued units come out as the new kind.
+   */
+  private retireLines(player: number) {
+    const pl = this.players[player];
+    const e = this.ents;
+    const refit = (kind: EntityKind): EntityKind | null => {
+      const d = ENTITY_DEFS[kind];
+      if (!d.line || d.lastAge === undefined || pl.age <= d.lastAge || !d.successor) return null;
+      return pl.tiers[d.successor];
+    };
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.owner[i] !== player) continue;
+      const to = refit(e.kind[i]);
+      if (to === null) continue;
+      const from = ENTITY_DEFS[e.kind[i]], def = ENTITY_DEFS[to];
+      e.hp[i] = Math.max(1, Math.floor((e.hp[i] * def.hp) / from.hp));
+      e.kind[i] = to;
+      e.speed[i] = Math.round((def.speed * FP * (pl.mods.lineSpeedPct[def.line!] ?? 100)) / (TICK_HZ * 100));
+      e.radius[i] = Math.round(def.radius * FP);
+    }
+    for (const [b, q] of this.trainQueues) {
+      if (e.owner[b] !== player) continue;
+      for (let k = 0; k < q.length; k++) if (!isTech(q[k])) q[k] = refit(q[k]) ?? q[k];
+    }
+  }
+
   /** Whether `tech` can be queued now at a building of kind `at`. */
   canResearch(player: number, at: number, tech: number): boolean {
     const t = TECHS[tech];
@@ -1787,7 +1816,7 @@ export class World {
     if (pl.techs.includes(tech) || this.researching(player).has(tech)) return false;
     if (t.type === 'age') return pl.age === t.age;
     if (t.type === 'line') return pl.levels[t.line!] === t.level! - 1;
-    if (t.type === 'upgrade') return pl.tiers[t.unitLine!] === t.from;
+    if (t.type === 'upgrade') return pl.tiers[t.unitLine!] === t.from && (ENTITY_DEFS[t.to!].lastAge ?? 99) >= pl.age;
     return false;
   }
 
@@ -1799,6 +1828,7 @@ export class World {
     else pl.techs.splice(at, 0, tech);
     if (t.type === 'age') {
       pl.age = t.age + 1;
+      this.retireLines(player);
     } else if (t.type === 'line') {
       const line = t.line!;
       pl.levels[line] = t.level!;
@@ -2016,7 +2046,7 @@ export class World {
         const dist = isqrt(dx * dx + dy * dy);
         const ticks = Math.max(1, Math.round((dist * TICK_HZ) / (atk.projectile * FP)));
         this.projectiles.push({ attacker: a, attackerOwner: e.owner[a], target: t, damage: dmg, ticks, siege: def.armor === 'siege' });
-        this.events.push({ t: 'shot', missile: atk.missile ?? 'arrow', owner: e.owner[a], x: e.x[a], y: e.y[a], target: t, ticks });
+        this.events.push({ t: 'shot', missile: atk.missile ?? 'arrow', owner: e.owner[a], x: e.x[a], y: e.y[a], target: t, ticks, src: a, kind: e.kind[a] });
       } else {
         this.damage(t, dmg, a, e.owner[a], def.armor === 'siege', true);
       }

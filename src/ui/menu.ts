@@ -1,4 +1,5 @@
-import { NATIONS } from '../data/nations';
+import { NATIONS, nationId, nationOf } from '../data/nations';
+import { flagSvg } from './flags';
 import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
 import { openSettings } from './settings';
@@ -27,8 +28,8 @@ export class MainMenu {
   readonly root: HTMLElement;
   private panel: HTMLElement;
   private slots: SlotState[] = [
-    { nation: 'aurelia', color: 0, team: 1, ai: false, difficulty: 'moderate' },
-    { nation: 'ironmark', color: 1, team: 2, ai: true, difficulty: 'moderate' },
+    { nation: 'tauria', color: 0, team: 1, ai: false, difficulty: 'moderate' },
+    { nation: 'kutaria', color: 2, team: 2, ai: true, difficulty: 'moderate' },
   ];
   private settings = {
     mapType: 'continental' as MapType,
@@ -117,13 +118,22 @@ export class MainMenu {
     this.slots.forEach((s, i) => {
       const row = el('div', 'slot');
       const sw = el('span', 'swatch');
-      sw.style.background = PLAYER_COLORS[s.color].hex;
+      sw.style.background = PLAYER_COLORS[s.color].tint;
       sw.title = PLAYER_COLORS[s.color].name;
       sw.addEventListener('click', () => { s.color = this.nextColor(s.color); this.render(); });
       const name = el('span', 'slot-name', s.ai ? `Computer ${i}` : 'You');
-      const nation = select(NATIONS.map((n) => [n.id, n.name]), s.nation, (v) => { s.nation = v; });
-      nation.title = `${NATIONS.find((n) => n.id === s.nation)?.name ?? ''}: ${NATION_BONUS[s.nation]?.text ?? ''}`;
-      nation.addEventListener('change', () => this.render());
+      s.nation = nationId(s.nation);
+      const nation = el('span', 'slot-nation');
+      const pick = select(NATIONS.map((n) => [n.id, n.name]), s.nation, (v) => {
+        s.nation = v;
+        // A player takes their nation's colour unless someone else already has it.
+        const want = nationOf(v).colorIndex;
+        if (!this.slots.some((o) => o !== s && o.color === want)) s.color = want;
+      });
+      pick.title = `${nationOf(s.nation).title}: ${NATION_BONUS[nationId(s.nation)].text}`;
+      pick.addEventListener('change', () => this.render());
+      nation.innerHTML = flagSvg(s.nation);
+      nation.appendChild(pick);
       const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); });
       const diff = s.ai
         ? select([['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard'], ['tough', 'Tough']], s.difficulty, (v) => { s.difficulty = v as Difficulty; })
@@ -136,14 +146,21 @@ export class MainMenu {
       table.appendChild(row);
     });
     sec.appendChild(table);
-    const yours = NATION_BONUS[this.slots[0]?.nation ?? ''];
-    if (yours) sec.appendChild(el('div', 'nation-note', `<span class="label">Your nation</span> ${yours.text}`));
+    if (this.slots[0]) {
+      const n = nationOf(this.slots[0].nation);
+      sec.appendChild(el('div', 'nation-card',
+        `${flagSvg(n.id)}<div><div class="nc-name">${n.name}<span>${n.title}</span></div>` +
+        `<div class="nc-focus">${n.focus}</div><div class="nc-bonus">${NATION_BONUS[n.id].text}</div>` +
+        `<div class="nc-motto">“${n.motto}”</div></div>`));
+    }
     if (this.slots.length < 4) {
       const add = el('button', 'btn ghost small', `${ICONS.pop}<span>Add computer player</span>`);
       add.addEventListener('click', () => {
         const used = new Set(this.slots.map((x) => x.color));
-        const color = [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c))!;
-        const nation = NATIONS[this.slots.length % NATIONS.length].id;
+        const taken = new Set(this.slots.map((x) => nationId(x.nation)));
+        const nation = (NATIONS.find((n) => !taken.has(n.id)) ?? NATIONS[this.slots.length % NATIONS.length]).id;
+        const own = nationOf(nation).colorIndex;
+        const color = used.has(own) ? [0, 1, 2, 3, 4, 5, 6, 7].find((c) => !used.has(c))! : own;
         this.slots.push({ nation, color, team: Math.min(4, this.slots.length + 1), ai: true, difficulty: 'moderate' });
         this.render();
       });

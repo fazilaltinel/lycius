@@ -4,7 +4,7 @@ import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
 import { DOOMSDAY_LIMIT, GameSetup, NUKE_RADIUS, TICK_HZ, World } from '../src/sim/world';
 
-const setup = (nations = ['aurelia', 'ironmark'], extra: Partial<GameSetup> = {}): GameSetup => ({
+const setup = (nations = ['lydora', 'hattora'], extra: Partial<GameSetup> = {}): GameSetup => ({
   seed: 5, mapSize: 'medium', mapType: 'continental', startResources: 'deathmatch',
   players: nations.map((n, i) => ({ nation: n, color: i, team: i, ai: false })), ...extra,
 });
@@ -21,23 +21,31 @@ const near = (w: World, p: number, dx: number, dy: number) => {
 };
 
 describe('nations', () => {
-  it('Solmir gets an extra city and wider borders', () => {
-    const w = new World(setup(['solmir', 'aurelia']));
+  it('Ankyria gets an extra city; Tauria wider borders', () => {
+    const w = new World(setup(['ankyria', 'lydora']));
     expect(w.players[0].cityLimit).toBe(w.players[1].cityLimit + 1);
-    const owned = (p: number) => w.territory.owner.filter((o) => o === p).length;
+    const t = new World(setup(['tauria', 'lydora']));
+    const owned = (p: number) => t.territory.owner.filter((o) => o === p).length;
     expect(owned(0)).toBeGreaterThan(owned(1));
   });
 
-  it('Ironmark trains faster; Elyria researches cheaper; Thessara builds cheaper ships', () => {
-    const w = new World(setup(['ironmark', 'elyria', 'thessara', 'aurelia']));
+  it('Hattora trains faster and builds cheaper siege; Gordia researches cheaper; Kutaria rides cheaper', () => {
+    const w = new World(setup(['hattora', 'gordia', 'kutaria', 'lydora']));
     const cityOf = (p: number) => [...Array(w.ents.count).keys()].find((i) => w.ents.owner[i] === p && w.ents.kind[i] === EntityKind.City)!;
     for (const p of [0, 3]) w.step([{ tick: w.tick + 1, player: p, cmd: { type: 'train', building: cityOf(p), kind: EntityKind.Citizen, count: 1 } }]);
     const t = Math.ceil(ENTITY_DEFS[EntityKind.Citizen].time * TICK_HZ * 0.94) + 1;
     for (let i = 0; i < t; i++) w.step([]);
     expect(w.trainQueues.get(cityOf(0))).toBeUndefined();
     expect(w.trainQueues.get(cityOf(3))?.length).toBe(1);
+    expect(w.itemCost(0, EntityKind.Catapult).timber!).toBeLessThan(w.itemCost(3, EntityKind.Catapult).timber!);
     expect(w.itemCost(1, 1001).food!).toBeLessThan(w.itemCost(3, 1001).food!);
-    expect(w.itemCost(2, EntityKind.Galley).timber!).toBeLessThan(w.itemCost(3, EntityKind.Galley).timber!);
+    expect(w.itemCost(2, EntityKind.Rider).food!).toBeLessThan(w.itemCost(3, EntityKind.Rider).food!);
+  });
+
+  it('older saves map the retired nations onto the new six', async () => {
+    const { nationOf } = await import('../src/data/nations');
+    expect(nationOf('aurelia').id).toBe('lydora');
+    expect(nationOf('varka').id).toBe('kutaria');
   });
 });
 

@@ -18,6 +18,29 @@ function run(w: World, ticks: number, cmds: StampedCommand['cmd'][] = [], player
 }
 
 describe('later ages', () => {
+  it('cavalry gives way to armor in the Industrial age, as in Rise of Nations', () => {
+    const w = new World(setup(4));
+    const s = w.map.starts[0];
+    const f = w.grid.nearestFree(s.x + 8, s.y)!;
+    const stable = w.spawnAt(EntityKind.Stable, 0, f[0] * FP + 128, f[1] * FP + 128, true);
+    w.players[0].tiers.cavalry = EntityKind.Dragoon;
+    const riders = [0, 1].map((k) => w.spawnAt(EntityKind.Dragoon, 0, (s.x + 3 + k) * FP, (s.y + 3) * FP, true));
+    w.ents.hp[riders[1]] = Math.floor(ENTITY_DEFS[EntityKind.Dragoon].hp / 2);
+    // Enlightenment: the stable still trains dragoons.
+    run(w, 1, [{ type: 'train', building: stable, kind: EntityKind.Rider, count: 1 }]);
+    expect(w.trainQueues.get(stable)).toEqual([EntityKind.Dragoon]);
+    // Industrial: horses are refitted as armored cars, queued ones too.
+    (w as unknown as { applyTech(p: number, t: number): void }).applyTech(0, 1005);
+    expect(w.players[0].age).toBe(5);
+    for (const r of riders) expect(w.ents.kind[r]).toBe(EntityKind.ArmoredCar);
+    expect(w.ents.hp[riders[1]]).toBe(Math.floor(ENTITY_DEFS[EntityKind.ArmoredCar].hp / 2));
+    expect(w.trainQueues.get(stable)).toEqual([EntityKind.ArmoredCar]);
+    run(w, 1, [{ type: 'train', building: stable, kind: EntityKind.Rider, count: 1 }]);
+    expect(w.trainQueues.get(stable)).toEqual([EntityKind.ArmoredCar, EntityKind.ArmoredCar]);
+    // No more horse upgrades once the line is retired.
+    expect(w.canResearch(0, EntityKind.Stable, 3000 + EntityKind.Dragoon)).toBe(false);
+  });
+
   it('every unit line reaches the Information age', () => {
     const lines = ['heavy', 'ranged', 'siege', 'armor'];
     for (const l of lines) {

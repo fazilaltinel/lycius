@@ -7,7 +7,10 @@ import { settings } from '../ui/settings';
  */
 export type Sfx =
   | 'click' | 'select' | 'order' | 'build' | 'complete' | 'train'
-  | 'sword' | 'arrow' | 'gun' | 'cannon' | 'explosion' | 'death'
+  | 'sword' | 'explosion' | 'death'
+  // Weapons (see src/render/weapons.ts) and where explosives land.
+  | 'bow' | 'sling' | 'musket' | 'rifle' | 'burst' | 'mg' | 'grenade'
+  | 'cannon' | 'artillery' | 'tank' | 'rocket' | 'bomb' | 'blast' | 'blastBig'
   | 'alert' | 'age' | 'research' | 'launch' | 'nuke' | 'victory' | 'defeat';
 
 class SoundEngine {
@@ -26,6 +29,8 @@ class SoundEngine {
   /** Per-mode output (faded on switches), feeding dry and reverb paths. */
   private musicOut: GainNode | null = null;
   private reverb: ConvolverNode | null = null;
+  /** Outdoor echo for gunfire and blasts: a short, dark reverb on the effects bus. */
+  private echoIn: GainNode | null = null;
 
   /** Browsers only allow audio after a user gesture: call from any click. */
   unlock() {
@@ -61,6 +66,14 @@ class SoundEngine {
     const wet = this.ctx.createGain();
     wet.gain.value = 0.55;
     this.reverb.connect(wet).connect(this.musicBus);
+    const echo = this.ctx.createConvolver();
+    echo.buffer = this.impulse(1.6);
+    const dark = this.ctx.createBiquadFilter();
+    dark.type = 'lowpass';
+    dark.frequency.value = 1800;
+    this.echoIn = this.ctx.createGain();
+    this.echoIn.gain.value = 0.45;
+    this.echoIn.connect(echo).connect(dark).connect(this.sfxBus);
     this.startMode();
   }
 
@@ -221,6 +234,12 @@ class SoundEngine {
     const out = ctx.createGain();
     out.gain.value = vol;
     out.connect(this.sfxBus);
+    // Distant fire is mostly echo: the dry part falls off faster than the wet.
+    if (ECHO.has(name) && this.echoIn) {
+      const wet = ctx.createGain();
+      wet.gain.value = 1 + (1 - vol) * 1.5;
+      out.connect(wet).connect(this.echoIn);
+    }
     RECIPES[name](ctx, out, this.noise);
   }
 
@@ -279,8 +298,26 @@ class SoundEngine {
 }
 
 const DEFAULT_GAP: Partial<Record<Sfx, number>> = {
-  sword: 70, arrow: 60, gun: 50, cannon: 120, explosion: 120, death: 80, alert: 3000, select: 60, order: 60,
+  sword: 70, explosion: 120, death: 80, alert: 3000, select: 60, order: 60,
+  bow: 45, sling: 150, musket: 35, rifle: 35, burst: 70, mg: 110, grenade: 120,
+  cannon: 90, artillery: 130, tank: 100, rocket: 90, bomb: 200, blast: 70, blastBig: 150,
 };
+
+const ECHO = new Set<Sfx>(['musket', 'rifle', 'burst', 'mg', 'cannon', 'artillery', 'tank', 'rocket', 'blast', 'blastBig', 'explosion', 'nuke']);
+
+/** One rifle report: a sharp crack over a short body. */
+function crack(c: AudioContext, o: AudioNode, n: AudioBuffer, vol: number, delay = 0, body = 2400) {
+  burst(c, o, n, 0.035, 'highpass', 2600, 0.55 * vol, delay, 0.7);
+  burst(c, o, n, 0.16, 'lowpass', body, 0.42 * vol, delay, 1, 260);
+  tone(c, o, 160 + Math.random() * 40, 0.08, 'triangle', 0.12 * vol, delay, 70);
+}
+
+/** A big gun: concussion, a falling boom and a low thump. */
+function boom(c: AudioContext, o: AudioNode, n: AudioBuffer, vol: number, len: number, low: number) {
+  burst(c, o, n, 0.05, 'highpass', 1600, 0.4 * vol, 0, 0.7);
+  burst(c, o, n, len, 'lowpass', 1300, 0.75 * vol, 0, 0.9, 45);
+  tone(c, o, low, len * 0.8, 'sine', 0.6 * vol, 0, low * 0.42);
+}
 
 type Recipe = (ctx: AudioContext, out: AudioNode, noise: AudioBuffer) => void;
 
@@ -325,10 +362,50 @@ const RECIPES: Record<Sfx, Recipe> = {
   build: (c, o, n) => { burst(c, o, n, 0.06, 'bandpass', 2200, 0.25, 0, 3); burst(c, o, n, 0.06, 'bandpass', 1800, 0.2, 0.12, 3); },
   complete: (c, o) => { tone(c, o, 523, 0.2, 'triangle', 0.18); tone(c, o, 659, 0.2, 'triangle', 0.16, 0.1); tone(c, o, 784, 0.35, 'triangle', 0.16, 0.2); },
   train: (c, o) => tone(c, o, 440, 0.12, 'triangle', 0.12, 0, 660),
-  sword: (c, o, n) => { burst(c, o, n, 0.09, 'highpass', 3000, 0.22); tone(c, o, 2600 + Math.random() * 800, 0.12, 'square', 0.03); },
-  arrow: (c, o, n) => burst(c, o, n, 0.18, 'bandpass', 1800, 0.12, 0, 2, 600),
-  gun: (c, o, n) => { burst(c, o, n, 0.12, 'lowpass', 3000, 0.4, 0, 1, 400); },
-  cannon: (c, o, n) => { burst(c, o, n, 0.5, 'lowpass', 900, 0.6, 0, 1, 80); tone(c, o, 90, 0.4, 'sine', 0.4, 0, 40); },
+  sword: (c, o, n) => {
+    burst(c, o, n, 0.07, 'highpass', 3200, 0.26);
+    tone(c, o, 2300 + Math.random() * 1200, 0.18, 'square', 0.035);
+    tone(c, o, 3400 + Math.random() * 900, 0.12, 'triangle', 0.03, 0.01);
+    burst(c, o, n, 0.09, 'lowpass', 700, 0.18, 0.02); // the thud behind the clash
+  },
+  // A bowstring's twang, then the arrow's hiss.
+  bow: (c, o, n) => { tone(c, o, 210 + Math.random() * 30, 0.09, 'triangle', 0.16, 0, 150); burst(c, o, n, 0.22, 'bandpass', 2600, 0.13, 0.02, 1.4, 800); },
+  // Throwing arm: a creak, the thump of the beam and a heavy whoosh.
+  sling: (c, o, n) => {
+    tone(c, o, 95, 0.22, 'sawtooth', 0.05, 0, 60);
+    burst(c, o, n, 0.22, 'lowpass', 420, 0.45, 0.12);
+    burst(c, o, n, 0.55, 'bandpass', 600, 0.16, 0.18, 1, 260);
+  },
+  // Black powder: a loud crack and a long, smoky roar.
+  musket: (c, o, n) => {
+    burst(c, o, n, 0.05, 'highpass', 1800, 0.5, 0, 0.7);
+    burst(c, o, n, 0.4, 'lowpass', 1500, 0.55, 0, 0.9, 180);
+    tone(c, o, 110, 0.28, 'sine', 0.25, 0, 48);
+  },
+  rifle: (c, o, n) => crack(c, o, n, 1),
+  burst: (c, o, n) => { for (let i = 0; i < 3; i++) crack(c, o, n, 0.8, i * 0.075); },
+  mg: (c, o, n) => { for (let i = 0; i < 6; i++) crack(c, o, n, 0.62, i * 0.055, 1800); },
+  grenade: (c, o, n) => burst(c, o, n, 0.25, 'bandpass', 900, 0.1, 0, 1, 500),
+  cannon: (c, o, n) => boom(c, o, n, 1, 0.9, 72),
+  artillery: (c, o, n) => { boom(c, o, n, 1.1, 1.3, 56); burst(c, o, n, 0.6, 'bandpass', 220, 0.2, 0.05, 0.8, 90); },
+  // Tank gun: a sharp, high-velocity report and the clank of the breech.
+  tank: (c, o, n) => { boom(c, o, n, 1, 0.6, 85); tone(c, o, 1900, 0.06, 'square', 0.04, 0.32); tone(c, o, 1300, 0.08, 'square', 0.03, 0.36); },
+  // Rocket: ignition, then a roaring hiss that climbs as it leaves.
+  rocket: (c, o, n) => { burst(c, o, n, 0.06, 'highpass', 3000, 0.3); burst(c, o, n, 0.8, 'bandpass', 700, 0.4, 0.02, 0.8, 2600); },
+  // A falling bomb's whistle.
+  bomb: (c, o) => tone(c, o, 1500, 1.0, 'sine', 0.05, 0, 520),
+  // Where an explosive lands: a roar, a deep thud and settling debris.
+  blast: (c, o, n) => {
+    burst(c, o, n, 0.9, 'lowpass', 1500, 0.65, 0, 0.9, 50);
+    tone(c, o, 62, 0.7, 'sine', 0.55, 0, 28);
+    burst(c, o, n, 0.4, 'highpass', 2800, 0.12, 0.08, 0.5);
+  },
+  blastBig: (c, o, n) => {
+    burst(c, o, n, 1.6, 'lowpass', 1200, 0.85, 0, 0.9, 35);
+    tone(c, o, 48, 1.3, 'sine', 0.7, 0, 22);
+    burst(c, o, n, 0.8, 'highpass', 2400, 0.16, 0.1, 0.5);
+    burst(c, o, n, 0.9, 'bandpass', 500, 0.2, 0.35, 1, 150); // rumble rolling away
+  },
   explosion: (c, o, n) => { burst(c, o, n, 0.8, 'lowpass', 1200, 0.6, 0, 1, 60); tone(c, o, 70, 0.6, 'sine', 0.5, 0, 30); },
   death: (c, o) => tone(c, o, 300, 0.18, 'sawtooth', 0.05, 0, 150),
   alert: (c, o) => { for (let i = 0; i < 2; i++) tone(c, o, 392, 0.25, 'sawtooth', 0.12, i * 0.3, 370); },

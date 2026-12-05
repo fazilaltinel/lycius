@@ -3,7 +3,7 @@ import { FX } from '../data/palette';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { BRONZE, CAP, DARK_WOOD, GUNMETAL, InstancedModel, IRON, KHAKI, model, OLIVE, part, roof, SKIN, STONE, WOOD } from './kit';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
-import { PLAYER_COLORS } from '../data/players';
+import { PLAYER_COLORS, colorOf } from '../data/players';
 import { MapData } from '../sim/mapgen';
 import { FP } from '../sim/fixed';
 import { SNAP_STRIDE } from '../protocol';
@@ -14,6 +14,9 @@ import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
 
 type G = THREE.BufferGeometry;
+/** Model slot for the motorised scout (not an entity kind). */
+const MOTOR_SCOUT = 1001;
+
 /** A model from the Kenney kits when they are loaded, else the hand-built fallback. */
 function kitOr(parent: THREE.Object3D, build: (n: G[], t: G[]) => boolean, fallback: (p: THREE.Object3D) => InstancedModel, cap = CAP): InstancedModel {
   const n: G[] = [], t: G[] = [];
@@ -661,7 +664,7 @@ export class EntityRenderer {
   private rings: THREE.InstancedMesh;
   private bigRings: THREE.InstancedMesh;
   private lastSnapTime = 0;
-  private colors = PLAYER_COLORS.map((c) => new THREE.Color(c.hex));
+  private colors = PLAYER_COLORS.map((_, o) => new THREE.Color(colorOf(o).tint));
   private scaffold = new THREE.Color('#9b8f7a');
   selected = new Set<number>();
   /** Local citizens with nothing to do (updated every frame). */
@@ -729,6 +732,8 @@ export class EntityRenderer {
         return true;
       }, (p) => artilleryModel(p, 6)),
       [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.66, -1, 1.0, Math.PI), (p) => armorModel(p, 0)),
+      // Scouts trade their horse for a jeep in the Industrial age (drawn only; see motorScout).
+      [MOTOR_SCOUT]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/jeep', 0, 0, 0.55, -1, 0.85, Math.PI), (p) => armorModel(p, 0)),
       [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.14, -1, 0.75, Math.PI / 2), (p) => armorModel(p, 1)),
       [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.22, -1, 0.8, Math.PI / 2), (p) => armorModel(p, 2)),
       [EntityKind.Factory]: kitOr(this.group, (n, t) => fit(n, t, 'city-kit-industrial/building-a', -0.15, -0.3, 2.5, 1.3, 1.6)
@@ -1069,6 +1074,11 @@ export class EntityRenderer {
         q.multiply(roll);
         mat.compose(v.set(e.rx + dx, y, e.rz + dz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+      } else if (e.kind === EntityKind.Scout && (this.playerAges[e.owner] ?? 0) >= 5) {
+        y = sampleHeight(this.map, e.rx, e.rz);
+        q.setFromAxisAngle(up, e.heading);
+        mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
+        this.models[MOTOR_SCOUT]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       } else if (this.chars.has(e.kind)) {
         y = sampleHeight(this.map, e.rx, e.rz);
         if (e.attacking) {

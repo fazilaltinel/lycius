@@ -9,13 +9,13 @@ import '@fontsource/cinzel/600.css';
 import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
-import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, WONDERS } from './data/entities';
+import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, lineAt, WONDERS } from './data/entities';
 import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
 import { AGES } from './data/ages';
 import { RESOURCE_LABEL, ResourceId } from './data/resources';
 import { FromWorker, PlayerSnap, QueueSnap, ToWorker } from './protocol';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './sim/placement';
-import { PLAYER_COLORS } from './data/players';
+import { colorOf, setOwnerColors } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
 import { FP } from './sim/fixed';
@@ -27,9 +27,10 @@ import { CURSORS, CursorKind } from './ui/cursors';
 import { sound } from './audio/sound';
 import { openSettings, settings } from './ui/settings';
 import { listSaves, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
-import { NATIONS } from './data/nations';
+import { nationOf } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
+import { weaponOf } from './render/weapons';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -51,8 +52,8 @@ let setup: GameSetup = {
   devAge: Number(params.get('age') ?? 0),
   devTown: params.has('town'),
   players: [
-    { nation: 'aurelia', color: 0, team: 1, ai: false },
-    { nation: 'ironmark', color: 1, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
+    { nation: 'tauria', color: 0, team: 1, ai: false },
+    { nation: 'kutaria', color: 2, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
   ],
 };
 
@@ -164,8 +165,9 @@ function handleEvent(ev: SimEvent) {
       const x = ev.x / FP, z = ev.y / FP;
       const t = s.entities.ents.get(ev.target);
       if (s.fog.visibleAt(x, z) || (t && t.seen)) {
-        s.effects.shot(ev.missile, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
-        sound.play(ev.missile === 'arrow' ? 'arrow' : ev.missile === 'shot' ? 'gun' : 'cannon', { x, z });
+        const weapon = weaponOf(ev.kind, ev.missile);
+        s.effects.shot(ev.missile, weapon, ev.src, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
+        sound.play(weapon, { x, z });
       }
       break;
     }
@@ -181,7 +183,7 @@ function handleEvent(ev: SimEvent) {
     }
     case 'capture': {
       const x = ev.x / FP, z = ev.y / FP;
-      s.effects.capture(x, z, PLAYER_COLORS[ev.to]?.hex ?? '#ffffff');
+      s.effects.capture(x, z, colorOf(ev.to).tint);
       if (ev.to === LOCAL) hud!.feed('City captured', 'info', () => s.camera.lookAt(x, z + 4));
       else if (ev.from === LOCAL) hud!.feed('Your city has fallen', 'danger', () => s.camera.lookAt(x, z + 4));
       break;
@@ -259,7 +261,9 @@ function handleEvent(ev: SimEvent) {
 }
 
 function start(m: Extract<FromWorker, { t: 'ready' }>) {
+  setOwnerColors(setup.players.map((p) => p.color));
   scene = new GameScene(canvas, m.map);
+  scene.effects.onImpact = (w, x, z) => sound.play(w === 'bomb' || w === 'artillery' ? 'blastBig' : 'blast', { x, z });
   hud = new Hud(uiRoot);
   const home = m.map.starts[LOCAL];
   scene.camera.lookAt(home.x + 0.5, home.y + 6);
@@ -362,7 +366,7 @@ function refreshCommands() {
       const upKeys = ['A', 'S', 'D', 'F'];
       def.trains.forEach((base, i) => {
         // Train the line's current tier; offer the next upgrade beside it.
-        const line = ENTITY_DEFS[base].line;
+        const line = lineAt(base, me!.age);
         const k = line ? me!.tiers[line] : base;
         const d = ENTITY_DEFS[k];
         const n = q ? q.kinds.filter((x) => x === k).length : 0;
@@ -374,7 +378,8 @@ function refreshCommands() {
         });
         if (line) {
           const next = Object.values(ENTITY_DEFS).find((x) => x.line === line && x.tier === (d.tier ?? 0) + 1);
-          if (next) buttons.push(techButton(3000 + next.kind, upKeys[i]));
+          // Upgrades are researched where the line's first unit is trained (armor at the factory).
+          if (next && TECHS[3000 + next.kind]?.at === b.kind) buttons.push(techButton(3000 + next.kind, upKeys[i]));
         }
       });
       buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
@@ -434,7 +439,7 @@ function runCommand(id: string, shift = false) {
     const base = Number(id.slice(6));
     const b = selectedEnts()[0];
     if (!b) return;
-    const line = ENTITY_DEFS[base].line;
+    const line = me ? lineAt(base, me.age) : ENTITY_DEFS[base].line;
     const kind = line && me ? me.tiers[line] : base;
     if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
       hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
@@ -890,7 +895,7 @@ function frame(now: number) {
   const q = sel.length === 1 ? queues.find((x) => x.building === sel[0].id) ?? null : null;
   hud!.setSelection(sel, q);
   // Rally flag for a single selected building of yours.
-  if (q && q.rally && sel[0].owner === LOCAL) s.showRally(q.rally[0] / FP, q.rally[1] / FP, PLAYER_COLORS[LOCAL].hex);
+  if (q && q.rally && sel[0].owner === LOCAL) s.showRally(q.rally[0] / FP, q.rally[1] / FP, colorOf(LOCAL).tint);
   else s.showRally(null);
   let pop = 0;
   for (const e of s.entities.ents.values()) if (e.owner === LOCAL && !ENTITY_DEFS[e.kind].building) pop++;
@@ -916,7 +921,7 @@ async function storeSave(data: SaveData) {
   const auto = saveIsAuto;
   saveIsAuto = false;
   const mins = Math.floor(data.tick / TICK_HZ / 60);
-  const nation = NATIONS.find((n) => n.id === data.setup.players[LOCAL].nation)?.name ?? '';
+  const nation = nationOf(data.setup.players[LOCAL].nation).name;
   const summary = `${nation} · ${data.setup.players.length} players · ${data.setup.mapType} · ${mins} min`;
   const id = auto ? 'auto' : `save-${Date.now()}`;
   try {

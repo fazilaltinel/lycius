@@ -172,6 +172,13 @@ export interface EntityDef {
   minAge?: number;
   /** Upgrade line and tier (0 = base unit). */
   line?: UnitLine;
+  /**
+   * Last age this line is fielded in. In the next age every unit of the line is
+   * refitted into `successor`'s current tier, and its buildings train that instead
+   * (as cavalry becomes armor in the Industrial age).
+   */
+  lastAge?: number;
+  successor?: UnitLine;
   tier?: number;
   /** Look variant for the renderer (higher tiers add armor, longer weapons…). */
   look?: number;
@@ -244,7 +251,7 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     kind: EntityKind.Stable, name: 'Stable', building: true, footprint: 3, hp: 1200, speed: 0, sight: 5, radius: 0,
     cost: { timber: 140 }, time: 25, placement: 'territory', armor: 'building',
     trains: [EntityKind.Rider],
-    desc: 'Trains cavalry.',
+    desc: 'Trains cavalry. From the Industrial age the horses give way to armored cars and tanks.',
   },
   [EntityKind.SiegeWorks]: {
     kind: EntityKind.SiegeWorks, name: 'Siege works', building: true, footprint: 3, hp: 1000, speed: 0, sight: 5, radius: 0,
@@ -266,7 +273,7 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     desc: 'Ranged foot soldier. Strong against infantry, weak against cavalry.',
   },
   [EntityKind.Rider]: {
-    kind: EntityKind.Rider, line: 'cavalry', tier: 0, name: 'Rider', building: false, footprint: 0, hp: 140, speed: 4, sight: 8, radius: 0.38,
+    kind: EntityKind.Rider, line: 'cavalry', tier: 0, lastAge: 4, successor: 'armor', name: 'Rider', building: false, footprint: 0, hp: 140, speed: 4, sight: 8, radius: 0.38,
     cost: { food: 60, metal: 40 }, time: 10, armor: 'cavalry',
     attack: { damage: 11, range: 0.7, cooldown: 1.6 },
     desc: 'Fast cavalry. Runs down archers, siege and citizens; fears spearmen.',
@@ -535,6 +542,16 @@ export const CITIZEN_BUILDS: EntityKind[] = [
   EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
   EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell, EntityKind.Dock, EntityKind.Airbase,
 ];
+
+/**
+ * The line a building's trainable `base` unit stands for in `age`: a retired line
+ * hands over to its successor (cavalry → armor from the Industrial age).
+ */
+export function lineAt(base: EntityKind, age: number): UnitLine | undefined {
+  const d = ENTITY_DEFS[base];
+  if (d.line && d.lastAge !== undefined && age > d.lastAge && d.successor) return d.successor;
+  return d.line;
+}
 
 /** Damage after the counter table, at least 1. */
 export function counterDamage(attacker: EntityDef, target: EntityDef): number {

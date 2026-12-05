@@ -1,4 +1,5 @@
-import { NATIONS } from '../data/nations';
+import { nationOf } from '../data/nations';
+import { flagSvg } from './flags';
 import { PLAYER_COLORS } from '../data/players';
 import { PlayerSnap } from '../protocol';
 import { GameSetup } from '../sim/world';
@@ -127,9 +128,9 @@ export function showEndScreen(
   players.forEach((p, i) => {
     const ps = setup.players[i];
     const name = i === 0 ? 'You' : `Computer ${i}`;
-    const nation = NATIONS.find((n) => n.id === ps.nation)?.name ?? '';
+    const nation = nationOf(ps.nation).name;
     const tr = el('tr', p.defeated ? 'out' : '');
-    tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].hex}"></span>${name}<span class="muted"> · ${nation}</span></td>` +
+    tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].tint}"></span><span class="flag-sm">${flagSvg(ps.nation)}</span>${name}<span class="muted"> · ${nation}</span></td>` +
       `<td>${p.score.toLocaleString('en-US')}</td><td>${p.stats.unitsTrained}</td><td>${p.stats.kills}</td><td>${p.stats.unitsLost}</td><td>${p.stats.buildingsRazed}</td><td>${p.stats.citiesCaptured}</td>`;
     body.appendChild(tr);
   });

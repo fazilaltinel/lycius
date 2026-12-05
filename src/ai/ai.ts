@@ -1,5 +1,5 @@
 import { HUNTERS_PER_ANIMAL } from '../data/animals';
-import { canAfford, Cost, ENTITY_DEFS, EntityKind, UnitLine, WONDERS } from '../data/entities';
+import { canAfford, Cost, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
 import { Command } from '../sim/commands';
@@ -430,7 +430,7 @@ export class AiPlayer {
       // Queue the upgrade behind current training, once per building.
       if (!def.trains || !e.built[b] || e.kind[b] === EntityKind.City || w.trainQueues.get(b)?.some((k) => k >= 1000)) continue;
       for (const base of def.trains) {
-        const line = ENTITY_DEFS[base].line;
+        const line = lineAt(base, this.me.age);
         if (!line) continue;
         const cur = ENTITY_DEFS[me.tiers[line]];
         const nxt = Object.values(ENTITY_DEFS).find((d) => d.line === line && d.tier === (cur.tier ?? 0) + 1);
@@ -445,7 +445,7 @@ export class AiPlayer {
     const m = { ...BASE_MIX };
     if (this.me.age < 1) m.siege = 0;
     // Armor takes over from horses in the Industrial age.
-    if (this.me.age >= 5) { m.armor = 32; m.cavalry = 6; m.siege = 12; m.bomber = 5; }
+    if (this.me.age >= 5) { m.armor = 38; m.cavalry = 0; m.siege = 12; m.bomber = 5; }
     if (this.me.age >= 6) { m.heli = 9; }
     // Fighters and flak only answer enemy aircraft; otherwise they would sit idle.
     const e0 = this.w.ents;
@@ -457,7 +457,7 @@ export class AiPlayer {
     for (const u of v.enemyUnits) n[ENTITY_DEFS[e.kind[u]].armor] = (n[ENTITY_DEFS[e.kind[u]].armor] ?? 0) + 1;
     const t = v.enemyUnits.length;
     if (n.cavalry * 100 > t * 35) m.heavy += 25;
-    if (n.ranged * 100 > t * 35) m.cavalry += 25;
+    if (n.ranged * 100 > t * 35) { if (this.me.age >= 5) m.armor += 25; else m.cavalry += 25; }
     if (n.infantry * 100 > t * 40) m.ranged += 20;
     return m;
   }
@@ -493,7 +493,7 @@ export class AiPlayer {
       // The line this building makes that is furthest below its share.
       let best: EntityKind | null = null, bestGap = -1e9;
       for (const base of def.trains) {
-        const line = ENTITY_DEFS[base].line;
+        const line = lineAt(base, this.me.age);
         if (!line) continue; // missiles and transports are handled elsewhere
         const kind = this.me.tiers[line];
         if ((ENTITY_DEFS[kind].minAge ?? 0) > this.me.age || !mix[line]) continue;

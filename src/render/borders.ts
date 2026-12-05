@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLAYER_COLORS } from '../data/players';
+import { colorOf } from '../data/players';
 import { MapData } from '../sim/mapgen';
 import { sampleHeight } from './terrain';
 
@@ -48,7 +48,7 @@ export class BorderLayer {
       for (let x = 0; x < S; x++) {
         const o = owner[y * S + x];
         if (o < 0) continue;
-        c.set(PLAYER_COLORS[o]?.hex ?? '#ffffff');
+        c.set(colorOf(o).tint);
         if (at(x - 1, y) !== o) quad(x, y, x, y + 1, 1, 0);
         if (at(x + 1, y) !== o) quad(x + 1, y, x + 1, y + 1, -1, 0);
         if (at(x, y - 1) !== o) quad(x, y, x + 1, y, 0, 1);

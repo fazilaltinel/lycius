@@ -1,4 +1,4 @@
-import { PLAYER_COLORS } from '../data/players';
+import { PLAYER_COLORS, colorOf } from '../data/players';
 import { UI } from '../data/palette';
 import { EntityKind } from '../data/entities';
 import { MapData } from '../sim/mapgen';
@@ -94,7 +94,7 @@ export class Minimap {
     const S = this.map.size;
     const ctx = this.terrCanvas.getContext('2d')!;
     const img = ctx.createImageData(S, S);
-    const rgb = PLAYER_COLORS.map((c) => [parseInt(c.hex.slice(1, 3), 16), parseInt(c.hex.slice(3, 5), 16), parseInt(c.hex.slice(5, 7), 16)]);
+    const rgb = PLAYER_COLORS.map((_, o) => colorOf(o).tint).map((c) => [parseInt(c.slice(1, 3), 16), parseInt(c.slice(3, 5), 16), parseInt(c.slice(5, 7), 16)]);
     for (let y = 0; y < S; y++) {
       for (let x = 0; x < S; x++) {
         const i = y * S + x;
@@ -132,7 +132,7 @@ export class Minimap {
     ctx.imageSmoothingEnabled = false;
     for (const e of ents) {
       if (!e.seen) continue;
-      const col = PLAYER_COLORS[e.owner]?.hex ?? '#ffffff';
+      const col = colorOf(e.owner).tint;
       ctx.fillStyle = col;
       if (e.kind === EntityKind.City) {
         ctx.fillRect(e.rx * p - 5, e.rz * p - 5, 10, 10);
