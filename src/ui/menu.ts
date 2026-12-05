@@ -6,6 +6,7 @@ import { openSettings } from './settings';
 import { openCredits } from './credits';
 import { deleteSave, SaveMeta } from '../net/saves';
 import { PLAYER_COLORS } from '../data/players';
+import { MapPreview } from './mappreview';
 import { StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
 import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
@@ -101,6 +102,16 @@ export class MainMenu {
     this.render();
   }
 
+  private preview = new MapPreview();
+
+  /** Redraw the map preview for the current settings and players. */
+  private updatePreview() {
+    const st = this.settings;
+    this.preview.show(st.mapType === RANDOM_MAP ? null : {
+      seed: st.seed, size: st.mapSize, type: st.mapType, players: this.slots.length, teams: this.slots.map((s) => s.team),
+    });
+  }
+
   private render() {
     const p = this.panel;
     p.innerHTML = '';
@@ -135,7 +146,7 @@ export class MainMenu {
       pick.addEventListener('change', () => this.render());
       nation.innerHTML = flagSvg(s.nation);
       nation.appendChild(pick);
-      const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); });
+      const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); this.updatePreview(); });
       const diff = s.ai
         ? select([['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard'], ['tough', 'Tough']], s.difficulty, (v) => { s.difficulty = v as Difficulty; })
         : el('span', 'muted', '—');
@@ -186,7 +197,7 @@ export class MainMenu {
       ? `${style.blurb}<span class="map-res">Timber ${AMOUNT[style.timber]} · Metal ${AMOUNT[style.metal]} · Oil ${AMOUNT[style.oil]} · Rare goods ${AMOUNT[style.rares]}${style.fish ? ` · Fish ${AMOUNT[style.fish]}` : ''}</span>`
       : 'One of the seventeen map styles, chosen when the game starts.'));
     row('Map', mapCell);
-    row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; }));
+    row('Size', segmented([['small', 'Small'], ['medium', 'Medium'], ['large', 'Large']], this.settings.mapSize, (v) => { this.settings.mapSize = v as MapSize; this.updatePreview(); }));
     row('Start', segmented([['normal', 'Normal'], ['high', 'High'], ['deathmatch', 'Deathmatch']], this.settings.startResources, (v) => { this.settings.startResources = v as StartResources; }));
     const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
     row('Start age', ageSel);
@@ -196,14 +207,18 @@ export class MainMenu {
     const seed = el('input', 'input') as HTMLInputElement;
     seed.value = String(this.settings.seed);
     seed.inputMode = 'numeric';
-    seed.addEventListener('input', () => { this.settings.seed = Number(seed.value.replace(/\D/g, '')) || 1; });
+    seed.addEventListener('input', () => { this.settings.seed = Number(seed.value.replace(/\D/g, '')) || 1; this.updatePreview(); });
+    seed.title = 'The number the map is built from: the same map style, size, players and seed always give the same map. Share it to replay a map you liked.';
     const dice = el('button', 'icon-btn', ICONS.patrol);
     dice.title = 'New random map';
-    dice.addEventListener('click', () => { this.settings.seed = newSeed(); seed.value = String(this.settings.seed); });
+    dice.addEventListener('click', () => { this.settings.seed = newSeed(); seed.value = String(this.settings.seed); this.updatePreview(); });
     seedBox.append(seed, dice);
     row('Seed', seedBox);
-    set.appendChild(grid);
+    const body = el('div', 'game-body');
+    body.append(grid, this.preview.el);
+    set.appendChild(body);
     p.appendChild(set);
+    this.updatePreview();
 
     // Start
     const teams = new Set(this.slots.map((s) => s.team));
@@ -213,6 +228,7 @@ export class MainMenu {
     start.disabled = teams.size < 2;
     start.addEventListener('click', () => {
       // The human always plays first (slot 0 is the local player).
+      this.preview.dispose();
       const players: PlayerSetup[] = this.slots.map((s) => ({ nation: s.nation, color: s.color, team: s.team, ai: s.ai, difficulty: s.ai ? s.difficulty : undefined }));
       this.onStart({
         seed: this.settings.seed,

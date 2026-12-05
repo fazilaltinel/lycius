@@ -359,7 +359,7 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .seg { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .seg-btn {
   appearance: none; border: 0; border-right: 1px solid var(--line); background: transparent; color: var(--text-2);
-  height: 30px; padding: 0 12px; cursor: pointer; font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.03em;
+  height: 30px; padding: 0 10px; cursor: pointer; font-family: var(--font-ui); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.03em; white-space: nowrap;
 }
 .seg-btn:last-child { border-right: 0; }
 .seg-btn:hover { color: var(--text); background: var(--raised); }
@@ -544,3 +544,14 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
   mask-image: linear-gradient(180deg, #000 0%, transparent 30%, transparent 72%, #000 100%);
   -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 30%, transparent 72%, #000 100%);
 }
+
+/* Lobby map preview: the real map for the chosen style, size, seed and players. */
+.game-body { display: grid; grid-template-columns: minmax(0, 1fr) 232px; gap: 24px; align-items: start; }
+.map-preview { display: flex; flex-direction: column; gap: 6px; }
+.map-preview canvas {
+  width: 232px; height: 232px; display: block;
+  border: var(--hair); border-radius: var(--radius); background: #181d1b;
+  transition: opacity var(--t-med) var(--ease);
+}
+.map-preview.busy canvas { opacity: 0.55; }
+.map-preview-note { font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.02em; color: var(--text-2); line-height: 1.5; }
