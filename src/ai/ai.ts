@@ -1,11 +1,11 @@
 import { HUNTERS_PER_ANIMAL } from '../data/animals';
-import { canAfford, Cost, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
+import { AIR_DEFENSES, airDefenseFor, canAfford, Cost, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
 import { Command } from '../sim/commands';
 import { FP, isqrt } from '../sim/fixed';
 import { checkPlacement, snapBuilding } from '../sim/placement';
-import { DOOMSDAY_LIMIT } from '../sim/world';
+import { MISSILE_SHIELD, missileSpec } from '../data/missiles';
 import type { Difficulty, World } from '../sim/world';
 
 /**
@@ -310,6 +310,10 @@ export class AiPlayer {
     if (this.needsNavy(v) && !v.buildings.some((b) => e.kind[b] === EntityKind.Dock) && place(EntityKind.Dock)) return;
     // 1. Gather building we ran out of.
     if (this.needGather && place(GATHER_BUILDING[this.needGather])) return;
+    // 1b. Short of metal with ore free in our land: another mine (up to two per city). Metal is
+    // what every late army and missile needs, and nothing else turns into it.
+    const mines = v.buildings.filter((b) => e.kind[b] === EntityKind.Mine).length;
+    if (me.res.metal < 400 && me.rawRates.metal < me.caps.metal && mines < v.cities.length * 2 && place(EntityKind.Mine)) return;
     // 2. Expand, as in RoN: a new city whenever the limit allows (on a small island, colonize instead).
     if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
       const small = w.grid.regionSize(this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]])) < 2500;
@@ -340,8 +344,14 @@ export class AiPlayer {
         }
       }
     }
-    // 4. Nuclear deterrent (hard and tough only).
-    if (this.profile.counters && me.age >= 7 && !v.buildings.some((b) => e.kind[b] === EntityKind.MissileSilo) && place(EntityKind.MissileSilo)) return;
+    // 4. Air defence once the enemy flies: two emplacements per city.
+    const ad = airDefenseFor(me.age);
+    if (ad !== null && v.enemyUnits.some((u) => ENTITY_DEFS[e.kind[u]].air)) {
+      const have = v.buildings.filter((b) => AIR_DEFENSES.includes(e.kind[b])).length;
+      if (have < v.cities.length * 2 && this.afford(w.itemCost(this.player, ad)) && place(ad)) return;
+    }
+    // 5. Nuclear deterrent (hard and tough only).
+    if (this.profile.counters && me.age >= 6 && !v.buildings.some((b) => e.kind[b] === EntityKind.MissileSilo) && place(EntityKind.MissileSilo)) return;
   }
 
   /** Idle citizens first, then gatherers from the most crowded resource. */
@@ -564,6 +574,8 @@ export class AiPlayer {
     if (lib !== undefined && !(w.trainQueues.get(lib)?.length)) {
       const capped = (['food', 'timber', 'metal'] as const).some((r) => me.rawRates[r] > me.caps[r]);
       const order: number[] = [];
+      // The Missile Shield comes first once it is open (as the computer does in RoN).
+      if (me.age >= 7) order.push(MISSILE_SHIELD);
       const next = (l: LibraryLine) => (me.levels[l] < MAX_LINE_LEVEL ? lineTechId(l, me.levels[l] + 1) : -1);
       // Room for the army comes before anything else.
       const crowded = w.population(this.player) >= w.popCap(this.player) - 10;
@@ -777,23 +789,53 @@ export class AiPlayer {
   }
 
   private lastLaunch = -1e9;
+  private lastRocket = -1e9;
 
-  /** Build missiles and fire one now and then at the biggest known enemy city, never near midnight. */
+  /**
+   * Missiles: keep a nuke and a few rockets in the silo. Rockets go at wonders
+   * and cities in range; a nuke now and then at the enemy city with the most
+   * troops around it, never into a Missile Shield and never the launch that
+   * would end the world (the computer stops one short of Armageddon).
+   */
   private nuclear(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     const w = this.w;
     const e = w.ents;
     if (!this.profile.counters) return;
+    const shielded = (x: number, y: number) => {
+      const o = w.territory.ownerAt(Math.floor(x / FP), Math.floor(y / FP));
+      return o >= 0 && o !== this.player && w.players[o].techs.includes(MISSILE_SHIELD);
+    };
     for (const silo of v.buildings) {
       if (e.kind[silo] !== EntityKind.MissileSilo || !e.built[silo]) continue;
-      const stored = w.nukes.get(silo) ?? 0;
-      if (!stored && !w.trainQueues.get(silo)?.length && this.afford(ENTITY_DEFS[EntityKind.Nuke].cost)) {
-        issue({ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 });
+      const nukes = w.nukes.get(silo) ?? 0, rockets = w.rockets.get(silo) ?? 0;
+      const q = w.trainQueues.get(silo) ?? [];
+      if (!q.length) {
+        if (!nukes && this.afford(w.itemCost(this.player, EntityKind.Nuke))) issue({ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 });
+        else if (rockets < 3 && this.afford(w.itemCost(this.player, EntityKind.Rocket))) issue({ type: 'train', building: silo, kind: EntityKind.Rocket, count: 1 });
       }
-      if (stored && w.doomsday < DOOMSDAY_LIMIT - 2 && tick - this.lastLaunch > 1800) {
-        const cities = v.enemyBuildings.filter((b) => e.kind[b] === EntityKind.City);
-        if (cities.length) {
-          const c = cities[0];
-          issue({ type: 'launch', silo, x: e.x[c], y: e.y[c] });
+      if (rockets && tick - this.lastRocket > 300) {
+        const range = missileSpec(EntityKind.Rocket, this.me.age).range * FP;
+        const inRange = (b: number) => { const dx = e.x[b] - e.x[silo], dy = e.y[b] - e.y[silo]; return dx * dx + dy * dy <= range * range && !shielded(e.x[b], e.y[b]); };
+        const pick = v.enemyBuildings.find((b) => ENTITY_DEFS[e.kind[b]].wonder && inRange(b))
+          ?? v.enemyBuildings.find((b) => e.kind[b] === EntityKind.City && inRange(b));
+        if (pick !== undefined) {
+          issue({ type: 'launch', silo, x: e.x[pick], y: e.y[pick], missile: 'rocket' });
+          this.lastRocket = tick;
+        }
+      }
+      if (nukes && w.doomsday + 1 < w.doomsdayLimit() && tick - this.lastLaunch > 1800) {
+        let best = -1, bestN = -1;
+        const blast = (missileSpec(EntityKind.Nuke, this.me.age).radius + 3) * FP;
+        for (const c of v.enemyBuildings) {
+          if (e.kind[c] !== EntityKind.City || shielded(e.x[c], e.y[c])) continue;
+          // Never into our own troops.
+          if (v.army.some((u) => Math.abs(e.x[u] - e.x[c]) < blast && Math.abs(e.y[u] - e.y[c]) < blast)) continue;
+          let n = 0;
+          for (const u of v.enemyUnits) if (Math.abs(e.x[u] - e.x[c]) < 7 * FP && Math.abs(e.y[u] - e.y[c]) < 7 * FP) n++;
+          if (n > bestN) { bestN = n; best = c; }
+        }
+        if (best >= 0) {
+          issue({ type: 'launch', silo, x: e.x[best], y: e.y[best], missile: 'nuke' });
           this.lastLaunch = tick;
         }
       }

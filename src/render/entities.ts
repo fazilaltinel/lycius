@@ -524,6 +524,51 @@ function flakModel(parent: THREE.Object3D, sam: boolean) {
   return model(n, [new THREE.BoxGeometry(0.34, 0.04, 0.2).translate(0, 0.35, 0.3)], parent);
 }
 
+/**
+ * Fixed air defence on a 2×2 footprint: a sandbagged flak pit (Industrial), a
+ * radar-laid gun beside a dish (Modern), or a SAM launcher with its radar
+ * (Information).
+ */
+function airDefenseModel(parent: THREE.Object3D, stage: 0 | 1 | 2) {
+  const n: THREE.BufferGeometry[] = [];
+  const team: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.CylinderGeometry(0.95, 1.0, 0.08, 16).translate(0, 0.04, 0), stage ? '#8f8d86' : '#a39272'));
+  if (stage === 0) {
+    // Ring of sandbags round the pit.
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      n.push(part(new THREE.BoxGeometry(0.34, 0.18, 0.2).rotateY(-a).translate(Math.cos(a) * 0.78, 0.17, Math.sin(a) * 0.78), '#b8a57c'));
+    }
+  } else {
+    n.push(part(new THREE.BoxGeometry(1.7, 0.22, 0.12).translate(0, 0.15, 0.85), '#7b7a74'));
+    n.push(part(new THREE.BoxGeometry(0.12, 0.22, 1.7).translate(-0.85, 0.15, 0), '#7b7a74'));
+  }
+  if (stage < 2) {
+    // Twin (or quad) flak barrels on a turntable.
+    n.push(part(new THREE.CylinderGeometry(0.3, 0.34, 0.14, 12).translate(0.05, 0.15, 0.05), OLIVE));
+    n.push(part(new THREE.BoxGeometry(0.34, 0.24, 0.34).translate(0.05, 0.34, 0.05), GUNMETAL));
+    const xs = stage ? [-0.12, -0.04, 0.04, 0.12] : [-0.07, 0.07];
+    for (const x of xs) n.push(part(new THREE.CylinderGeometry(0.025, 0.025, 0.95, 6).rotateX(Math.PI / 2 - 0.9).translate(0.05 + x, 0.68, -0.25), GUNMETAL));
+    team.push(new THREE.BoxGeometry(0.36, 0.05, 0.12).translate(0.05, 0.48, 0.22));
+  } else {
+    // Launcher with four missile tubes, raised.
+    n.push(part(new THREE.BoxGeometry(0.5, 0.2, 0.6).translate(0.1, 0.18, 0.15), OLIVE));
+    for (const [x, y] of [[-0.12, 0], [0.12, 0], [-0.12, 0.22], [0.12, 0.22]]) {
+      n.push(part(new THREE.CylinderGeometry(0.09, 0.09, 0.9, 8).rotateX(Math.PI / 2 - 0.7).translate(0.1 + x, 0.62 + y, 0.0), '#5c6352'));
+      n.push(part(new THREE.ConeGeometry(0.08, 0.16, 8).rotateX(-(Math.PI / 2 - 0.7) + Math.PI).translate(0.1 + x, 0.62 + y + 0.37, -0.32), '#e6e1d4'));
+    }
+    team.push(new THREE.BoxGeometry(0.52, 0.05, 0.3).translate(0.1, 0.3, 0.4));
+  }
+  if (stage > 0) {
+    // Radar: a mast and a tilted dish (Information: a flat panel array).
+    n.push(part(new THREE.CylinderGeometry(0.04, 0.05, 0.8, 6).translate(-0.55, 0.45, -0.5), GUNMETAL));
+    n.push(stage === 1
+      ? part(new THREE.CylinderGeometry(0.28, 0.06, 0.12, 14).rotateX(-1.0).translate(-0.55, 0.9, -0.5), '#d9d6cc')
+      : part(new THREE.BoxGeometry(0.55, 0.4, 0.05).rotateX(-0.35).translate(-0.55, 0.95, -0.5), '#d9d6cc'));
+  }
+  return model(n, team, parent);
+}
+
 /** Airbase: runway, hangar (team roof) and a control tower. */
 /** Airfield inside its 3×3 footprint: concrete apron with parking marks, a hangar and a control tower. */
 function airbaseModel(parent: THREE.Object3D) {
@@ -790,6 +835,9 @@ export class EntityRenderer {
       [EntityKind.OilPlatform]: platformModel(this.group),
       [EntityKind.Airbase]: airbaseModel(this.group),
       [EntityKind.MissileSilo]: siloModel(this.group),
+      [EntityKind.AirDefenseGun]: airDefenseModel(this.group, 0),
+      [EntityKind.RadarAirDefense]: airDefenseModel(this.group, 1),
+      [EntityKind.SamSite]: airDefenseModel(this.group, 2),
       [EntityKind.Pyramids]: wonderModel(this.group, EntityKind.Pyramids),
       [EntityKind.Colossus]: wonderModel(this.group, EntityKind.Colossus),
       [EntityKind.GreatLibrary]: wonderModel(this.group, EntityKind.GreatLibrary),

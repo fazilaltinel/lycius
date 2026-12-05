@@ -85,6 +85,12 @@ export const enum EntityKind {
   // Sea economy
   FishingBoat = 79,
   OilPlatform = 80,
+  // Conventional missile (rocket, then cruise missile)
+  Rocket = 81,
+  // Fixed air defence (upgrades with the age, as RoN's lookout line does)
+  AirDefenseGun = 82,
+  RadarAirDefense = 83,
+  SamSite = 84,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
@@ -204,6 +210,8 @@ export interface EntityDef {
   fuel?: number;
   /** Can shoot at aircraft. */
   antiAir?: boolean;
+  /** Shoots only at aircraft (air defence buildings). */
+  airOnly?: boolean;
   /** Wonder: one of a kind per game, worth score and a lasting bonus. */
   wonder?: boolean;
   desc: string;
@@ -398,14 +406,38 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
   // ---------------------------------------------------------------- nuclear
   [EntityKind.MissileSilo]: {
     kind: EntityKind.MissileSilo, name: 'Missile silo', building: true, footprint: 3, hp: 2500, speed: 0, sight: 6, radius: 0,
-    cost: { metal: 600, oil: 400, wealth: 400 }, time: 60, placement: 'territory', armor: 'building', minAge: 7,
-    trains: [EntityKind.Nuke],
-    desc: 'Builds and launches nuclear missiles. Every launch moves the doomsday clock toward midnight.',
+    cost: { timber: 200, metal: 250, oil: 200 }, time: 40, placement: 'territory', armor: 'building', minAge: 6,
+    trains: [EntityKind.Rocket, EntityKind.Nuke],
+    desc: 'Builds, stores and launches missiles: rockets against single targets, nuclear missiles that flatten a whole area.',
+  },
+  // ---------------------------------------------------------------- air defence
+  [EntityKind.AirDefenseGun]: {
+    kind: EntityKind.AirDefenseGun, name: 'Air defense gun', building: true, footprint: 2, hp: 700, speed: 0, sight: 9, radius: 0,
+    cost: { timber: 120, metal: 120 }, time: 13, placement: 'territory', armor: 'building', minAge: 5, lastAge: 5,
+    antiAir: true, airOnly: true, attack: { damage: 34, range: 8, cooldown: 1, projectile: 35, missile: 'shot' }, bonus: { air: 300 },
+    desc: 'Fixed flak emplacement. Shoots only at aircraft. Becomes a radar air defense in the Modern age.',
+  },
+  [EntityKind.RadarAirDefense]: {
+    kind: EntityKind.RadarAirDefense, name: 'Radar air defense', building: true, footprint: 2, hp: 800, speed: 0, sight: 11, radius: 0,
+    cost: { timber: 120, metal: 120 }, time: 20, placement: 'territory', armor: 'building', minAge: 6, lastAge: 6,
+    antiAir: true, airOnly: true, attack: { damage: 40, range: 10, cooldown: 1, projectile: 40, missile: 'shot' }, bonus: { air: 300 },
+    desc: 'Radar-laid guns that reach further and hit harder. Shoots only at aircraft. Becomes a SAM installation in the Information age.',
+  },
+  [EntityKind.SamSite]: {
+    kind: EntityKind.SamSite, name: 'SAM installation', building: true, footprint: 2, hp: 900, speed: 0, sight: 12, radius: 0,
+    cost: { timber: 120, metal: 120 }, time: 27, placement: 'territory', armor: 'building', minAge: 7,
+    antiAir: true, airOnly: true, attack: { damage: 48, range: 12, cooldown: 1, projectile: 45, missile: 'shell' }, bonus: { air: 300 },
+    desc: 'Salvos of radar-guided missiles: the strongest fixed air defence. Shoots only at aircraft.',
+  },
+  [EntityKind.Rocket]: {
+    kind: EntityKind.Rocket, name: 'Rocket', building: false, footprint: 0, hp: 1, speed: 0, sight: 0, radius: 0,
+    cost: { knowledge: 100, oil: 100 }, time: 11, armor: 'siege', minAge: 6,
+    desc: 'Stored in the silo until launched. Hits one spot hard within range of the silo: good against wonders, cities and defences.',
   },
   [EntityKind.Nuke]: {
     kind: EntityKind.Nuke, name: 'Nuclear missile', building: false, footprint: 0, hp: 1, speed: 0, sight: 0, radius: 0,
-    cost: { metal: 800, oil: 800, wealth: 500 }, time: 45, armor: 'siege', minAge: 7,
-    desc: 'Stored in the silo until launched. Destroys everything in a wide blast.',
+    cost: { knowledge: 500, oil: 600 }, time: 40, armor: 'siege', minAge: 6,
+    desc: 'Stored in the silo until launched. Reaches anywhere on the map and destroys everything in a wide blast.',
   },
   ...wonders(),
 };
@@ -428,6 +460,12 @@ function wonders(): Record<number, EntityDef> {
     w(EntityKind.SpaceProgram, 'Space Program', 7, { metal: 2000, wealth: 1500, oil: 1500, knowledge: 1500 }, 160, 'Satellites reveal the entire map.'),
   ]);
 }
+
+/** The air defence building of an age (none before the Industrial age). */
+export function airDefenseFor(age: number): EntityKind | null {
+  return age >= 7 ? EntityKind.SamSite : age >= 6 ? EntityKind.RadarAirDefense : age >= 5 ? EntityKind.AirDefenseGun : null;
+}
+export const AIR_DEFENSES = [EntityKind.AirDefenseGun, EntityKind.RadarAirDefense, EntityKind.SamSite];
 
 export const WONDERS: EntityKind[] = [
   EntityKind.Pyramids, EntityKind.Colossus, EntityKind.GreatLibrary, EntityKind.GreatWall,

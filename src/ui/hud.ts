@@ -59,6 +59,10 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Airbase]: 'airbase',
   [EntityKind.MissileSilo]: 'silo',
   [EntityKind.Nuke]: 'nuke',
+  [EntityKind.Rocket]: 'rocket',
+  [EntityKind.AirDefenseGun]: 'airdef',
+  [EntityKind.RadarAirDefense]: 'airdef',
+  [EntityKind.SamSite]: 'airdef',
 };
 
 const LINE_ICON: Record<string, IconName> = { heavy: 'spearman', ranged: 'bowman', cavalry: 'rider', siege: 'catapult', armor: 'tank', naval: 'ship', fighter: 'plane', bomber: 'bomber', heli: 'heli', antiair: 'flak' };
@@ -70,6 +74,7 @@ export function iconFor(id: number): IconName {
     const t = TECHS[id];
     if (t.type === 'age') return 'age';
     if (t.type === 'line') return RESEARCH_ICON[t.line!];
+    if (t.type === 'shield') return 'shield';
     return LINE_ICON[t.unitLine!];
   }
   const d = ENTITY_DEFS[id];

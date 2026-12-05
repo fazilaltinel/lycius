@@ -1,6 +1,6 @@
-import { canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FISH_FOOD, FOREST_RANGE, lineAt, UnitLine, WHALE_FOOD, WHALE_METAL } from '../data/entities';
+import { AIR_DEFENSES, airDefenseFor, canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FISH_FOOD, FOREST_RANGE, lineAt, UnitLine, WHALE_FOOD, WHALE_METAL } from '../data/entities';
 import {
-  BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, POP_BASE, POP_PER_MILITARY,
+  BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, MAX_LINE_LEVEL, POP_BASE, POP_PER_MILITARY,
   SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
@@ -20,6 +20,7 @@ import { ANIMALS, HUNTERS_PER_ANIMAL } from '../data/animals';
 import { nextCityName } from '../data/cities';
 import { nationId } from '../data/nations';
 import { hash2 } from './rng';
+import { armageddonLimit, EMBARGO_TICKS, isMissile, MISSILE_SHIELD, MissileSpec, missileSpec, rampedCost } from '../data/missiles';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -93,12 +94,12 @@ export interface PlayerState {
   stats: PlayerStats;
   /** Nation and wonder modifiers. */
   mods: Mods;
+  /** Nuclear missiles this player has fired (each makes the next dearer). */
+  nukesFired: number;
+  /** Tick until which this player's markets are under nuclear embargo (no trade, no wealth). */
+  embargoUntil: number;
 }
 
-/** Launches that end the world. */
-export const DOOMSDAY_LIMIT = 6;
-/** Blast radius of a nuclear strike, tiles. */
-export const NUKE_RADIUS = 6;
 
 export type CappedResource = keyof typeof BASE_CAPS;
 
@@ -127,8 +128,10 @@ export type SimEvent =
   | { t: 'tech'; owner: number; tech: number }
   | { t: 'defeat'; owner: number }
   | { t: 'victory'; team: number; reason: 'conquest' | 'score' }
-  | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number }
-  | { t: 'nuke'; owner: number; x: number; y: number }
+  | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number; missile: 'rocket' | 'cruise' | 'nuke' }
+  | { t: 'nuke'; owner: number; x: number; y: number; radius: number }
+  | { t: 'blast'; owner: number; x: number; y: number }
+  | { t: 'intercept'; owner: number; shield: number; x: number; y: number }
   | { t: 'armageddon' }
   | { t: 'wonder'; owner: number; kind: number; x: number; y: number }
   | { t: 'hunted'; owner: number; kind: number; food: number; x: number; y: number }
@@ -313,7 +316,9 @@ export class World {
   winnerTeam = -1;
   /** Missiles stored in each silo. */
   readonly nukes = new Map<number, number>();
-  private strikes: { owner: number; x: number; y: number; ticks: number }[] = [];
+  private strikes: { owner: number; x: number; y: number; ticks: number; spec: MissileSpec }[] = [];
+  /** Conventional missiles stored in each silo. */
+  readonly rockets = new Map<number, number>();
   /** Nuclear launches so far; at DOOMSDAY_LIMIT the world ends and nobody wins. */
   doomsday = 0;
   /** Events produced since the last drain (read by the worker). */
@@ -368,6 +373,8 @@ export class World {
       techs: [],
       levels: { military: 0, civic: 0, commerce: 0, science: 0 },
       defeated: false,
+      nukesFired: 0,
+      embargoUntil: 0,
       stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
       tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar, naval: EntityKind.Galley, fighter: EntityKind.Biplane, bomber: EntityKind.Bomber, heli: EntityKind.Gunship, antiair: EntityKind.AAGun },
     }));
@@ -809,7 +816,7 @@ export class World {
       case 'build': {
         const def = ENTITY_DEFS[cmd.kind];
         if (!def || !def.building || !def.placement) return;
-        if ((def.minAge ?? 0) > this.players[c.player].age) return;
+        if ((def.minAge ?? 0) > this.players[c.player].age || (def.lastAge ?? 99) < this.players[c.player].age) return;
         const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].builder).sort((a, b) => a - b);
         if (!ids.length && !def.selfBuild) return;
         const [x, y] = snapBuilding(cmd.kind, cmd.x, cmd.y);
@@ -866,7 +873,7 @@ export class World {
         if (!q || !q.length || e.owner[b] !== c.player) return;
         const idx = cmd.index >= 0 && cmd.index < q.length ? cmd.index : q.length - 1;
         const [k] = q.splice(idx, 1);
-        this.refund(c.player, this.itemCost(c.player, k));
+        this.refund(c.player, this.itemCost(c.player, k, true));
         if (idx === 0) e.trainProgress[b] = 0;
         if (!q.length) this.trainQueues.delete(b);
         break;
@@ -874,7 +881,7 @@ export class World {
       case 'launch': {
         const b = cmd.silo;
         if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.kind[b] === EntityKind.MissileSilo && e.built[b])) return;
-        this.launch(b, cmd.x, cmd.y);
+        this.launch(b, cmd.x, cmd.y, cmd.missile ?? 'nuke');
         break;
       }
       case 'surrender': {
@@ -1493,6 +1500,8 @@ export class World {
       const g = ENTITY_DEFS[e.kind[b]].gather;
       if (!g) continue;
       const crew = g.auto ? g.slots : Math.min(e.workers[b], g.slots);
+      // Under nuclear embargo nobody trades with you: markets earn nothing.
+      if (e.kind[b] === EntityKind.Market && this.embargoed(e.owner[b])) continue;
       if (crew) this.players[e.owner[b]].rawRates[g.resource] += crew * g.rate;
     }
     this.huntingSystem();
@@ -1669,8 +1678,9 @@ export class World {
         this.applyTech(owner, kind);
         continue;
       }
-      if (kind === EntityKind.Nuke) {
-        this.nukes.set(b, (this.nukes.get(b) ?? 0) + 1);
+      if (kind === EntityKind.Nuke || kind === EntityKind.Rocket) {
+        const store = kind === EntityKind.Nuke ? this.nukes : this.rockets;
+        store.set(b, (store.get(b) ?? 0) + 1);
         continue;
       }
       // Exit on the side facing the rally point (south by default).
@@ -1952,16 +1962,71 @@ export class World {
     return false;
   }
 
-  private launch(silo: number, x: number, y: number) {
+  /** A new age turns every air defence into the age's own (keeping its health share). */
+  private upgradeAirDefense(player: number): void {
+    const to = airDefenseFor(this.players[player].age);
+    if (to === null) return;
     const e = this.ents;
-    const n = this.nukes.get(silo) ?? 0;
+    const td = ENTITY_DEFS[to];
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.owner[i] !== player || !AIR_DEFENSES.includes(e.kind[i]) || e.kind[i] === to) continue;
+      const from = ENTITY_DEFS[e.kind[i]];
+      e.hp[i] = Math.max(1, Math.floor((e.hp[i] * td.hp) / from.hp));
+      e.kind[i] = to;
+    }
+  }
+
+  /** Launches allowed before the world ends (see armageddonLimit). */
+  doomsdayLimit(): number {
+    const teams = new Set(this.players.map((p) => p.setup.team)).size;
+    const shields = this.players.filter((p) => p.techs.includes(MISSILE_SHIELD)).length;
+    return armageddonLimit(this.players.length, teams, shields);
+  }
+
+  /** Missiles counted against a player when pricing the next: those stored and queued, and nukes already fired. */
+  rampCount(player: number, kind: EntityKind.Rocket | EntityKind.Nuke): number {
+    const e = this.ents;
+    const store = kind === EntityKind.Nuke ? this.nukes : this.rockets;
+    let n = kind === EntityKind.Nuke ? this.players[player].nukesFired : 0;
+    for (const [b, c] of store) if (e.alive[b] && e.owner[b] === player) n += c;
+    for (const [b, q] of this.trainQueues) if (e.alive[b] && e.owner[b] === player) for (const k of q) if (k === kind) n++;
+    return n;
+  }
+
+  /** Under nuclear embargo (the Space Program keeps trade open). */
+  embargoed(player: number): boolean {
+    const pl = this.players[player];
+    if (pl.embargoUntil <= this.tick) return false;
+    const e = this.ents;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.built[i] && e.owner[i] === player && e.kind[i] === EntityKind.SpaceProgram) return false;
+    return true;
+  }
+
+  private launch(silo: number, x: number, y: number, missile: 'rocket' | 'nuke') {
+    const e = this.ents;
+    const owner = e.owner[silo];
+    const kind = missile === 'rocket' ? EntityKind.Rocket : EntityKind.Nuke;
+    const store = kind === EntityKind.Nuke ? this.nukes : this.rockets;
+    const n = store.get(silo) ?? 0;
     if (!n) return;
-    this.nukes.set(silo, n - 1);
+    const spec = missileSpec(kind, this.players[owner].age);
     const dx = x - e.x[silo], dy = y - e.y[silo];
-    const ticks = 40 + Math.floor(isqrt(dx * dx + dy * dy) / (FP * 3));
-    this.strikes.push({ owner: e.owner[silo], x, y, ticks });
-    this.doomsday++;
-    this.events.push({ t: 'launch', owner: e.owner[silo], x: e.x[silo], y: e.y[silo], tx: x, ty: y, ticks });
+    const dist = isqrt(dx * dx + dy * dy);
+    // Conventional missiles only reach so far from their silo.
+    if (spec.range && dist > spec.range * FP) return;
+    store.set(silo, n - 1);
+    const ticks = spec.speed ? spec.flightTicks + Math.ceil(dist / Math.round(spec.speed * FP)) : spec.flightTicks;
+    this.strikes.push({ owner, x, y, ticks, spec });
+    if (spec.nuclear) {
+      this.doomsday++;
+      this.players[owner].nukesFired++;
+      // The rest of the world stops trading with the launcher's whole team: two more minutes per launch.
+      const team = this.players[owner].setup.team;
+      for (const p of this.players) {
+        if (p.setup.team === team) p.embargoUntil = Math.max(p.embargoUntil, this.tick) + EMBARGO_TICKS;
+      }
+    }
+    this.events.push({ t: 'launch', owner, x: e.x[silo], y: e.y[silo], tx: x, ty: y, ticks, missile: spec.nuclear ? 'nuke' : spec.speed ? 'cruise' : 'rocket' });
   }
 
   private strikeSystem(): void {
@@ -1969,21 +2034,41 @@ export class World {
     const keep: typeof this.strikes = [];
     for (const st of this.strikes) {
       if (--st.ticks > 0) { keep.push(st); continue; }
-      this.events.push({ t: 'nuke', owner: st.owner, x: st.x, y: st.y });
+      const spec = st.spec;
+      // A Missile Shield stops any other nation's missile over its land.
+      const tx = Math.floor(st.x / FP), ty = Math.floor(st.y / FP);
+      const landOwner = tx >= 0 && ty >= 0 && tx < this.map.size && ty < this.map.size ? this.territory.ownerAt(tx, ty) : -1;
+      if (landOwner >= 0 && landOwner !== st.owner && this.players[landOwner].techs.includes(MISSILE_SHIELD) && !this.players[landOwner].defeated) {
+        this.events.push({ t: 'intercept', owner: st.owner, shield: landOwner, x: st.x, y: st.y });
+        continue;
+      }
+      this.events.push(spec.nuclear
+        ? { t: 'nuke', owner: st.owner, x: st.x, y: st.y, radius: spec.radius }
+        : { t: 'blast', owner: st.owner, x: st.x, y: st.y });
       const e = this.ents;
-      const r = NUKE_RADIUS * FP;
+      const r = Math.round(spec.radius * FP);
       for (let i = 0; i < e.count; i++) {
         if (!e.alive[i] || e.hidden[i]) continue;
         const dx = e.x[i] - st.x, dy = e.y[i] - st.y;
-        if (dx * dx + dy * dy > r * r) continue;
+        const d2 = dx * dx + dy * dy;
+        // Buildings are struck anywhere on their footprint.
         const def = ENTITY_DEFS[e.kind[i]];
-        // Units vanish; buildings lose three quarters of their structure (siege damage: cities are razed, not captured).
-        const dmg = def.building ? Math.max(1, Math.floor((def.hp * 75) / 100)) : e.hp[i];
+        const reach = r + (def.building ? (def.footprint * FP) >> 1 : 0);
+        if (d2 > reach * reach) continue;
+        let dmg: number;
+        if (spec.nuclear) {
+          // Units vanish; buildings lose a share of their structure (siege damage: cities are razed, not captured).
+          dmg = def.building ? Math.max(1, Math.floor((def.hp * spec.buildingPct) / 100)) : e.hp[i];
+        } else {
+          // Conventional: full force at the centre, half at the rim.
+          const d = Math.min(isqrt(d2), reach);
+          dmg = spec.damage - Math.floor((spec.damage * d) / (2 * Math.max(1, reach)));
+        }
         this.damage(i, dmg, -1, st.owner, true);
       }
     }
     this.strikes = keep;
-    if (this.doomsday >= DOOMSDAY_LIMIT && !this.strikes.length && this.winnerTeam === -1) {
+    if (this.doomsday >= this.doomsdayLimit() && !this.strikes.some((s) => s.spec.nuclear) && this.winnerTeam === -1) {
       this.winnerTeam = -2;
       this.events.push({ t: 'armageddon' });
     }
@@ -2028,10 +2113,20 @@ export class World {
     return isTech(kind) ? TECHS[kind].time : ENTITY_DEFS[kind].time;
   }
 
-  itemCost(player: number, kind: number): Cost {
+  /** What `kind` costs `player` now (`refund`: what the last one queued cost, for a cancel). */
+  itemCost(player: number, kind: number, refund = false): Cost {
     const m = this.players[player].mods;
     if (isTech(kind)) return scaleCost(techCost(TECHS[kind], this.players[player].levels.science), m.researchPct);
     const d = ENTITY_DEFS[kind];
+    // Every air defence you own makes the next a little dearer (as RoN's lookouts do).
+    if (AIR_DEFENSES.includes(kind)) {
+      const e = this.ents;
+      let n = 0;
+      for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && AIR_DEFENSES.includes(e.kind[i])) n++;
+      n = Math.max(0, n - (refund ? 1 : 0));
+      return { timber: (d.cost.timber ?? 0) + 25 * n, metal: (d.cost.metal ?? 0) + 25 * n };
+    }
+    if (isMissile(kind)) return rampedCost(missileSpec(kind, this.players[player].age), Math.max(0, this.rampCount(player, kind) - (refund ? 1 : 0)));
     let pct = 100;
     if (kind === EntityKind.City) pct = m.cityCostPct;
     else if (d.line && m.lineCostPct[d.line]) pct = m.lineCostPct[d.line]!;
@@ -2100,6 +2195,7 @@ export class World {
     if (t.type === 'age') return pl.age === t.age;
     if (t.type === 'line') return pl.levels[t.line!] === t.level! - 1;
     if (t.type === 'upgrade') return pl.tiers[t.unitLine!] === t.from && (ENTITY_DEFS[t.to!].lastAge ?? 99) >= pl.age;
+    if (t.type === 'shield') return pl.levels.military >= MAX_LINE_LEVEL;
     return false;
   }
 
@@ -2112,6 +2208,7 @@ export class World {
     if (t.type === 'age') {
       pl.age = t.age + 1;
       this.retireLines(player);
+      this.upgradeAirDefense(player);
     } else if (t.type === 'line') {
       const line = t.line!;
       pl.levels[line] = t.level!;
@@ -2197,6 +2294,7 @@ export class World {
     const e = this.ents;
     const ad = ENTITY_DEFS[e.kind[a]], td = ENTITY_DEFS[e.kind[t]];
     if (e.landed[t]) return false;
+    if (ad.airOnly && !td.air) return false;
     const range = ad.attack?.range ?? 0;
     if (td.air) {
       if (ad.antiAir) return true;
@@ -2439,6 +2537,7 @@ export class World {
     e.remove(id);
     this.cityNames.delete(id);
     this.nukes.delete(id);
+    this.rockets.delete(id);
     if (load) for (const u of load) if (e.alive[u]) this.kill(u, killer);
     if (def.wonder) this.refreshMods(owner);
     if (def.border) this.recomputeTerritory();
@@ -2503,8 +2602,10 @@ export class World {
     };
     mix(this.tick);
     mix(this.doomsday);
-    for (const st of this.strikes) { mix(st.x); mix(st.y); mix(st.ticks); }
+    for (const st of this.strikes) { mix(st.x); mix(st.y); mix(st.ticks); mix(st.spec.kind); }
     for (const [b, n] of this.nukes) { mix(b); mix(n); }
+    for (const [b, n] of this.rockets) { mix(b); mix(n); }
+    for (const p of this.players) { mix(p.nukesFired); mix(p.embargoUntil); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
     this.wild.mixInto(mix);
     const e = this.ents;

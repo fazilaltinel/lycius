@@ -126,4 +126,25 @@ describe('air', () => {
     expect(w.ents.attackTarget[fighter]).toBe(enemy);
     expect(w.ents.moving[bomber]).toBe(1);
   });
+
+  it('air defence buildings shoot only aircraft, and upgrade with the age', () => {
+    const w = new World({ ...setup(), devAge: 5 });
+    const s = w.map.starts[0];
+    const f = w.grid.nearestFree(s.x + 6, s.y + 6)!;
+    const ad = w.spawnAt(EntityKind.AirDefenseGun, 0, f[0] * FP, f[1] * FP, true);
+    const x = w.ents.x[ad], y = w.ents.y[ad];
+    const plane = w.spawnAt(EntityKind.Bomber, 1, x + 4 * FP, y);
+    const rifle = w.spawnAt(EntityKind.Rifleman, 1, x - 3 * FP, y);
+    expect(w.canHit(ad, plane)).toBe(true);
+    expect(w.canHit(ad, rifle)).toBe(false);
+    const hp = w.ents.hp[plane];
+    run(w, 30);
+    expect(w.ents.alive[plane] === 0 || w.ents.hp[plane] < hp).toBe(true);
+    // Each one owned makes the next dearer.
+    expect(w.itemCost(0, EntityKind.AirDefenseGun).metal).toBe(145);
+    // The Modern age turns it into a radar air defense; the old kind can no longer be built.
+    run(w, 1, [{ type: 'train', building: [...Array(w.ents.count).keys()].find((i) => w.ents.alive[i] && w.ents.owner[i] === 0 && w.ents.kind[i] === EntityKind.Library) ?? -1, kind: 1006, count: 1 }]);
+    (w as unknown as { applyTech(p: number, t: number): void }).applyTech(0, 1006);
+    expect(w.ents.kind[ad]).toBe(EntityKind.RadarAirDefense);
+  });
 });

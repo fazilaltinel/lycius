@@ -446,13 +446,22 @@ export class Effects {
   }
 
   /** ICBM: a white streak arcing high from the silo to the target. */
-  launch(x: number, z: number, tx: number, tz: number, ticks: number, tickMs: number) {
+  /** A missile from its silo to (tx, tz): `size` scales the body; `low` flies it flat (a cruise missile) instead of on a high arc. */
+  launch(x: number, z: number, tx: number, tz: number, ticks: number, tickMs: number, size = 1, low = false) {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.8, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ece3cf' }));
+    mesh.scale.setScalar(size);
     const from = new THREE.Vector3(x, this.ground(x, z) + 0.5, z);
     const to = new THREE.Vector3(tx, this.ground(tx, tz), tz);
     mesh.position.copy(from);
     this.group.add(mesh);
-    this.missiles.push({ kind: 'nuke', weapon: null, body: null, mesh, pos: from.clone(), dir: new THREE.Vector3(0, 1, 0), from, target: -1, last: to, t: 0, delay: 0, dur: (ticks * tickMs) / 1000, arc: 26, trail: 0 });
+    this.missiles.push({ kind: 'nuke', weapon: null, body: null, mesh, pos: from.clone(), dir: new THREE.Vector3(0, 1, 0), from, target: -1, last: to, t: 0, delay: 0, dur: (ticks * tickMs) / 1000, arc: low ? 3 : 26 * Math.max(0.6, size), trail: 0 });
+  }
+
+  /** A missile stopped by a Missile Shield: a burst high over the target. */
+  intercept(x: number, z: number) {
+    const g = this.ground(x, z);
+    this.solo(this.puffGeo, '#fff6dc', x, g + 14, z, 0.4, 0.2, 2.2, 0.8);
+    this.solo(this.puffGeo, '#9fb8c8', x, g + 14, z, 1.6, 0.4, 2.8, 0.5);
   }
 
   private solo(geo: THREE.BufferGeometry, color: string, x: number, y: number, z: number, dur: number, s0: number, s1: number, opacity: number, basic = true) {
@@ -466,14 +475,15 @@ export class Effects {
     this.solos.push({ obj: m, t: 0, dur, s0, s1, opacity });
   }
 
-  /** Nuclear blast: flash, fireball, mushroom and shock ring. */
-  nuke(x: number, z: number) {
+  /** Nuclear blast: flash, fireball, mushroom and shock ring, sized to the blast radius (tiles). */
+  nuke(x: number, z: number, radius = 6) {
     const g = this.ground(x, z);
-    this.solo(this.puffGeo, '#fff6dc', x, g + 1, z, 0.5, 0.2, 6.2, 0.6);
-    this.solo(this.puffGeo, '#e8a34f', x, g + 1.5, z, 1.6, 0.2, 4.7, 0.6);
-    this.solo(new THREE.CylinderGeometry(0.25, 0.4, 1, 10).translate(0, 0.5, 0), '#8a8072', x, g, z, 4.5, 0.2, 3.4, 0.6, false);
-    this.solo(this.puffGeo, '#9b8f7a', x, g + 4.5, z, 4.5, 0.2, 3.6, 0.6, false);
-    this.solo(this.ringGeo, '#f3e2a8', x, g + 0.2, z, 1.8, 0.2, 14.2, 0.6);
+    const k = radius / 6;
+    this.solo(this.puffGeo, '#fff6dc', x, g + 1 * k, z, 0.5, 0.2, 6.2 * k, 0.6);
+    this.solo(this.puffGeo, '#e8a34f', x, g + 1.5 * k, z, 1.6, 0.2, 4.7 * k, 0.6);
+    this.solo(new THREE.CylinderGeometry(0.25, 0.4, 1, 10).translate(0, 0.5, 0), '#8a8072', x, g, z, 4.5, 0.2 * k, 3.4 * k, 0.6, false);
+    this.solo(this.puffGeo, '#9b8f7a', x, g + 4.5 * k, z, 4.5, 0.2, 3.6 * k, 0.6, false);
+    this.solo(this.ringGeo, '#f3e2a8', x, g + 0.2, z, 1.8, 0.2, 14.2 * k, 0.6);
   }
 
   /** Dust puff; buildings get a bigger, slower cloud with an explosion. */

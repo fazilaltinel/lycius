@@ -1,5 +1,6 @@
 import { Cost, ENTITY_DEFS, EntityKind, UnitLine } from './entities';
 import { AGES } from './ages';
+import { MISSILE_SHIELD } from './missiles';
 
 /**
  * Research. Ids live above entity kinds so a building's queue can hold both:
@@ -24,7 +25,7 @@ export interface TechDef {
   age: number;
   /** Building kind that researches it. */
   at: EntityKind;
-  type: 'age' | 'line' | 'upgrade';
+  type: 'age' | 'line' | 'upgrade' | 'shield';
   line?: LibraryLine;
   level?: number;
   unitLine?: UnitLine;
@@ -117,6 +118,11 @@ function build(): Record<number, TechDef> {
       cost: scaleBy(def.cost, 4), time: 25 + def.tier * 5, age: def.minAge ?? def.tier, at,
     };
   }
+  t[MISSILE_SHIELD] = {
+    id: MISSILE_SHIELD, type: 'shield', name: 'Missile Shield',
+    desc: 'Enemy missiles, nuclear or not, cannot strike anywhere inside your borders (those already in the air fall harmlessly). Turns the Armageddon clock back by two launches. Needs Military 7.',
+    cost: { metal: 3000, knowledge: 4000 }, time: 150, age: 7, at: EntityKind.Library,
+  };
   return t;
 }
 

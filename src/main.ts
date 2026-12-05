@@ -9,7 +9,8 @@ import '@fontsource/cinzel/600.css';
 import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
-import { canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, lineAt, WONDERS } from './data/entities';
+import { AIR_DEFENSES, airDefenseFor, canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, lineAt, WONDERS } from './data/entities';
+import { isMissile, MISSILE_SHIELD, missileSpec } from './data/missiles';
 import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
 import { AGES } from './data/ages';
 import { RESOURCE_LABEL, ResourceId } from './data/resources';
@@ -19,7 +20,7 @@ import { colorOf, setOwnerColors } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
 import { FP } from './sim/fixed';
-import { DOOMSDAY_LIMIT, GameSetup, SimEvent, TICK_HZ } from './sim/world';
+import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
 import type { IconName } from './ui/icons';
 import { Minimap } from './ui/minimap';
@@ -119,6 +120,8 @@ let lastGroupKey = { n: -1, t: 0 };
 /** Command card page for citizens. */
 let menu: 'root' | 'build' | 'special' = 'root';
 let doomsday = 0;
+let doomsdayLimit = 10;
+let lastEmbargo = 0;
 /** Building being placed, if any. */
 let placing: EntityKind | null = null;
 let queues: QueueSnap[] = [];
@@ -209,8 +212,12 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.setClock(m.tick / TICK_HZ, setup.timeLimit ?? 0);
     hud.setScore(me.score);
     doomsday = m.doomsday;
-    const anySilo = [...scene.entities.ents.values()].some((e) => e.kind === EntityKind.MissileSilo && e.seen);
-    hud.setDoomsday(m.doomsday, DOOMSDAY_LIMIT, anySilo || m.doomsday > 0);
+    doomsdayLimit = m.doomsdayLimit;
+    // As in RoN, the Armageddon clock shows once the first nuke has flown.
+    hud.setDoomsday(m.doomsday, m.doomsdayLimit, m.doomsday > 0);
+    if (me.embargo > 0 && lastEmbargo === 0) hud.feed(`Nuclear embargo: no nation trades with you; your markets earn nothing for ${Math.ceil(me.embargo / 60)} min`, 'danger');
+    else if (me.embargo === 0 && lastEmbargo > 0) hud.feed('The nuclear embargo is lifted: your markets trade again', 'info');
+    lastEmbargo = me.embargo;
   }
 }
 
@@ -308,15 +315,26 @@ function handleEvent(ev: SimEvent) {
       break;
     }
     case 'launch': {
-      s.effects.launch(ev.x / FP, ev.y / FP, ev.tx / FP, ev.ty / FP, ev.ticks, 1000 / TICK_HZ);
+      const nuclear = ev.missile === 'nuke';
+      s.effects.launch(ev.x / FP, ev.y / FP, ev.tx / FP, ev.ty / FP, ev.ticks, 1000 / TICK_HZ, nuclear ? 1 : 0.45, ev.missile === 'cruise');
       sound.play('launch');
-      // Everyone hears a launch.
-      hud!.feed(ev.owner === LOCAL ? 'Missile away' : 'Nuclear launch detected', 'danger', () => s.camera.lookAt(ev.tx / FP, ev.ty / FP + 4));
+      // Everyone hears a nuclear launch; conventional missiles only matter to those involved.
+      if (nuclear) hud!.feed(ev.owner === LOCAL ? 'Nuclear missile away' : 'Nuclear launch detected', 'danger', () => s.camera.lookAt(ev.tx / FP, ev.ty / FP + 4));
+      else if (ev.owner === LOCAL) hud!.feed('Missile away', 'info', () => s.camera.lookAt(ev.tx / FP, ev.ty / FP + 4));
       break;
     }
     case 'nuke':
-      s.effects.nuke(ev.x / FP, ev.y / FP);
+      s.effects.nuke(ev.x / FP, ev.y / FP, ev.radius);
       sound.play('nuke');
+      break;
+    case 'blast':
+      s.effects.explosion(ev.x / FP, ev.y / FP, 2.2);
+      sound.play('explosion');
+      break;
+    case 'intercept':
+      s.effects.intercept(ev.x / FP, ev.y / FP);
+      if (ev.shield === LOCAL) hud!.feed('Missile Shield: an enemy missile fell harmlessly', 'info', () => s.camera.lookAt(ev.x / FP, ev.y / FP + 4));
+      else if (ev.owner === LOCAL) hud!.feed('Our missile was stopped by a Missile Shield', 'warn');
       break;
     case 'wonder': {
       const d = ENTITY_DEFS[ev.kind];
@@ -406,6 +424,16 @@ function refreshCommands() {
     const silo = ENTITY_DEFS[EntityKind.MissileSilo];
     const siloLocked = (silo.minAge ?? 0) > (me?.age ?? 0);
     buttons.push({ id: `place:${EntityKind.MissileSilo}`, key: 'G', icon: 'silo', title: silo.name, desc: siloLocked ? `Requires the ${AGES[silo.minAge!].name}. ${silo.desc}` : silo.desc, enabled: !siloLocked, cost: silo.cost, time: silo.time });
+    // Fixed air defence: the age's own emplacement (flak gun, then radar, then SAM).
+    const adKind = airDefenseFor(me?.age ?? 0) ?? EntityKind.AirDefenseGun;
+    const ad = ENTITY_DEFS[adKind];
+    const adLocked = airDefenseFor(me?.age ?? 0) === null;
+    const owned = [...scene!.entities.ents.values()].filter((e) => e.owner === LOCAL && AIR_DEFENSES.includes(e.kind)).length;
+    buttons.push({
+      id: `place:${adKind}`, key: 'Z', icon: 'airdef', title: ad.name,
+      desc: adLocked ? `Requires the ${AGES[ad.minAge!].name}. ${ad.desc}` : `${ad.desc} Range ${ad.attack!.range} tiles. Each one you own makes the next dearer.`,
+      enabled: !adLocked, cost: { timber: 120 + 25 * owned, metal: 120 + 25 * owned }, time: ad.time,
+    });
     buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to the build menu.', enabled: true });
   } else if (units.length && (menu === 'build' || units.every((u) => u.kind === EntityKind.Citizen))) {
     // Citizens show what they can build straight away (move with right-click).
@@ -420,7 +448,7 @@ function refreshCommands() {
         enabled: !locked, cost: d.cost, time: d.time,
       });
     });
-    buttons.push({ id: 'special-menu', key: 'T', icon: 'wonder', title: 'Wonders and silo', desc: 'Wonders (one of each per world) and the missile silo.', enabled: true });
+    buttons.push({ id: 'special-menu', key: 'T', icon: 'wonder', title: 'Wonders and defences', desc: 'Wonders (one of each per world), the missile silo and air defences.', enabled: true });
     if (onlyCitizens) buttons.push({ id: 'stop', key: 'B', icon: 'stop', title: 'Stop', desc: 'Halt all current orders. Right-click the ground to move, a building to build or work there.', enabled: true });
     else buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
   } else if (units.length) {
@@ -461,6 +489,18 @@ function refreshCommands() {
         const d = ENTITY_DEFS[k];
         const n = q ? q.kinds.filter((x) => x === k).length : 0;
         const locked = (d.minAge ?? 0) > me!.age;
+        if (isMissile(k)) {
+          const spec = missileSpec(k, me!.age);
+          const what = spec.nuclear
+            ? `Reaches anywhere on the map; units in a ${spec.radius}-tile blast die and buildings lose ${spec.buildingPct}% of their structure. Each launch moves the Armageddon clock (${doomsday} of ${doomsdayLimit}) and puts your team under a two-minute trade embargo.`
+            : `Hits one spot up to ${spec.range} tiles from the silo for ${spec.damage} damage. Does not move the Armageddon clock.`;
+          buttons.push({
+            id: `train:${base}`, key: keys[i], icon: k === EntityKind.Nuke ? 'nuke' : 'rocket', title: `Build ${spec.name === 'ICBM' ? spec.name : spec.name.toLowerCase()}`,
+            desc: `${what} Every one you hold${spec.nuclear ? ' or have fired' : ''} makes the next dearer.`,
+            enabled: !locked, cost: k === EntityKind.Nuke ? me!.missileCost.nuke : me!.missileCost.rocket, time: d.time, badge: n || undefined,
+          });
+          return;
+        }
         buttons.push({
           id: `train:${base}`, key: keys[i], icon: iconFor(k), title: `Train ${d.name.toLowerCase()}`,
           desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : `${d.desc} Shift+click queues 5.`,
@@ -483,7 +523,11 @@ function refreshCommands() {
       });
     }
     if (b.build >= 1000 && b.kind === EntityKind.MissileSilo) {
-      buttons.push({ id: 'launch', key: 'W', icon: 'nuke', title: 'Launch', desc: `Fire a stored missile at the point you click. Moves the doomsday clock to ${doomsday + 1} of ${DOOMSDAY_LIMIT}; at ${DOOMSDAY_LIMIT} the world ends and everyone loses.`, enabled: b.aux > 0, badge: b.aux || undefined });
+      const nukes = b.aux & 0xff, rockets = b.aux >> 8;
+      const age = me?.age ?? 6;
+      const rs = missileSpec(EntityKind.Rocket, age), ns = missileSpec(EntityKind.Nuke, age);
+      buttons.push({ id: 'launch-rocket', key: 'A', icon: 'rocket', title: `Fire ${rs.name.toLowerCase()}`, desc: `Click a point up to ${rs.range} tiles from this silo. A Missile Shield stops it over the enemy's land.`, enabled: rockets > 0, badge: rockets || undefined });
+      buttons.push({ id: 'launch-nuke', key: 'S', icon: 'nuke', title: `Launch ${ns.name === 'ICBM' ? ns.name : ns.name.toLowerCase()}`, desc: `Click anywhere on the map. Moves the Armageddon clock to ${doomsday + 1} of ${doomsdayLimit}: at ${doomsdayLimit} the world ends and everyone loses. A Missile Shield stops it over the enemy's land.`, enabled: nukes > 0, badge: nukes || undefined });
     }
     if (b.build >= 1000 && b.kind === EntityKind.Library && me) {
       if (me.age < AGES.length - 1) buttons.push(techButton(TECH_BASE + me.age + 1, 'Q'));
@@ -491,6 +535,7 @@ function refreshCommands() {
         const lvl = me!.levels[line];
         if (lvl < MAX_LINE_LEVEL) buttons.push(techButton(lineTechId(line, lvl + 1), ['A', 'S', 'D', 'F'][i]));
       });
+      if (me.age >= 6 && !me.techs.includes(MISSILE_SHIELD)) buttons.push(techButton(MISSILE_SHIELD, 'G'));
     }
   }
   hud!.setCommands(buttons, armed ?? (placing ? `place:${placing}` : undefined));
@@ -500,7 +545,7 @@ function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
-  } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload' || id === 'launch') {
+  } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload' || id === 'launch-rocket' || id === 'launch-nuke') {
     armed = id;
     placing = null;
     s_hideGhost();
@@ -557,10 +602,12 @@ function techButton(tech: number, key: string): CommandButton {
   const p = me!;
   const busy = p.researching.includes(tech);
   const ageLocked = p.age < t.age;
-  const prereq = t.type === 'line' ? p.levels[t.line!] === t.level! - 1 : t.type === 'upgrade' ? p.tiers[t.unitLine!] === t.from : p.age === t.age;
+  const prereq = t.type === 'line' ? p.levels[t.line!] === t.level! - 1 : t.type === 'upgrade' ? p.tiers[t.unitLine!] === t.from
+    : t.type === 'shield' ? p.levels.military >= MAX_LINE_LEVEL : p.age === t.age;
   let desc = t.desc;
   if (busy) desc = `In progress. ${desc}`;
   else if (ageLocked) desc = `Requires the ${AGES[t.age].name}. ${desc}`;
+  else if (!prereq && t.type === 'shield') desc = `Requires Military ${MAX_LINE_LEVEL}. ${desc}`;
   return {
     id: `tech:${tech}`, key, icon: iconFor(tech), title: t.name, desc,
     enabled: !busy && !ageLocked && prereq, cost: techCost(t, p.levels.science), time: t.time,
@@ -863,11 +910,15 @@ function setupInput() {
         }
         return;
       }
-      if (armed === 'launch') {
+      if (armed === 'launch-rocket' || armed === 'launch-nuke') {
         const p = s.pickGround(e.clientX, e.clientY);
         const silo = selectedEnts().find((x) => x.kind === EntityKind.MissileSilo && x.owner === LOCAL);
-        if (p && silo) {
-          send({ t: 'cmd', cmd: { type: 'launch', silo: silo.id, x: Math.round(p.x * FP), y: Math.round(p.z * FP) } });
+        const missile = armed === 'launch-rocket' ? 'rocket' : 'nuke';
+        const range = missile === 'rocket' ? missileSpec(EntityKind.Rocket, me?.age ?? 6).range : 0;
+        if (p && silo && range && Math.hypot(p.x - silo.rx, p.z - silo.rz) > range) {
+          hud!.feed(`Out of range: a ${missileSpec(EntityKind.Rocket, me?.age ?? 6).name.toLowerCase()} reaches ${range} tiles from its silo`, 'warn');
+        } else if (p && silo) {
+          send({ t: 'cmd', cmd: { type: 'launch', silo: silo.id, x: Math.round(p.x * FP), y: Math.round(p.z * FP), missile } });
           s.markers.spawn(p.x, s.groundY(p.x, p.z), p.z, FX.attack);
         }
         disarm();

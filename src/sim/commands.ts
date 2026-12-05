@@ -18,8 +18,8 @@ export type Command =
   | { type: 'attack'; ids: number[]; target: number }
   | { type: 'attackMove'; ids: number[]; x: number; y: number; formation?: Formation }
   | { type: 'surrender' }
-  /** Fire a stored nuclear missile from a silo at a map point. */
-  | { type: 'launch'; silo: number; x: number; y: number }
+  /** Fire a stored missile (a nuke unless `missile` says rocket) from a silo at a map point. */
+  | { type: 'launch'; silo: number; x: number; y: number; missile?: 'rocket' | 'nuke' }
   /** Land units walk to a transport and board it. */
   | { type: 'board'; ids: number[]; transport: number }
   /** A transport sails to the nearest shore by (x, y) and lands its cargo. */

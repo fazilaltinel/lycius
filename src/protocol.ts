@@ -3,7 +3,7 @@ import { SaveData } from './net/saves';
 import { MapData } from './sim/mapgen';
 import { CappedResource, GameSetup, PlayerStats, SimEvent } from './sim/world';
 import { LibraryLine } from './data/tech';
-import { UnitLine } from './data/entities';
+import { Cost, UnitLine } from './data/entities';
 import { ResourceBag } from './data/resources';
 
 /**
@@ -45,6 +45,10 @@ export interface PlayerSnap {
   defeated: boolean;
   stats: PlayerStats;
   score: number;
+  /** What the next rocket and nuke cost (costs rise with each one held or fired). */
+  missileCost: { rocket: Cost; nuke: Cost };
+  /** Seconds of nuclear embargo left (markets earn nothing). */
+  embargo: number;
 }
 
 export type FromWorker =
@@ -66,6 +70,8 @@ export type FromWorker =
       events: SimEvent[];
       /** Nuclear launches so far (doomsday clock). */
       doomsday: number;
+      /** Launches that end the world. */
+      doomsdayLimit: number;
       /** Names of the cities standing: [entity id, name]. */
       cities: [number, string][];
       /** Ruins already collected (deposit indices). */

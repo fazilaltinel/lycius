@@ -45,7 +45,7 @@ function snapshot() {
       ? Math.floor((e.fuel[i] * 1000) / (def.fuel * TICK_HZ))
       : e.built[i] ? 1000 : Math.min(999, Math.floor((e.progress[i] * 1000) / w.buildNeed(e.kind[i])));
     buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3) | (e.landed[i] << 4);
-    buf[o + 8] = e.kind[i] === EntityKind.MissileSilo ? (w.nukes.get(i) ?? 0) : def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
+    buf[o + 8] = e.kind[i] === EntityKind.MissileSilo ? (w.nukes.get(i) ?? 0) | ((w.rockets.get(i) ?? 0) << 8) : def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }
   let fog: Uint8Array | undefined;
@@ -82,6 +82,7 @@ function snapshot() {
       queues,
       events: pendingEvents,
       doomsday: w.doomsday,
+      doomsdayLimit: w.doomsdayLimit(),
       cities: [...w.cityNames],
       stepMs,
       ruins: [...w.ruinsTaken],
@@ -106,6 +107,8 @@ function snapshot() {
         stats: { ...p.stats },
         score: w.score(p.id),
         popCap: w.popCap(p.id),
+        missileCost: { rocket: w.itemCost(p.id, EntityKind.Rocket), nuke: w.itemCost(p.id, EntityKind.Nuke) },
+        embargo: w.embargoed(p.id) ? Math.ceil((p.embargoUntil - w.tick) / TICK_HZ) : 0,
       })),
     },
     transfer,

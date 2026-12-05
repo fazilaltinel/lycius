@@ -64,6 +64,9 @@ export const ICONS = {
   wonder: wrap(`<path d="M2 21h20"/><path d="M12 3l8 18H4z" fill="currentColor"/>`),
   silo: wrap(`<path d="M3 21h18"/><path d="M9 21V9l3-6 3 6v12" fill="currentColor"/><path d="M7 21v-4M17 21v-4"/>`),
   nuke: wrap(`<circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M12 10L9 4a8 8 0 016 0zM13.7 13l6.3-.5a8 8 0 01-3 5.2zM10.3 13L4 12.5a8 8 0 003 5.2z" fill="currentColor"/>`),
+  rocket: wrap(`<path d="M12 2c2.5 2.5 3 6 3 9v6H9v-6c0-3 .5-6.5 3-9z" fill="currentColor"/><path d="M9 14l-3 4v2h3M15 14l3 4v2h-3"/><path d="M11 20h2v2h-2z" fill="currentColor"/>`),
+  shield: wrap(`<path d="M12 3l8 3v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"/><path d="M12 7v9M8.5 11.5h7"/>`),
+  airdef: wrap(`<path d="M3 21h18"/><path d="M6 21v-3h12v3"/><path d="M9 18l7-11M12 18l7-9"/><circle cx="7" cy="9" r="3"/><path d="M7 6v-2"/>`),
   alert: wrap(`<path d="M12 3l10 18H2z"/><path d="M12 10v5" /><rect x="11" y="17" width="2" height="2" fill="currentColor" stroke="none"/>`),
 } as const;
 

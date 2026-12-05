@@ -24,6 +24,7 @@ const BY_KIND: Partial<Record<EntityKind, Weapon>> = {
   [EntityKind.RocketArtillery]: 'rocket', [EntityKind.AntiTank]: 'rocket', [EntityKind.MissileTeam]: 'rocket',
   [EntityKind.Cruiser]: 'rocket', [EntityKind.JetFighter]: 'rocket', [EntityKind.AttackHelicopter]: 'rocket',
   [EntityKind.MobileSAM]: 'rocket',
+  [EntityKind.AirDefenseGun]: 'mg', [EntityKind.RadarAirDefense]: 'artillery', [EntityKind.SamSite]: 'rocket',
   [EntityKind.Bomber]: 'bomb', [EntityKind.HeavyBomber]: 'bomb', [EntityKind.StealthBomber]: 'bomb',
 };
 

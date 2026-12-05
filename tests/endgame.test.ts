@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { ENTITY_DEFS, EntityKind } from '../src/data/entities';
 import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
-import { DOOMSDAY_LIMIT, GameSetup, NUKE_RADIUS, TICK_HZ, World } from '../src/sim/world';
+import { GameSetup, TICK_HZ, World } from '../src/sim/world';
+import { EMBARGO_TICKS, MISSILE_SHIELD, missileSpec } from '../src/data/missiles';
+import { lineTechId } from '../src/data/tech';
 
 const setup = (nations = ['lydora', 'hattora'], extra: Partial<GameSetup> = {}): GameSetup => ({
   seed: 5, mapSize: 'medium', mapType: 'continental', startResources: 'deathmatch',
@@ -115,38 +117,102 @@ describe('wonders', () => {
   });
 });
 
-describe('nukes', () => {
-  function armedSilo(w: World): number {
+describe('missiles', () => {
+  function armedSilo(w: World, nukes = 20, rockets = 0): number {
     const [x, y] = near(w, 0, 8, -8);
     const silo = w.spawnAt(EntityKind.MissileSilo, 0, x, y, true);
-    w.nukes.set(silo, DOOMSDAY_LIMIT);
+    w.nukes.set(silo, nukes);
+    if (rockets) w.rockets.set(silo, rockets);
     return silo;
   }
 
-  it('a strike wipes out units and wrecks buildings in the blast', () => {
-    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7, devArmy: 2 }));
+  it('a nuclear strike wipes out units and wrecks buildings in the blast', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 6, devArmy: 2 }));
     const silo = armedSilo(w);
     const target = w.map.starts[1];
     const tx = target.x * FP, ty = (target.y - 6) * FP;
+    const R = missileSpec(EntityKind.Nuke, 6).radius;
     const inBlast = () => [...Array(w.ents.count).keys()].filter((i) => w.ents.alive[i] && w.ents.owner[i] === 1 && !ENTITY_DEFS[w.ents.kind[i]].building &&
-      (w.ents.x[i] - tx) ** 2 + (w.ents.y[i] - ty) ** 2 < (NUKE_RADIUS * FP) ** 2);
+      (w.ents.x[i] - tx) ** 2 + (w.ents.y[i] - ty) ** 2 < (R * FP) ** 2);
     const before = inBlast().length;
     expect(before).toBeGreaterThan(0);
     run(w, 1, [{ type: 'launch', silo, x: tx, y: ty }]);
     expect(w.doomsday).toBe(1);
     run(w, 200);
     expect(inBlast().length).toBe(0);
-    expect(w.events.length >= 0).toBe(true);
   });
 
-  it('reaching midnight on the doomsday clock ends the game with no winner', () => {
+  it('an ICBM razes a city in one blast', () => {
     const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7 }));
     const silo = armedSilo(w);
+    const city = [...Array(w.ents.count).keys()].find((i) => w.ents.alive[i] && w.ents.owner[i] === 1 && w.ents.kind[i] === EntityKind.City)!;
+    run(w, 1, [{ type: 'launch', silo, x: w.ents.x[city], y: w.ents.y[city], missile: 'nuke' }]);
+    run(w, 150);
+    expect(w.ents.alive[city] === 1 && w.ents.kind[city] === EntityKind.City && w.ents.owner[city] === 1).toBe(false);
+  });
+
+  it('the world ends after 4 + nations + 2 per team launches, with no winner', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7 }));
+    expect(w.doomsdayLimit()).toBe(4 + 2 + 4);
+    const silo = armedSilo(w);
     const far = { x: 5 * FP, y: 5 * FP };
-    for (let k = 0; k < DOOMSDAY_LIMIT; k++) run(w, 2, [{ type: 'launch', silo, x: far.x, y: far.y }]);
+    for (let k = 0; k < w.doomsdayLimit(); k++) run(w, 2, [{ type: 'launch', silo, x: far.x, y: far.y }]);
     run(w, 300);
-    expect(w.doomsday).toBe(DOOMSDAY_LIMIT);
+    expect(w.doomsday).toBe(10);
     expect(w.winnerTeam).toBe(-2);
+  });
+
+  it('rockets hit one spot hard, only within range of the silo, and do not move the clock', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 6 }));
+    const silo = armedSilo(w, 0, 2);
+    const [bx, by] = near(w, 0, 8 + 12, -8);
+    const target = w.spawnAt(EntityKind.Barracks, 1, bx, by, true);
+    const hp = w.ents.hp[target];
+    run(w, 1, [{ type: 'launch', silo, x: bx, y: by, missile: 'rocket' }]);
+    run(w, 120);
+    expect(w.ents.hp[target]).toBeLessThan(hp - 400);
+    expect(w.doomsday).toBe(0);
+    // Out of range: nothing is fired.
+    run(w, 1, [{ type: 'launch', silo, x: w.ents.x[silo] + 60 * FP, y: w.ents.y[silo], missile: 'rocket' }]);
+    expect(w.rockets.get(silo)).toBe(1);
+  });
+
+  it('each stored, queued or fired nuke makes the next dearer', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 6 }));
+    const base = w.itemCost(0, EntityKind.Nuke).oil!;
+    const silo = armedSilo(w, 1);
+    expect(w.itemCost(0, EntityKind.Nuke).oil!).toBe(base + 60);
+    run(w, 1, [{ type: 'launch', silo, x: 5 * FP, y: 5 * FP }]);
+    expect(w.itemCost(0, EntityKind.Nuke).oil!).toBe(base + 60);
+    run(w, 1, [{ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 }]);
+    expect(w.itemCost(0, EntityKind.Nuke).oil!).toBe(base + 120);
+  });
+
+  it('a nuclear launch puts the launcher under trade embargo: markets earn nothing for two minutes', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 6 }));
+    const silo = armedSilo(w);
+    run(w, 1, [{ type: 'launch', silo, x: 5 * FP, y: 5 * FP }]);
+    expect(w.embargoed(0)).toBe(true);
+    expect(w.embargoed(1)).toBe(false);
+    run(w, 1, [{ type: 'launch', silo, x: 5 * FP, y: 5 * FP }]);
+    expect(w.players[0].embargoUntil - w.tick).toBeGreaterThan(EMBARGO_TICKS + EMBARGO_TICKS / 2);
+  });
+
+  it('a Missile Shield stops enemy missiles over its land and turns the clock back by two', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7 }));
+    const limit = w.doomsdayLimit();
+    const p1 = w.players[1];
+    p1.levels.military = 7;
+    p1.techs.push(lineTechId('military', 7), MISSILE_SHIELD);
+    expect(w.doomsdayLimit()).toBe(limit + 2);
+    const silo = armedSilo(w);
+    const city = [...Array(w.ents.count).keys()].find((i) => w.ents.alive[i] && w.ents.owner[i] === 1 && w.ents.kind[i] === EntityKind.City)!;
+    const hp = w.ents.hp[city];
+    run(w, 1, [{ type: 'launch', silo, x: w.ents.x[city], y: w.ents.y[city] }]);
+    run(w, 150);
+    expect(w.ents.alive[city]).toBe(1);
+    expect(w.ents.hp[city]).toBe(hp);
+    expect(w.doomsday).toBe(1);
   });
 });
 
