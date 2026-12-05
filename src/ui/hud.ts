@@ -137,7 +137,7 @@ export class Hud {
     const age = el('div', 'age');
     this.ageRoman = el('span', 'roman', 'I');
     this.ageName = el('span', 'name', AGES[0].name);
-    age.append(el('span', 'label', 'Age'), this.ageRoman, this.ageName);
+    age.append(this.ageRoman, this.ageName);
     top.appendChild(age);
     top.appendChild(el('div', 'spacer'));
     const pop = el('div', 'stat');
@@ -225,6 +225,7 @@ export class Hud {
   setAge(age: number) {
     this.ageRoman.textContent = AGES[age].short;
     this.ageName.textContent = AGES[age].name;
+    this.ageRoman.title = AGES[age].name;
   }
 
   setScore(n: number) {
