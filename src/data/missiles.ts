@@ -35,8 +35,12 @@ export interface MissileSpec {
 
 const INFO = 7;
 
-export function missileSpec(kind: EntityKind.Rocket | EntityKind.Nuke, age: number): MissileSpec {
-  const late = age >= INFO;
+/** Research that opens missiles at the silo (RoN: Military 6), and the later versions (Military 7, Information age). */
+export const MISSILE_MILITARY = 6;
+export const LATE_MISSILE_MILITARY = 7;
+
+export function missileSpec(kind: EntityKind.Rocket | EntityKind.Nuke, age: number, military = LATE_MISSILE_MILITARY): MissileSpec {
+  const late = age >= INFO && military >= LATE_MISSILE_MILITARY;
   if (kind === EntityKind.Rocket) {
     return late
       ? { kind, name: 'Cruise missile', cost: { knowledge: 100, oil: 100 }, ramp: { knowledge: 20, oil: 20 }, nuclear: false, range: 48, radius: 2, damage: 1100, buildingPct: 0, flightTicks: 30, speed: 0.8 }
@@ -63,6 +67,23 @@ export function armageddonLimit(nations: number, teams: number, shields: number)
 
 /** Ticks of trade embargo per nuclear launch (two minutes). */
 export const EMBARGO_TICKS = 2 * 60 * 10;
+
+/**
+ * Why `kind` cannot be built yet, or null. As in RoN, missiles need Military 6;
+ * the lobby's nuclear rule can also hold nuclear weapons back for some minutes
+ * (or ban them), so nobody can open a late-age start with a nuke.
+ */
+export function missileBlock(kind: EntityKind.Rocket | EntityKind.Nuke, military: number, tick: number, nukesAfter: number | undefined, tickHz = 10): string | null {
+  if (military < MISSILE_MILITARY) return `Requires Military ${MISSILE_MILITARY}.`;
+  if (kind !== EntityKind.Nuke || !nukesAfter) return null;
+  if (nukesAfter < 0) return 'Nuclear weapons are off in this game.';
+  const left = nukesAfter * 60 * tickHz - tick;
+  if (left > 0) {
+    const s = Math.ceil(left / tickHz);
+    return `Nuclear weapons are allowed from minute ${nukesAfter} (in ${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}).`;
+  }
+  return null;
+}
 
 /** Research id of the Missile Shield (a Library research of the Information age). */
 export const MISSILE_SHIELD = 4000;

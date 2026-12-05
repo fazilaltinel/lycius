@@ -10,7 +10,7 @@ import '@fontsource/cinzel/700.css';
 import './ui/theme.css';
 
 import { AIR_DEFENSES, airDefenseFor, canAfford, CITIZEN_BUILDS, ENTITY_DEFS, EntityKind, lineAt, WONDERS } from './data/entities';
-import { isMissile, MISSILE_SHIELD, missileSpec } from './data/missiles';
+import { isMissile, missileBlock, MISSILE_SHIELD, missileSpec } from './data/missiles';
 import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
 import { AGES } from './data/ages';
 import { RESOURCE_LABEL, ResourceId } from './data/resources';
@@ -490,14 +490,15 @@ function refreshCommands() {
         const n = q ? q.kinds.filter((x) => x === k).length : 0;
         const locked = (d.minAge ?? 0) > me!.age;
         if (isMissile(k)) {
-          const spec = missileSpec(k, me!.age);
+          const spec = missileSpec(k, me!.age, me!.levels.military);
+          const block = missileBlock(k, me!.levels.military, lastTick, setup.nukesAfter);
           const what = spec.nuclear
             ? `Reaches anywhere on the map; units in a ${spec.radius}-tile blast die and buildings lose ${spec.buildingPct}% of their structure. Each launch moves the Armageddon clock (${doomsday} of ${doomsdayLimit}) and puts your team under a two-minute trade embargo.`
             : `Hits one spot up to ${spec.range} tiles from the silo for ${spec.damage} damage. Does not move the Armageddon clock.`;
           buttons.push({
             id: `train:${base}`, key: keys[i], icon: k === EntityKind.Nuke ? 'nuke' : 'rocket', title: `Build ${spec.name === 'ICBM' ? spec.name : spec.name.toLowerCase()}`,
-            desc: `${what} Every one you hold${spec.nuclear ? ' or have fired' : ''} makes the next dearer.`,
-            enabled: !locked, cost: k === EntityKind.Nuke ? me!.missileCost.nuke : me!.missileCost.rocket, time: d.time, badge: n || undefined,
+            desc: `${block ? `${block} ` : ''}${what} Every one you hold${spec.nuclear ? ' or have fired' : ''} makes the next dearer.`,
+            enabled: !locked && !block, cost: k === EntityKind.Nuke ? me!.missileCost.nuke : me!.missileCost.rocket, time: d.time, badge: n || undefined,
           });
           return;
         }
@@ -525,7 +526,8 @@ function refreshCommands() {
     if (b.build >= 1000 && b.kind === EntityKind.MissileSilo) {
       const nukes = b.aux & 0xff, rockets = b.aux >> 8;
       const age = me?.age ?? 6;
-      const rs = missileSpec(EntityKind.Rocket, age), ns = missileSpec(EntityKind.Nuke, age);
+      const mil = me?.levels.military ?? 7;
+      const rs = missileSpec(EntityKind.Rocket, age, mil), ns = missileSpec(EntityKind.Nuke, age, mil);
       buttons.push({ id: 'launch-rocket', key: 'A', icon: 'rocket', title: `Fire ${rs.name.toLowerCase()}`, desc: `Click a point up to ${rs.range} tiles from this silo. A Missile Shield stops it over the enemy's land.`, enabled: rockets > 0, badge: rockets || undefined });
       buttons.push({ id: 'launch-nuke', key: 'S', icon: 'nuke', title: `Launch ${ns.name === 'ICBM' ? ns.name : ns.name.toLowerCase()}`, desc: `Click anywhere on the map. Moves the Armageddon clock to ${doomsday + 1} of ${doomsdayLimit}: at ${doomsdayLimit} the world ends and everyone loses. A Missile Shield stops it over the enemy's land.`, enabled: nukes > 0, badge: nukes || undefined });
     }
@@ -914,9 +916,10 @@ function setupInput() {
         const p = s.pickGround(e.clientX, e.clientY);
         const silo = selectedEnts().find((x) => x.kind === EntityKind.MissileSilo && x.owner === LOCAL);
         const missile = armed === 'launch-rocket' ? 'rocket' : 'nuke';
-        const range = missile === 'rocket' ? missileSpec(EntityKind.Rocket, me?.age ?? 6).range : 0;
+        const rspec = missileSpec(EntityKind.Rocket, me?.age ?? 6, me?.levels.military ?? 7);
+        const range = missile === 'rocket' ? rspec.range : 0;
         if (p && silo && range && Math.hypot(p.x - silo.rx, p.z - silo.rz) > range) {
-          hud!.feed(`Out of range: a ${missileSpec(EntityKind.Rocket, me?.age ?? 6).name.toLowerCase()} reaches ${range} tiles from its silo`, 'warn');
+          hud!.feed(`Out of range: a ${rspec.name.toLowerCase()} reaches ${range} tiles from its silo`, 'warn');
         } else if (p && silo) {
           send({ t: 'cmd', cmd: { type: 'launch', silo: silo.id, x: Math.round(p.x * FP), y: Math.round(p.z * FP), missile } });
           s.markers.spawn(p.x, s.groundY(p.x, p.z), p.z, FX.attack);

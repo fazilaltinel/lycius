@@ -20,7 +20,7 @@ import { ANIMALS, HUNTERS_PER_ANIMAL } from '../data/animals';
 import { nextCityName } from '../data/cities';
 import { nationId } from '../data/nations';
 import { hash2 } from './rng';
-import { armageddonLimit, EMBARGO_TICKS, isMissile, MISSILE_SHIELD, MissileSpec, missileSpec, rampedCost } from '../data/missiles';
+import { armageddonLimit, EMBARGO_TICKS, isMissile, missileBlock, MISSILE_SHIELD, MissileSpec, missileSpec, rampedCost } from '../data/missiles';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -70,6 +70,8 @@ export interface GameSetup {
   mapVisibility?: 'normal' | 'explored' | 'revealed';
   /** Starting age for everyone (0 = Ancient … 7 = Information): upgrades and Library lines come with it. */
   startAge?: number;
+  /** Nuclear weapons: allowed from this minute of the game (-1 = never; 0 or missing = from the start). */
+  nukesAfter?: number;
 }
 
 export interface PlayerState {
@@ -859,6 +861,7 @@ export class World {
         const line = lineAt(cmd.kind, pl.age);
         const kind = line ? pl.tiers[line] : cmd.kind;
         if ((ENTITY_DEFS[kind].minAge ?? 0) > pl.age) return;
+        if (isMissile(kind) && missileBlock(kind, pl.levels.military, this.tick, this.setup.nukesAfter)) return;
         const n = Math.max(1, Math.min(10, cmd.count | 0));
         for (let k = 0; k < n && q.length < 15; k++) {
           if (!this.pay(c.player, this.itemCost(c.player, kind))) break;
@@ -2009,7 +2012,8 @@ export class World {
     const store = kind === EntityKind.Nuke ? this.nukes : this.rockets;
     const n = store.get(silo) ?? 0;
     if (!n) return;
-    const spec = missileSpec(kind, this.players[owner].age);
+    const spec = missileSpec(kind, this.players[owner].age, this.players[owner].levels.military);
+    if (spec.nuclear && missileBlock(kind, this.players[owner].levels.military, this.tick, this.setup.nukesAfter)) return;
     const dx = x - e.x[silo], dy = y - e.y[silo];
     const dist = isqrt(dx * dx + dy * dy);
     // Conventional missiles only reach so far from their silo.
@@ -2126,7 +2130,7 @@ export class World {
       n = Math.max(0, n - (refund ? 1 : 0));
       return { timber: (d.cost.timber ?? 0) + 25 * n, metal: (d.cost.metal ?? 0) + 25 * n };
     }
-    if (isMissile(kind)) return rampedCost(missileSpec(kind, this.players[player].age), Math.max(0, this.rampCount(player, kind) - (refund ? 1 : 0)));
+    if (isMissile(kind)) return rampedCost(missileSpec(kind, this.players[player].age, this.players[player].levels.military), Math.max(0, this.rampCount(player, kind) - (refund ? 1 : 0)));
     let pct = 100;
     if (kind === EntityKind.City) pct = m.cityCostPct;
     else if (d.line && m.lineCostPct[d.line]) pct = m.lineCostPct[d.line]!;

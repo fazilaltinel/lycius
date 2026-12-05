@@ -198,6 +198,37 @@ describe('missiles', () => {
     expect(w.players[0].embargoUntil - w.tick).toBeGreaterThan(EMBARGO_TICKS + EMBARGO_TICKS / 2);
   });
 
+  it('the nuclear rule holds nukes back: none can be built before the set minute, or ever when off', () => {
+    const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7, nukesAfter: 20 }));
+    const silo = armedSilo(w, 0);
+    run(w, 1, [{ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 }]);
+    expect(w.trainQueues.get(silo)).toBeUndefined();
+    // Rockets are not held back.
+    run(w, 1, [{ type: 'train', building: silo, kind: EntityKind.Rocket, count: 1 }]);
+    expect(w.trainQueues.get(silo)).toEqual([EntityKind.Rocket]);
+    // A nuke already in a silo cannot be fired early either.
+    w.nukes.set(silo, 1);
+    run(w, 1, [{ type: 'launch', silo, x: 5 * FP, y: 5 * FP }]);
+    expect(w.doomsday).toBe(0);
+    for (let t = w.tick; t < 20 * 60 * TICK_HZ; t++) w.step([]);
+    run(w, 1, [{ type: 'launch', silo, x: 5 * FP, y: 5 * FP }]);
+    expect(w.doomsday).toBe(1);
+
+    const off = new World(setup(['aurelia', 'ironmark'], { devAge: 7, nukesAfter: -1 }));
+    const s2 = armedSilo(off, 0);
+    for (let t = 0; t < 100; t++) off.step([]);
+    run(off, 1, [{ type: 'train', building: s2, kind: EntityKind.Nuke, count: 1 }]);
+    expect(off.trainQueues.get(s2)).toBeUndefined();
+  });
+
+  it('missiles need Military 6; the ICBM needs Military 7', async () => {
+    const { missileBlock } = await import('../src/data/missiles');
+    expect(missileBlock(EntityKind.Nuke, 5, 0, 0)).toMatch(/Military 6/);
+    expect(missileBlock(EntityKind.Nuke, 6, 0, 0)).toBeNull();
+    expect(missileSpec(EntityKind.Nuke, 7, 6).name).toBe('Nuclear missile');
+    expect(missileSpec(EntityKind.Nuke, 7, 7).name).toBe('ICBM');
+  });
+
   it('a Missile Shield stops enemy missiles over its land and turns the clock back by two', () => {
     const w = new World(setup(['aurelia', 'ironmark'], { devAge: 7 }));
     const limit = w.doomsdayLimit();

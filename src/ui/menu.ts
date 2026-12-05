@@ -39,6 +39,8 @@ export class MainMenu {
     startResources: 'deathmatch' as StartResources,
     timeLimit: 0,
     startAge: 0,
+    /** Nuclear weapons allowed from this minute (-1 never, 0 from the start). */
+    nukesAfter: 20,
     mapVisibility: 'normal' as 'normal' | 'explored' | 'revealed',
     seed: newSeed(),
   };
@@ -202,6 +204,7 @@ export class MainMenu {
     const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
     row('Start age', ageSel);
     row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], this.settings.mapVisibility, (v) => { this.settings.mapVisibility = v as 'normal' | 'explored' | 'revealed'; }));
+    row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(this.settings.nukesAfter), (v) => { this.settings.nukesAfter = Number(v); }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const body = el('div', 'game-body');
     body.append(grid, this.preview.el);
@@ -226,6 +229,7 @@ export class MainMenu {
         mapSize: this.settings.mapSize,
         startResources: this.settings.startResources,
         timeLimit: this.settings.timeLimit || undefined,
+        nukesAfter: this.settings.nukesAfter,
         startAge: this.settings.startAge || undefined,
         mapVisibility: this.settings.mapVisibility,
         players,

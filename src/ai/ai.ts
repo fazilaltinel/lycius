@@ -5,7 +5,7 @@ import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } fro
 import { Command } from '../sim/commands';
 import { FP, isqrt } from '../sim/fixed';
 import { checkPlacement, snapBuilding } from '../sim/placement';
-import { MISSILE_SHIELD, missileSpec } from '../data/missiles';
+import { MISSILE_SHIELD, missileBlock, missileSpec } from '../data/missiles';
 import type { Difficulty, World } from '../sim/world';
 
 /**
@@ -810,11 +810,12 @@ export class AiPlayer {
       const nukes = w.nukes.get(silo) ?? 0, rockets = w.rockets.get(silo) ?? 0;
       const q = w.trainQueues.get(silo) ?? [];
       if (!q.length) {
-        if (!nukes && this.afford(w.itemCost(this.player, EntityKind.Nuke))) issue({ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 });
-        else if (rockets < 3 && this.afford(w.itemCost(this.player, EntityKind.Rocket))) issue({ type: 'train', building: silo, kind: EntityKind.Rocket, count: 1 });
+        const blocked = (k: EntityKind.Rocket | EntityKind.Nuke) => missileBlock(k, this.me.levels.military, w.tick, w.setup.nukesAfter) !== null;
+        if (!nukes && !blocked(EntityKind.Nuke) && this.afford(w.itemCost(this.player, EntityKind.Nuke))) issue({ type: 'train', building: silo, kind: EntityKind.Nuke, count: 1 });
+        else if (rockets < 3 && !blocked(EntityKind.Rocket) && this.afford(w.itemCost(this.player, EntityKind.Rocket))) issue({ type: 'train', building: silo, kind: EntityKind.Rocket, count: 1 });
       }
       if (rockets && tick - this.lastRocket > 300) {
-        const range = missileSpec(EntityKind.Rocket, this.me.age).range * FP;
+        const range = missileSpec(EntityKind.Rocket, this.me.age, this.me.levels.military).range * FP;
         const inRange = (b: number) => { const dx = e.x[b] - e.x[silo], dy = e.y[b] - e.y[silo]; return dx * dx + dy * dy <= range * range && !shielded(e.x[b], e.y[b]); };
         const pick = v.enemyBuildings.find((b) => ENTITY_DEFS[e.kind[b]].wonder && inRange(b))
           ?? v.enemyBuildings.find((b) => e.kind[b] === EntityKind.City && inRange(b));
@@ -825,7 +826,7 @@ export class AiPlayer {
       }
       if (nukes && w.doomsday + 1 < w.doomsdayLimit() && tick - this.lastLaunch > 1800) {
         let best = -1, bestN = -1;
-        const blast = (missileSpec(EntityKind.Nuke, this.me.age).radius + 3) * FP;
+        const blast = (missileSpec(EntityKind.Nuke, this.me.age, this.me.levels.military).radius + 3) * FP;
         for (const c of v.enemyBuildings) {
           if (e.kind[c] !== EntityKind.City || shielded(e.x[c], e.y[c])) continue;
           // Never into our own troops.
