@@ -247,7 +247,7 @@ export function generateMap(opts: MapOptions): MapData {
     if (terrain[i] === Terrain.DeepWater) { height[i] = Math.min(h, SEA_LEVEL - 9); continue; }
     if (h < SEA_LEVEL) { height[i] = SEA_LEVEL + 1; continue; } // low land (beach) stays above water
     const rise = h - SEA_LEVEL;
-    height[i] = terrain[i] === Terrain.Mountain ? SEA_LEVEL + 8 + Math.round(rise * 0.3) : SEA_LEVEL + 1 + Math.round(rise * 0.06);
+    height[i] = terrain[i] === Terrain.Mountain ? SEA_LEVEL + 4 + Math.round(rise * 0.1) : SEA_LEVEL + 1 + Math.round(rise * 0.04);
   }
 
   return { size, seed: opts.seed, type: opts.type, height, terrain, forest, deposits, starts };

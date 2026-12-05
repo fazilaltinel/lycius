@@ -895,7 +895,8 @@ export class EntityRenderer {
         e.x = x; e.z = z;
         e.hp = buf[o + 5];
         e.owner = buf[o + 2];
-        if (Math.abs(x - e.px) + Math.abs(z - e.pz) > 1e-3) e.heading = Math.atan2(x - e.px, z - e.pz);
+        // Models face -z: heading turns -z toward the direction of travel.
+        if (Math.abs(x - e.px) + Math.abs(z - e.pz) > 1e-3) e.heading = Math.atan2(-(x - e.px), -(z - e.pz));
       }
       e.fx = buf[o + 3];
       e.fy = buf[o + 4];
@@ -1072,7 +1073,7 @@ export class EntityRenderer {
         y = sampleHeight(this.map, e.rx, e.rz);
         if (e.attacking) {
           const t = this.ents.get(e.aux);
-          if (t) e.heading = Math.atan2(t.rx - e.rx, t.rz - e.rz);
+          if (t) e.heading = Math.atan2(-(t.rx - e.rx), -(t.rz - e.rz));
         }
         const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 1e-3;
         const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
@@ -1086,12 +1087,12 @@ export class EntityRenderer {
         let lx = 0, lz = 0;
         if (e.attacking) {
           const t = this.ents.get(e.aux);
-          if (t) e.heading = Math.atan2(t.rx - e.rx, t.rz - e.rz);
+          if (t) e.heading = Math.atan2(-(t.rx - e.rx), -(t.rz - e.rz));
           // Melee units lunge; ranged and siege recoil slightly.
           const melee = (def.attack?.range ?? 0) < 1;
           const k = Math.max(0, Math.sin(now / (melee ? 90 : 160) + e.id)) * (melee ? 0.16 : 0.05);
-          lx = Math.sin(e.heading) * k * (melee ? 1 : -1);
-          lz = Math.cos(e.heading) * k * (melee ? 1 : -1);
+          lx = -Math.sin(e.heading) * k * (melee ? 1 : -1);
+          lz = -Math.cos(e.heading) * k * (melee ? 1 : -1);
         }
         q.setFromAxisAngle(up, e.heading);
         // Walking gait: a quick bounce and a slight sway while moving.

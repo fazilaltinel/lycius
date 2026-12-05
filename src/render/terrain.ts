@@ -20,20 +20,22 @@ export const TERRAIN_COLORS: Record<number, string> = {
   [Terrain.Mountain]: '#8e8b91',
 };
 
-/** Bilinear height in world units at tile-space (x, y). */
+/**
+ * Height in world units at tile-space (x, y), interpolated from the same corner
+ * heights the ground mesh is built from, so units and props sit exactly on the
+ * drawn ground instead of sinking into slopes.
+ */
 export function sampleHeight(map: MapData, x: number, y: number): number {
   const s = map.size;
-  const fx = Math.max(0, Math.min(s - 1.001, x - 0.5));
-  const fy = Math.max(0, Math.min(s - 1.001, y - 0.5));
-  const x0 = Math.floor(fx);
-  const y0 = Math.floor(fy);
-  const tx = fx - x0;
-  const ty = fy - y0;
-  const h = (xx: number, yy: number) => Math.max(map.height[yy * s + xx], SEA_LEVEL - 14);
-  const a = h(x0, y0), b = h(x0 + 1, y0), c = h(x0, y0 + 1), d = h(x0 + 1, y0 + 1);
+  const fx = Math.max(0, Math.min(s - 0.001, x));
+  const fy = Math.max(0, Math.min(s - 0.001, y));
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const a = vertexHeight(map, x0, y0), b = vertexHeight(map, x0 + 1, y0);
+  const c = vertexHeight(map, x0, y0 + 1), d = vertexHeight(map, x0 + 1, y0 + 1);
   const top = a + (b - a) * tx;
   const bot = c + (d - c) * tx;
-  return (top + (bot - top) * ty) * HEIGHT_SCALE;
+  return top + (bot - top) * ty;
 }
 
 /** Raw tile height near a vertex (clamped to the map), for slope shading. */
