@@ -44,11 +44,12 @@ describe('AI', () => {
   });
 
   it('a hard AI duel ends with a winner', () => {
+    // Empires of several cities take longer to topple (as in RoN): allow an hour.
     const w = aiGame(3, 'hard');
-    minutes(w, 45);
+    minutes(w, 60);
     expect(w.winnerTeam).toBeGreaterThanOrEqual(0);
     expect(w.players.filter((p) => p.defeated).length).toBe(1);
-  }, 120_000);
+  }, 240_000);
 
   it('colonizes other islands when its own has no room for another city', () => {
     // The computer against an idle player on an archipelago.

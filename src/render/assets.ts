@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+// Models ship meshopt-compressed (scripts/compress-models.mjs).
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import MANIFEST from './models.json';
 
@@ -177,7 +179,7 @@ export const texturedOf = (key: string) => textured.get(key);
 /** Models kept with their textures (foliage needs alpha-tested leaf cards). */
 export const TEXTURED: Record<string, string[]> = {
   'q/nature': ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_4', 'Pine_5',
-    'DeadTree_1', 'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3', 'Bush_Common', 'Bush_Common_Flowers', 'Fern_1', 'Plant_1'],
+    'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3'],
 };
 
 /**
@@ -254,7 +256,7 @@ export const skinnedOf = (key: string) => skinned.get(key);
 /** Load and bake every model in the manifest. Resolves even if some fail (callers fall back). */
 export async function loadAssets(onProgress?: (done: number, total: number) => void): Promise<void> {
   if (ready) return;
-  const loader = new GLTFLoader();
+  const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const jobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(MANIFEST)) for (const n of names) jobs.push([pack, n]);
   let done = 0;

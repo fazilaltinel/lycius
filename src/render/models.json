@@ -10,26 +10,10 @@
   "tower-hexagon-mid",
   "tower-hexagon-roof",
   "wall",
-  "wall-corner",
-  "wall-doorway",
-  "wall-half",
-  "gate",
-  "metal-gate",
-  "flag",
-  "flag-pennant",
   "flag-banner-long",
-  "flag-banner-short",
   "siege-catapult",
   "siege-trebuchet",
-  "siege-ballista",
-  "siege-ram",
-  "siege-tower",
-  "rocks-large",
-  "rocks-small",
-  "tree-log",
-  "tower-slant-roof",
-  "wall-narrow-wood",
-  "wall-narrow-wood-fence"
+  "rocks-large"
  ],
  "fantasy-town-kit": [
   "wall",
@@ -87,8 +71,6 @@
   "building-type-h",
   "building-type-i",
   "building-type-j",
-  "fence-1x4",
-  "planter",
   "tree-large",
   "tree-small"
  ],
@@ -104,48 +86,18 @@
   "building-skyscraper-a",
   "building-skyscraper-b",
   "building-skyscraper-c",
-  "building-skyscraper-d",
-  "building-skyscraper-e",
-  "detail-awning",
-  "detail-parasol-a"
+  "building-skyscraper-e"
  ],
  "city-kit-industrial": [
   "building-a",
-  "building-b",
-  "building-c",
-  "building-d",
-  "building-e",
-  "building-f",
-  "building-g",
-  "building-h",
-  "building-i",
-  "building-j",
   "chimney-large",
-  "chimney-medium",
-  "chimney-small",
   "water-tower",
-  "detail-tank",
-  "detail-tank-large",
-  "windmill",
-  "shipping-container-a",
-  "solar-panel-flat"
+  "detail-tank"
  ],
  "pirate-kit": [
-  "ship-small",
   "ship-medium",
   "ship-large",
-  "ship-pirate-large",
-  "ship-pirate-medium",
-  "boat-row-large",
-  "structure-platform-dock",
-  "structure-platform-dock-small",
-  "structure",
-  "structure-roof",
-  "cannon",
-  "cannon-mobile",
-  "barrel",
-  "crate",
-  "tower-complete-small"
+  "cannon-mobile"
  ],
  "nature-kit": [
   "tree_default",
@@ -156,25 +108,10 @@
   "tree_pineRoundA",
   "tree_pineDefaultA",
   "tree_cone",
-  "plant_bush",
-  "plant_bushDetailed",
-  "plant_bushSmall",
-  "flower_redA",
-  "flower_yellowA",
-  "flower_purpleA",
-  "rock_tallA",
-  "rock_tallB",
-  "rock_largeA",
-  "rock_smallA",
-  "stone_tallA",
   "crops_wheatStageB",
   "crops_cornStageC",
-  "crops_dirtDoubleRow",
   "log_stack",
-  "log_large",
-  "stump_round",
-  "grass",
-  "grass_large"
+  "stump_round"
  ],
  "q/rts": [
   "city0",
@@ -205,16 +142,12 @@
  ],
  "q/tanks": [
   "tank0",
-  "tank1",
-  "tank2",
-  "tank3"
+  "tank2"
  ],
  "zsky": [
   "helicopter",
   "scoutcar",
-  "jeep",
-  "lighttank",
-  "tank"
+  "jeep"
  ],
  "pp": [
   "biplane",

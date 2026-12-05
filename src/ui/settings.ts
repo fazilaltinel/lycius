@@ -9,6 +9,8 @@ export interface Settings {
   shadows: boolean;
   /** Render resolution relative to the screen (0.5–1). */
   resolution: number;
+  /** Lower the resolution a little when the frame rate drops, and raise it back when it recovers. */
+  autoResolution: boolean;
   showFps: boolean;
 }
 
@@ -22,6 +24,7 @@ export const DEFAULT_SETTINGS: Settings = {
   panSpeed: 1,
   shadows: true,
   resolution: 1,
+  autoResolution: true,
   showFps: false,
 };
 
@@ -97,7 +100,7 @@ export function openSettings(parent: HTMLElement, onClose?: () => void) {
     row.append(el('span', 'set-name', label), input, val);
     card.appendChild(row);
   };
-  const toggle = (label: string, key: 'edgeScroll' | 'shadows' | 'showFps') => {
+  const toggle = (label: string, key: 'edgeScroll' | 'shadows' | 'showFps' | 'autoResolution') => {
     const row = el('label', 'set-row');
     const input = el('input', 'check') as HTMLInputElement;
     input.type = 'checkbox';
@@ -118,6 +121,7 @@ export function openSettings(parent: HTMLElement, onClose?: () => void) {
   section('Graphics');
   toggle('Shadows', 'shadows');
   slider('Resolution', 'resolution', 0.5, 1, 0.05, pct);
+  toggle('Adapt resolution to keep the game smooth', 'autoResolution');
   toggle('Show FPS', 'showFps');
 
   const actions = el('div', 'dialog-actions');

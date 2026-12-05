@@ -5,12 +5,24 @@ import { EntityRenderer } from './entities';
 import { sampleHeight, WATER_Y } from './terrain';
 import { BLAST, MUZZLE, Weapon } from './weapons';
 
+/**
+ * Combat effects, all visual only. Everything numerous is drawn in a handful of
+ * batches (one instanced mesh or point cloud per kind), so a 1,000-unit battle
+ * costs about a dozen draw calls instead of one per puff, and nothing allocates
+ * a material per particle. Rare large effects (nukes, capture rings) are plain meshes.
+ */
+
 type MissileKind = 'arrow' | 'stone' | 'shot' | 'shell' | 'nuke';
+type Body = 'arrow' | 'stone' | 'shell' | 'tracer' | 'rocket' | 'bomb';
 
 interface Missile {
   kind: MissileKind;
   weapon: Weapon | null;
-  mesh: THREE.Object3D;
+  body: Body | null;
+  /** Only the nuke keeps its own mesh. */
+  mesh: THREE.Mesh | null;
+  pos: THREE.Vector3;
+  dir: THREE.Vector3;
   from: THREE.Vector3;
   target: number;
   last: THREE.Vector3;
@@ -23,26 +35,202 @@ interface Missile {
   trail: number;
 }
 
-/** A short-lived mesh or sprite: grows, drifts, fades. */
+/** One pooled particle: grows, drifts, fades. */
 interface Particle {
-  obj: THREE.Mesh | THREE.Sprite;
-  t: number;
-  dur: number;
-  /** Scale at the start and the end. */
-  s0: number;
-  s1: number;
-  opacity: number;
-  vel?: THREE.Vector3;
-  /** Downward pull (debris). */
-  gravity?: number;
-  spin?: number;
-  /** Fade curve: 'out' fades from the start, 'late' holds then fades (scorch marks). */
-  fade?: 'out' | 'late';
+  x: number; y: number; z: number;
+  vx: number; vy: number; vz: number;
+  t: number; dur: number;
+  s0: number; s1: number;
+  alpha: number;
+  r: number; g: number; b: number;
+  gravity: number;
+  spin: number;
+  rx: number; ry: number;
+  /** 'out' fades from the start, 'late' holds then fades. */
+  late: boolean;
 }
 
-const MAX_PARTICLES = 900;
+/** A large one-off effect drawn as its own mesh (nuke, capture ring). */
+interface Solo { obj: THREE.Mesh; t: number; dur: number; s0: number; s1: number; opacity: number }
 
-/** A soft round glow for flashes and fireballs (additive sprites). */
+const C = new THREE.Color();
+
+/** Let an instanced material fade per instance through an `aAlpha` attribute. */
+function withInstanceAlpha<T extends THREE.Material>(m: T, key: string): T {
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = 'attribute float aAlpha;\nvarying float vAlpha;\n' + sh.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvAlpha = aAlpha;');
+    sh.fragmentShader = 'varying float vAlpha;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', 'gl_FragColor.a *= vAlpha;\n#include <dithering_fragment>');
+  };
+  m.customProgramCacheKey = () => key;
+  return m;
+}
+
+/** A pool of particles drawn as one instanced mesh. */
+class MeshPool {
+  readonly mesh: THREE.InstancedMesh;
+  private alpha: THREE.InstancedBufferAttribute;
+  readonly items: Particle[] = [];
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private e = new THREE.Euler();
+  private v = new THREE.Vector3();
+  private s = new THREE.Vector3();
+
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, readonly cap: number, private flat = false) {
+    const g = geo.clone();
+    this.alpha = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1);
+    this.alpha.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aAlpha', this.alpha);
+    this.mesh = new THREE.InstancedMesh(g, mat, cap);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.setColorAt(0, C.set('#ffffff'));
+    this.mesh.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+  }
+
+  get full() { return this.items.length >= this.cap; }
+
+  add(p: Particle) {
+    if (this.items.length < this.cap) this.items.push(p);
+  }
+
+  update(dt: number, ground: (x: number, z: number) => number) {
+    let n = 0;
+    const keep: Particle[] = [];
+    for (const p of this.items) {
+      p.t += dt;
+      const k = p.t / p.dur;
+      if (k >= 1) continue;
+      if (p.gravity) {
+        p.vy -= p.gravity * dt;
+      } else {
+        const damp = Math.max(0, 1 - dt * 1.2); // smoke slows as it spreads
+        p.vx *= damp; p.vy *= damp; p.vz *= damp;
+      }
+      p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt;
+      if (p.gravity) {
+        const floor = ground(p.x, p.z) + 0.03;
+        if (p.y < floor) { p.y = floor; p.vx = p.vy = p.vz = 0; p.gravity = 0; p.spin = 0; }
+      }
+      p.rx += p.spin * dt; p.ry += p.spin * 0.7 * dt;
+      const ease = 1 - (1 - k) * (1 - k);
+      const sc = p.s0 + (p.s1 - p.s0) * ease;
+      this.q.setFromEuler(this.flat ? this.e.set(0, p.ry, 0) : this.e.set(p.rx, p.ry, 0));
+      this.m.compose(this.v.set(p.x, p.y, p.z), this.q, this.s.set(sc, sc, sc));
+      this.mesh.setMatrixAt(n, this.m);
+      this.mesh.setColorAt(n, C.setRGB(p.r, p.g, p.b));
+      this.alpha.setX(n, p.alpha * (p.late ? Math.min(1, (1 - k) * 3) : 1 - k));
+      keep.push(p);
+      n++;
+    }
+    this.items.length = 0;
+    for (const p of keep) this.items.push(p);
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.mesh.instanceColor!.needsUpdate = true;
+    this.alpha.needsUpdate = true;
+  }
+}
+
+/** Additive glows (flashes, fireballs, sparks) as one point cloud with per-point size, colour and fade. */
+class GlowPool {
+  readonly points: THREE.Points;
+  readonly items: Particle[] = [];
+  private pos: THREE.BufferAttribute;
+  private col: THREE.BufferAttribute;
+  private size: THREE.BufferAttribute;
+  private alpha: THREE.BufferAttribute;
+  readonly material: THREE.ShaderMaterial;
+
+  constructor(texture: THREE.Texture, readonly cap: number) {
+    const g = new THREE.BufferGeometry();
+    this.pos = new THREE.BufferAttribute(new Float32Array(cap * 3), 3);
+    this.col = new THREE.BufferAttribute(new Float32Array(cap * 3), 3);
+    this.size = new THREE.BufferAttribute(new Float32Array(cap), 1);
+    this.alpha = new THREE.BufferAttribute(new Float32Array(cap), 1);
+    for (const a of [this.pos, this.col, this.size, this.alpha]) a.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('position', this.pos);
+    g.setAttribute('aColor', this.col);
+    g.setAttribute('aSize', this.size);
+    g.setAttribute('aAlpha', this.alpha);
+    g.setDrawRange(0, 0);
+    this.material = new THREE.ShaderMaterial({
+      uniforms: { map: { value: texture }, uScale: { value: 800 } },
+      vertexShader: /* glsl */ `
+        attribute vec3 aColor; attribute float aSize; attribute float aAlpha;
+        uniform float uScale;
+        varying vec3 vColor; varying float vAlpha;
+        void main() {
+          vColor = aColor; vAlpha = aAlpha;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = aSize * uScale / -mv.z;
+          gl_Position = projectionMatrix * mv;
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D map;
+        varying vec3 vColor; varying float vAlpha;
+        void main() {
+          vec4 t = texture2D(map, gl_PointCoord);
+          gl_FragColor = vec4(vColor * t.rgb, t.a * vAlpha);
+        }`,
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+    });
+    this.points = new THREE.Points(g, this.material);
+    this.points.frustumCulled = false;
+  }
+
+  add(p: Particle) {
+    if (this.items.length < this.cap) this.items.push(p);
+  }
+
+  update(dt: number) {
+    let n = 0;
+    const keep: Particle[] = [];
+    for (const p of this.items) {
+      p.t += dt;
+      const k = p.t / p.dur;
+      if (k >= 1) continue;
+      const ease = 1 - (1 - k) * (1 - k);
+      this.pos.setXYZ(n, p.x, p.y, p.z);
+      this.col.setXYZ(n, p.r, p.g, p.b);
+      this.size.setX(n, p.s0 + (p.s1 - p.s0) * ease);
+      this.alpha.setX(n, p.alpha * (1 - k));
+      keep.push(p);
+      n++;
+    }
+    this.items.length = 0;
+    for (const p of keep) this.items.push(p);
+    this.points.geometry.setDrawRange(0, n);
+    for (const a of [this.pos, this.col, this.size, this.alpha]) a.needsUpdate = true;
+  }
+}
+
+/** Projectiles of one look, drawn as one instanced mesh each frame. */
+class BodyPool {
+  readonly mesh: THREE.InstancedMesh;
+  private m = new THREE.Matrix4();
+  private q = new THREE.Quaternion();
+  private one = new THREE.Vector3(1, 1, 1);
+  private fwd = new THREE.Vector3(0, 0, 1);
+  private n = 0;
+  constructor(geo: THREE.BufferGeometry, mat: THREE.Material, cap: number) {
+    this.mesh = new THREE.InstancedMesh(geo, mat, cap);
+    this.mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    this.mesh.count = 0;
+    this.mesh.frustumCulled = false;
+  }
+  begin() { this.n = 0; }
+  push(pos: THREE.Vector3, dir: THREE.Vector3) {
+    if (this.n >= this.mesh.instanceMatrix.count) return;
+    if (dir.lengthSq() > 1e-10) this.q.setFromUnitVectors(this.fwd, dir);
+    this.m.compose(pos, this.q, this.one);
+    this.mesh.setMatrixAt(this.n++, this.m);
+  }
+  end() { this.mesh.count = this.n; this.mesh.instanceMatrix.needsUpdate = true; }
+}
+
+/** A soft round glow for flashes and fireballs. */
 function glowTexture(): THREE.Texture {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
@@ -73,64 +261,55 @@ function scorchTexture(): THREE.Texture {
   return new THREE.CanvasTexture(c);
 }
 
-/** Missiles in flight and short-lived combat effects. All visual only. */
 export class Effects {
   readonly group = new THREE.Group();
   /** Called when an explosive lands, for the impact sound. */
   onImpact: ((weapon: Weapon, x: number, z: number) => void) | null = null;
   private missiles: Missile[] = [];
-  private parts: Particle[] = [];
-  private glow = glowTexture();
-  private scorchTex = scorchTexture();
-  private arrowGeo = new THREE.CylinderGeometry(0.012, 0.012, 0.45, 4).rotateX(Math.PI / 2);
-  private stoneGeo = new THREE.DodecahedronGeometry(0.13, 0);
-  private arrowMat = new THREE.MeshBasicMaterial({ color: '#3b2f24' });
-  private stoneMat = new THREE.MeshLambertMaterial({ color: '#8d8578', flatShading: true });
-  private shellGeo = new THREE.SphereGeometry(0.05, 6, 4);
-  private shellMat = new THREE.MeshBasicMaterial({ color: '#2b2622' });
-  private tracerGeo = new THREE.CylinderGeometry(0.014, 0.014, 0.55, 4).rotateX(Math.PI / 2);
-  private tracerMat = new THREE.MeshBasicMaterial({ color: '#ffe3a0', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false });
-  private rocketGeo = new THREE.CylinderGeometry(0.035, 0.035, 0.32, 6).rotateX(Math.PI / 2);
-  private rocketMat = new THREE.MeshBasicMaterial({ color: '#d9d2c4' });
-  private bombGeo = new THREE.CapsuleGeometry(0.06, 0.18, 3, 6).rotateX(Math.PI / 2);
+  private solos: Solo[] = [];
   private puffGeo = new THREE.IcosahedronGeometry(1, 1);
-  private chunkGeo = new THREE.BoxGeometry(0.08, 0.06, 0.07);
   private ringGeo = new THREE.RingGeometry(0.85, 1, 40).rotateX(-Math.PI / 2);
-  private discGeo = new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
+  private smoke = new MeshPool(this.puffGeo, withInstanceAlpha(new THREE.MeshLambertMaterial({ transparent: true, depthWrite: false, flatShading: true }), 'fx-smoke'), 900);
+  private debris = new MeshPool(new THREE.BoxGeometry(0.08, 0.06, 0.07), withInstanceAlpha(new THREE.MeshLambertMaterial({ transparent: true }), 'fx-debris'), 300);
+  private scorch = new MeshPool(new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+    withInstanceAlpha(new THREE.MeshBasicMaterial({ map: scorchTexture(), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }), 'fx-scorch'), 160, true);
+  private glow = new GlowPool(glowTexture(), 500);
+  private bodies: Record<Body, BodyPool> = {
+    arrow: new BodyPool(new THREE.CylinderGeometry(0.012, 0.012, 0.45, 4).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#3b2f24' }), 400),
+    stone: new BodyPool(new THREE.DodecahedronGeometry(0.13, 0), new THREE.MeshLambertMaterial({ color: '#8d8578', flatShading: true }), 100),
+    shell: new BodyPool(new THREE.SphereGeometry(0.05, 6, 4), new THREE.MeshBasicMaterial({ color: '#2b2622' }), 300),
+    tracer: new BodyPool(new THREE.CylinderGeometry(0.014, 0.014, 0.55, 4).rotateX(Math.PI / 2),
+      new THREE.MeshBasicMaterial({ color: '#ffe3a0', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }), 600),
+    rocket: new BodyPool(new THREE.CylinderGeometry(0.035, 0.035, 0.32, 6).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#d9d2c4' }), 150),
+    bomb: new BodyPool(new THREE.CapsuleGeometry(0.06, 0.18, 3, 6).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#2b2622' }), 60),
+  };
 
-  constructor(private map: MapData, private ents: EntityRenderer) {}
+  constructor(private map: MapData, private ents: EntityRenderer) {
+    this.group.add(this.scorch.mesh, this.smoke.mesh, this.debris.mesh, this.glow.points);
+    for (const b of Object.values(this.bodies)) this.group.add(b.mesh);
+    this.scorch.mesh.renderOrder = 1;
+  }
 
   private ground(x: number, z: number) {
     return Math.max(sampleHeight(this.map, x, z), WATER_Y);
   }
 
-  private room() {
-    return this.parts.length < MAX_PARTICLES;
+  private particle(x: number, y: number, z: number, color: string, s0: number, s1: number, dur: number, alpha: number, v?: THREE.Vector3): Particle {
+    C.set(color);
+    return {
+      x, y, z, vx: v?.x ?? 0, vy: v?.y ?? 0, vz: v?.z ?? 0, t: 0, dur, s0, s1, alpha,
+      r: C.r, g: C.g, b: C.b, gravity: 0, spin: 0, rx: Math.random() * 3, ry: Math.random() * 3, late: false,
+    };
   }
 
-  private add(p: Particle) {
-    this.group.add(p.obj);
-    this.parts.push(p);
-  }
-
-  /** An additive glow sprite (flash, fireball, sparks). */
+  /** An additive glow (flash, fireball, sparks); sizes are in world units. */
   private flash(pos: THREE.Vector3, color: string, s0: number, s1: number, dur: number, opacity = 1) {
-    const mat = new THREE.SpriteMaterial({ map: this.glow, color, transparent: true, opacity, blending: THREE.AdditiveBlending, depthWrite: false });
-    const sp = new THREE.Sprite(mat);
-    sp.position.copy(pos);
-    sp.scale.setScalar(s0);
-    this.add({ obj: sp, t: 0, dur, s0, s1, opacity });
+    this.glow.add(this.particle(pos.x, pos.y, pos.z, color, s0, s1, dur, opacity));
   }
 
   /** A smoke or dust puff that rises and drifts. */
   private puff(pos: THREE.Vector3, color: string, s0: number, s1: number, dur: number, opacity: number, vel?: THREE.Vector3) {
-    if (!this.room()) return;
-    const mat = new THREE.MeshLambertMaterial({ color, transparent: true, opacity, depthWrite: false, flatShading: true });
-    const m = new THREE.Mesh(this.puffGeo, mat);
-    m.position.copy(pos);
-    m.rotation.set(Math.random() * 3, Math.random() * 3, 0);
-    m.scale.setScalar(s0);
-    this.add({ obj: m, t: 0, dur, s0, s1, opacity, vel });
+    this.smoke.add(this.particle(pos.x, pos.y, pos.z, color, s0, s1, dur, opacity, vel));
   }
 
   /** Where a unit's weapon is: in the air for aircraft, on deck for ships, at chest height on land. */
@@ -157,45 +336,39 @@ export class Effects {
     const from = this.muzzle(src, x, z, aim);
     const dist = from.distanceTo(aim);
     const dur = Math.max(0.05, (ticks * tickMs) / 1000);
+    // In a huge battle, keep the flourishes (smoke, dust) to what the pools hold.
+    const busy = this.smoke.full;
 
     // Muzzle flash and powder smoke.
     const mz = MUZZLE[weapon];
     if (mz) {
       this.flash(from, mz.color, mz.size * 0.6, mz.size * 1.4, weapon === 'mg' || weapon === 'burst' ? 0.05 : 0.09);
-      if (mz.smoke > 0.3 && this.room()) {
+      if (!busy && mz.smoke > 0.3) {
         const drift = new THREE.Vector3((Math.random() - 0.5) * 0.15, 0.35, (Math.random() - 0.5) * 0.15);
-        this.puff(from.clone(), '#e2ddd2', 0.12 * mz.smoke, 0.75 * mz.smoke, 1.6 + mz.smoke * 1.4, 0.55, drift);
+        this.puff(from, '#e2ddd2', 0.12 * mz.smoke, 0.75 * mz.smoke, 1.6 + mz.smoke * 1.4, 0.55, drift);
         if (weapon === 'cannon' || weapon === 'artillery' || weapon === 'tank') {
           // Blast dust kicked up around the gun.
           const g = new THREE.Vector3(from.x, this.ground(from.x, from.z) + 0.1, from.z);
           for (let k = 0; k < 3; k++) {
             const a = Math.random() * Math.PI * 2;
-            this.puff(g.clone(), '#b5a68c', 0.1, 0.45, 0.9, 0.4, new THREE.Vector3(Math.cos(a) * 0.9, 0.15, Math.sin(a) * 0.9));
+            this.puff(g, '#b5a68c', 0.1, 0.45, 0.9, 0.4, new THREE.Vector3(Math.cos(a) * 0.9, 0.15, Math.sin(a) * 0.9));
           }
         }
-      } else if (mz.smoke > 0) {
-        this.puff(from.clone(), '#d8d4ca', 0.05, 0.22, 0.6, 0.35, new THREE.Vector3(0, 0.3, 0));
+      } else if (!busy && mz.smoke > 0) {
+        this.puff(from, '#d8d4ca', 0.05, 0.22, 0.6, 0.35, new THREE.Vector3(0, 0.3, 0));
       }
     }
 
     // The round itself.
     const rounds = weapon === 'mg' ? 3 : weapon === 'burst' ? 3 : 1;
+    const body: Body = weapon === 'rifle' || weapon === 'mg' || weapon === 'burst' || weapon === 'musket' ? 'tracer'
+      : weapon === 'rocket' ? 'rocket' : weapon === 'bomb' ? 'bomb'
+      : missile === 'arrow' ? 'arrow' : missile === 'stone' ? 'stone' : 'shell';
     for (let r = 0; r < rounds; r++) {
-      let mesh: THREE.Object3D;
-      let kind: MissileKind = missile;
-      if (weapon === 'rifle' || weapon === 'mg' || weapon === 'burst' || weapon === 'musket') mesh = new THREE.Mesh(this.tracerGeo, this.tracerMat);
-      else if (weapon === 'rocket') mesh = new THREE.Mesh(this.rocketGeo, this.rocketMat);
-      else if (weapon === 'bomb') mesh = new THREE.Mesh(this.bombGeo, this.shellMat);
-      else if (missile === 'arrow') mesh = new THREE.Mesh(this.arrowGeo, this.arrowMat);
-      else if (missile === 'stone') mesh = new THREE.Mesh(this.stoneGeo, this.stoneMat);
-      else mesh = new THREE.Mesh(this.shellGeo, this.shellMat);
-      if (weapon === 'grenade') kind = 'shell';
-      mesh.position.copy(from);
-      mesh.visible = r === 0;
-      this.group.add(mesh);
       const spread = r ? new THREE.Vector3((Math.random() - 0.5) * 0.3, 0, (Math.random() - 0.5) * 0.3) : new THREE.Vector3();
       this.missiles.push({
-        kind, weapon, mesh, from: from.clone(), target, t: 0, delay: r * 0.07, dur,
+        kind: weapon === 'grenade' ? 'shell' : missile, weapon, body, mesh: null,
+        pos: from.clone(), dir: aim.clone().sub(from).normalize(), from: from.clone(), target, t: 0, delay: r * 0.07, dur,
         last: aim.clone().add(spread),
         arc: weapon === 'bomb' ? 0 : missile === 'stone' ? 0.35 * dist : missile === 'shot' ? 0.01 * dist
           : weapon === 'rocket' ? 0.08 * dist : missile === 'shell' ? 0.18 * dist : 0.12 * dist,
@@ -214,11 +387,11 @@ export class Effects {
       this.onImpact?.(w ?? 'cannon', x, z);
       return;
     }
-    if (m.kind === 'shot' && this.room()) {
+    if (m.kind === 'shot') {
       const t = this.ents.ents.get(m.target);
       const hard = t && (ENTITY_DEFS[t.kind].armor === 'armor' || ENTITY_DEFS[t.kind].building || ENTITY_DEFS[t.kind].naval);
-      if (hard) this.flash(m.last.clone(), '#ffd98a', 0.08, 0.25, 0.08);
-      else this.puff(new THREE.Vector3(x, this.ground(x, z) + 0.05, z), '#a8977a', 0.04, 0.2, 0.45, 0.45, new THREE.Vector3(0, 0.4, 0));
+      if (hard) this.flash(m.last, '#ffd98a', 0.08, 0.25, 0.08);
+      else if (!this.smoke.full) this.puff(new THREE.Vector3(x, this.ground(x, z) + 0.05, z), '#a8977a', 0.04, 0.2, 0.45, 0.45, new THREE.Vector3(0, 0.4, 0));
     }
   }
 
@@ -251,17 +424,18 @@ export class Effects {
         new THREE.Vector3(Math.cos(a) * 1.6 * size, 0.12, Math.sin(a) * 1.6 * size));
     }
     // Debris thrown up and falling back.
-    for (let k = 0; k < Math.round(6 * size) && this.room(); k++) {
-      const m = new THREE.Mesh(this.chunkGeo, new THREE.MeshLambertMaterial({ color: k % 2 ? '#5b4a39' : '#3d342c', transparent: true, opacity: 1 }));
-      m.position.set(x, g + 0.15, z);
+    for (let k = 0; k < Math.round(6 * size); k++) {
       const a = Math.random() * Math.PI * 2, sp = (1 + Math.random() * 1.6) * size;
-      this.add({ obj: m, t: 0, dur: 1.0, s0: 1, s1: 0.8, opacity: 1, vel: new THREE.Vector3(Math.cos(a) * sp, (2.5 + Math.random() * 2) * size, Math.sin(a) * sp), gravity: 9, spin: 8, fade: 'late' });
+      const p = this.particle(x, g + 0.15, z, k % 2 ? '#5b4a39' : '#3d342c', 1, 0.8, 1.0, 1,
+        new THREE.Vector3(Math.cos(a) * sp, (2.5 + Math.random() * 2) * size, Math.sin(a) * sp));
+      p.gravity = 9; p.spin = 8; p.late = true;
+      this.debris.add(p);
     }
     // Scorched ground that fades slowly.
-    const mark = new THREE.Mesh(this.discGeo, new THREE.MeshBasicMaterial({ map: this.scorchTex, transparent: true, opacity: 0.7, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
-    mark.position.set(x, g + 0.03, z);
-    mark.rotation.y = Math.random() * Math.PI;
-    this.add({ obj: mark, t: 0, dur: 14, s0: 0.55 * size, s1: 0.6 * size, opacity: 0.7, fade: 'late' });
+    const mark = this.particle(x, g + 0.03, z, '#ffffff', 0.55 * size, 0.6 * size, 14, 0.7);
+    mark.late = true;
+    mark.ry = Math.random() * Math.PI;
+    this.scorch.add(mark);
   }
 
   /** ICBM: a white streak arcing high from the silo to the target. */
@@ -269,30 +443,33 @@ export class Effects {
     const mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.1, 0.8, 8).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#ece3cf' }));
     const from = new THREE.Vector3(x, this.ground(x, z) + 0.5, z);
     const to = new THREE.Vector3(tx, this.ground(tx, tz), tz);
+    mesh.position.copy(from);
     this.group.add(mesh);
-    this.missiles.push({ kind: 'nuke', weapon: null, mesh, from, target: -1, last: to, t: 0, delay: 0, dur: (ticks * tickMs) / 1000, arc: 26, trail: 0 });
+    this.missiles.push({ kind: 'nuke', weapon: null, body: null, mesh, pos: from.clone(), dir: new THREE.Vector3(0, 1, 0), from, target: -1, last: to, t: 0, delay: 0, dur: (ticks * tickMs) / 1000, arc: 26, trail: 0 });
+  }
+
+  private solo(geo: THREE.BufferGeometry, color: string, x: number, y: number, z: number, dur: number, s0: number, s1: number, opacity: number, basic = true) {
+    const mat = basic
+      ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false })
+      : new THREE.MeshLambertMaterial({ color, transparent: true, opacity, depthWrite: false });
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.scale.setScalar(s0);
+    this.group.add(m);
+    this.solos.push({ obj: m, t: 0, dur, s0, s1, opacity });
   }
 
   /** Nuclear blast: flash, fireball, mushroom and shock ring. */
   nuke(x: number, z: number) {
     const g = this.ground(x, z);
-    const add = (geo: THREE.BufferGeometry, color: string, y: number, dur: number, grow: number, basic = true) => {
-      const mat = basic
-        ? new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false })
-        : new THREE.MeshLambertMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false });
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(x, g + y, z);
-      m.scale.setScalar(0.01);
-      this.add({ obj: m, t: 0, dur, s0: 0.2, s1: 0.2 + grow, opacity: 0.6 });
-    };
-    add(this.puffGeo, '#fff6dc', 1, 0.5, 6);
-    add(this.puffGeo, '#e8a34f', 1.5, 1.6, 4.5);
-    add(new THREE.CylinderGeometry(0.25, 0.4, 1, 10).translate(0, 0.5, 0), '#8a8072', 0, 4.5, 3.2, false);
-    add(this.puffGeo, '#9b8f7a', 4.5, 4.5, 3.4, false);
-    add(this.ringGeo, '#f3e2a8', 0.2, 1.8, 14);
+    this.solo(this.puffGeo, '#fff6dc', x, g + 1, z, 0.5, 0.2, 6.2, 0.6);
+    this.solo(this.puffGeo, '#e8a34f', x, g + 1.5, z, 1.6, 0.2, 4.7, 0.6);
+    this.solo(new THREE.CylinderGeometry(0.25, 0.4, 1, 10).translate(0, 0.5, 0), '#8a8072', x, g, z, 4.5, 0.2, 3.4, 0.6, false);
+    this.solo(this.puffGeo, '#9b8f7a', x, g + 4.5, z, 4.5, 0.2, 3.6, 0.6, false);
+    this.solo(this.ringGeo, '#f3e2a8', x, g + 0.2, z, 1.8, 0.2, 14.2, 0.6);
   }
 
-  /** Dust puff; buildings get a bigger, slower cloud with some debris. */
+  /** Dust puff; buildings get a bigger, slower cloud with an explosion. */
   death(kind: number, x: number, z: number) {
     const def = ENTITY_DEFS[kind as EntityKind];
     const big = def?.building ? def.footprint * 0.6 : 0.45;
@@ -304,68 +481,63 @@ export class Effects {
 
   /** Expanding ring in the capturing player's color. */
   capture(x: number, z: number, color: string) {
-    const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false });
-    const mesh = new THREE.Mesh(this.ringGeo, mat);
-    mesh.position.set(x, this.ground(x, z) + 0.1, z);
-    this.add({ obj: mesh, t: 0, dur: 1.6, s0: 0.5, s1: 9.5, opacity: 0.9 });
+    this.solo(this.ringGeo, color, x, this.ground(x, z) + 0.1, z, 1.6, 0.5, 9.5, 0.9);
   }
 
-  update(dt: number) {
-    const dir = new THREE.Vector3();
+  /** `camera` sets the size of the glow sprites; pass the camera being rendered. */
+  update(dt: number, camera?: THREE.PerspectiveCamera) {
+    if (camera) {
+      // Points are sized in world units: pixels per unit at depth 1 for this view.
+      const h = window.innerHeight * Math.min(2, window.devicePixelRatio || 1);
+      this.glow.material.uniforms.uScale.value = h / (2 * Math.tan((camera.fov * Math.PI) / 360));
+    }
+    for (const b of Object.values(this.bodies)) b.begin();
+    const prev = new THREE.Vector3();
     this.missiles = this.missiles.filter((m) => {
-      if (m.delay > 0) {
-        m.delay -= dt;
-        if (m.delay <= 0) m.mesh.visible = true;
-        return true;
-      }
+      if (m.delay > 0) { m.delay -= dt; return true; }
       m.t += dt;
       const t = m.target >= 0 ? this.ents.ents.get(m.target) : undefined;
       if (t) m.last.set(t.rx, this.ground(t.rx, t.rz) + 0.5, t.rz);
       const k = Math.min(1, m.t / Math.max(0.05, m.dur));
-      const prev = m.mesh.position.clone();
-      m.mesh.position.lerpVectors(m.from, m.last, k);
-      m.mesh.position.y += Math.sin(k * Math.PI) * m.arc;
-      dir.subVectors(m.mesh.position, prev);
-      if (dir.lengthSq() > 1e-8) m.mesh.lookAt(m.mesh.position.clone().add(dir));
+      prev.copy(m.pos);
+      m.pos.lerpVectors(m.from, m.last, k);
+      m.pos.y += Math.sin(k * Math.PI) * m.arc;
+      const d = m.pos.clone().sub(prev);
+      if (d.lengthSq() > 1e-10) m.dir.copy(d.normalize());
       // Rockets and big shells leave a trail.
       if (m.weapon === 'rocket' || m.kind === 'nuke' || (m.kind === 'shell' && m.weapon !== 'grenade')) {
         m.trail -= dt;
         if (m.trail <= 0) {
-          m.trail = m.weapon === 'rocket' || m.kind === 'nuke' ? 0.025 : 0.06;
-          if (m.weapon === 'rocket') this.flash(m.mesh.position.clone(), '#ffb85c', 0.12, 0.05, 0.08);
-          this.puff(m.mesh.position.clone(), m.weapon === 'rocket' || m.kind === 'nuke' ? '#d9d4ca' : '#8f877c',
-            m.weapon === 'rocket' ? 0.05 : 0.03, m.weapon === 'rocket' ? 0.28 : 0.12, m.weapon === 'rocket' ? 1.1 : 0.5, 0.45, new THREE.Vector3(0, 0.15, 0));
+          const rocket = m.weapon === 'rocket' || m.kind === 'nuke';
+          m.trail = rocket ? 0.025 : 0.06;
+          if (m.weapon === 'rocket') this.flash(m.pos, '#ffb85c', 0.12, 0.05, 0.08);
+          if (!this.smoke.full) this.puff(m.pos, rocket ? '#d9d4ca' : '#8f877c', m.weapon === 'rocket' ? 0.05 : 0.03, m.weapon === 'rocket' ? 0.28 : 0.12, m.weapon === 'rocket' ? 1.1 : 0.5, 0.45, new THREE.Vector3(0, 0.15, 0));
         }
       }
       if (k >= 1) {
-        this.group.remove(m.mesh);
+        if (m.mesh) this.group.remove(m.mesh);
         if (m.kind !== 'nuke') this.impact(m);
         return false;
       }
+      if (m.mesh) {
+        m.mesh.position.copy(m.pos);
+        m.mesh.lookAt(m.pos.clone().add(m.dir));
+      } else if (m.body) this.bodies[m.body].push(m.pos, m.dir);
       return true;
     });
-    this.parts = this.parts.filter((p) => {
+    for (const b of Object.values(this.bodies)) b.end();
+    const ground = (x: number, z: number) => this.ground(x, z);
+    this.smoke.update(dt, ground);
+    this.debris.update(dt, ground);
+    this.scorch.update(dt, ground);
+    this.glow.update(dt);
+    this.solos = this.solos.filter((p) => {
       p.t += dt;
       const k = p.t / p.dur;
-      const mat = p.obj.material as THREE.Material & { opacity: number };
-      if (k >= 1) {
-        this.group.remove(p.obj);
-        mat.dispose();
-        return false;
-      }
-      const ease = 1 - (1 - k) * (1 - k);
-      p.obj.scale.setScalar(p.s0 + (p.s1 - p.s0) * ease);
-      if (p.vel) {
-        if (p.gravity) p.vel.y -= p.gravity * dt;
-        else p.vel.multiplyScalar(Math.max(0, 1 - dt * 1.2)); // smoke slows as it spreads
-        p.obj.position.addScaledVector(p.vel, dt);
-        if (p.gravity) {
-          const floor = this.ground(p.obj.position.x, p.obj.position.z) + 0.03;
-          if (p.obj.position.y < floor) { p.obj.position.y = floor; p.vel.set(0, 0, 0); p.gravity = 0; p.spin = 0; }
-        }
-      }
-      if (p.spin) { p.obj.rotation.x += p.spin * dt; p.obj.rotation.z += p.spin * 0.7 * dt; }
-      mat.opacity = p.opacity * (p.fade === 'late' ? Math.min(1, (1 - k) * 3) : 1 - k);
+      const mat = p.obj.material as THREE.MeshBasicMaterial;
+      if (k >= 1) { this.group.remove(p.obj); mat.dispose(); return false; }
+      p.obj.scale.setScalar(p.s0 + (p.s1 - p.s0) * (1 - (1 - k) * (1 - k)));
+      mat.opacity = p.opacity * (1 - k);
       return true;
     });
   }

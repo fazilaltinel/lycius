@@ -70,4 +70,6 @@ export type FromWorker =
       cities: [number, string][];
       /** Ruins already collected (deposit indices). */
       ruins: number[];
+      /** Average milliseconds per simulation tick (performance readout). */
+      stepMs: number;
     };

@@ -61,6 +61,8 @@ export interface GameSetup {
   devArmy?: number;
   /** Dev/testing: start with one of each building (a model showcase). */
   devTown?: boolean;
+  /** Dev/testing: every dev army marches on the map centre at once (stress test). */
+  devBrawl?: boolean;
   /** Dev/testing: everyone starts in this age with every unit upgrade for it. */
   devAge?: number;
   /** Fog of war: normal; explored (terrain known, units hidden); revealed (everything visible to everyone). */
@@ -411,10 +413,16 @@ export class World {
         const f = this.grid.nearestFree(s.x + 8, s.y - 9);
         if (f) base = this.spawnAt(EntityKind.Airbase, pid, f[0] * FP + FP / 2, f[1] * FP + FP / 2, true);
       }
+      const brawlers: number[] = [];
       for (let k = 0; k < (setup.devArmy ?? 0) * army.length; k++) {
         const u = this.spawnAt(army[k % army.length], pid, cx + ((k % 9) - 4) * FP, cy - (6 + Math.floor(k / 9)) * FP);
         const d = ENTITY_DEFS[army[k % army.length]];
         if (d.air && !d.heli && base >= 0) this.park(u, base);
+        else brawlers.push(u);
+      }
+      if (setup.devBrawl && brawlers.length) {
+        const c = (this.map.size / 2) * FP;
+        this.aiPending.push({ tick: 1, player: pid, cmd: { type: 'attackMove', ids: brawlers, x: c, y: c } });
       }
       if (setup.devTown) {
         const kinds = [EntityKind.Barracks, EntityKind.Stable, EntityKind.Library, EntityKind.Market, EntityKind.SiegeWorks, EntityKind.Farm,

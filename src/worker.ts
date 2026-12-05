@@ -83,6 +83,7 @@ function snapshot() {
       events: pendingEvents,
       doomsday: w.doomsday,
       cities: [...w.cityNames],
+      stepMs,
       ruins: [...w.ruinsTaken],
       tick: w.tick,
       hash: w.tick % TICK_HZ === 0 ? w.hash() : 0,
@@ -112,6 +113,8 @@ function snapshot() {
   pendingEvents = [];
 }
 
+let stepMs = 0;
+
 function loop() {
   const now = performance.now();
   acc += (now - last) * speed;
@@ -122,7 +125,10 @@ function loop() {
   while (acc >= dt && steps < 5) {
     const cmds = queue.take(world!.tick + 1) ?? [];
     for (const c of cmds) log.push({ tick: world!.tick + 1, player: c.player, cmd: c.cmd });
+    const t0 = performance.now();
     world!.step(cmds);
+    // Smoothed cost of one simulation tick (shown with the FPS counter).
+    stepMs = stepMs * 0.9 + (performance.now() - t0) * 0.1;
     for (const ev of world!.events) pendingEvents.push(ev);
     world!.events = [];
     acc -= dt;

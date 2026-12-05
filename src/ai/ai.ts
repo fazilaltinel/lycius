@@ -310,6 +310,11 @@ export class AiPlayer {
     if (this.needsNavy(v) && !v.buildings.some((b) => e.kind[b] === EntityKind.Dock) && place(EntityKind.Dock)) return;
     // 1. Gather building we ran out of.
     if (this.needGather && place(GATHER_BUILDING[this.needGather])) return;
+    // 2. Expand, as in RoN: a new city whenever the limit allows (on a small island, colonize instead).
+    if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
+      const small = w.grid.regionSize(this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]])) < 2500;
+      if ((!small || this.colonyBlockedUntil > w.tick || !this.colonyTarget(v)) && place(EntityKind.City)) return;
+    }
     // 2. Next item in the build order.
     const counts = new Map<number, number>();
     for (const b of v.buildings) counts.set(e.kind[b], (counts.get(e.kind[b]) ?? 0) + 1);
@@ -337,11 +342,6 @@ export class AiPlayer {
     }
     // 4. Nuclear deterrent (hard and tough only).
     if (this.profile.counters && me.age >= 7 && !v.buildings.some((b) => e.kind[b] === EntityKind.MissileSilo) && place(EntityKind.MissileSilo)) return;
-    // 5. Expand with a new city (on a small island, new cities go abroad: see colonize).
-    if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
-      const small = w.grid.regionSize(this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]])) < 2500;
-      if (!small || this.colonyBlockedUntil > w.tick || !this.colonyTarget(v)) place(EntityKind.City);
-    }
   }
 
   /** Idle citizens first, then gatherers from the most crowded resource. */
@@ -380,7 +380,7 @@ export class AiPlayer {
     const origins = near ? [near] : v.cities.map((c) => ({ x: e.x[c], y: e.y[c] }));
     // Cities go toward the edge of our land; everything else hugs the center.
     const r0 = kind === EntityKind.City ? 11 : kind === EntityKind.Farm ? 3 : 5;
-    const r1 = kind === EntityKind.City ? 18 : kind === EntityKind.Farm ? 8 : kind === EntityKind.Dock || ENTITY_DEFS[kind].wonder ? 16 : 12;
+    const r1 = kind === EntityKind.City ? 26 : kind === EntityKind.Farm ? 8 : kind === EntityKind.Dock || ENTITY_DEFS[kind].wonder ? 16 : 12;
     for (let r = r0; r <= r1; r++) {
       for (const o of origins) {
         // Walk the ring in a fixed order (deterministic), stepping 2 tiles.
@@ -571,6 +571,9 @@ export class AiPlayer {
       // Advance only with a standing army behind you (the first two ages are cheap).
       const armyReady = me.age < 2 || v.army.length >= Math.floor((this.waveSize() * 8) / 10);
       if (me.age < this.profile.maxAge && armyReady) order.push(TECH_BASE + me.age + 1);
+      // At the city limit with land still to claim: Civic next (more cities, wider borders).
+      const roomToGrow = v.cities.length >= me.cityLimit && me.age >= 1 && (this.findSpot(EntityKind.City, v) !== null || this.colonyTarget(v) !== null);
+      if (roomToGrow) order.push(next('civic'));
       if (!crowded && me.levels.military < me.age) order.push(next('military'));
       if (capped) order.push(next('commerce'));
       if (v.cities.length >= me.cityLimit) order.push(next('civic'));
@@ -686,9 +689,18 @@ export class AiPlayer {
   }
 
   private waveSize(): number {
-    // Grows with the age but never past ~40% of the population cap.
+    // Grows with the age and a little with the empire, but never past ~40% of the population cap.
+    const cities = this.citiesOwned();
     const byAge = this.profile.waveBase + this.profile.wavePerAge * this.me.age;
-    return Math.max(this.profile.waveBase, Math.min(byAge, this.profile.waveBase + 12, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+    const cap = this.profile.waveBase + 12 + 2 * Math.min(4, cities - 1);
+    return Math.max(this.profile.waveBase, Math.min(byAge, cap, Math.floor((this.w.popCap(this.player) * 40) / 100)));
+  }
+
+  private citiesOwned(): number {
+    const e = this.w.ents;
+    let n = 0;
+    for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === this.player && e.kind[i] === EntityKind.City && e.built[i]) n++;
+    return Math.max(1, n);
   }
 
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {

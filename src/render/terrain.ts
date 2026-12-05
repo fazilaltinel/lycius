@@ -226,8 +226,9 @@ function texturedForest(trees: { x: number; y: number; z: number; sc: number; pi
   const chunks = Math.ceil(size / FOREST_CHUNK);
   const buckets = new Map<number, (typeof trees)[]>();
   for (const t of trees) {
-    // Half the trees of the old two-per-tile layout: these models are much denser.
-    if (hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 23) < 0.2) continue;
+    // About one tree per forest tile (two were placed): these models are dense, and the
+    // groves read just as full from the RTS camera at a fraction of the triangles.
+    if (hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 23) < 0.42) continue;
     const c = Math.min(chunks - 1, Math.floor(t.z / FOREST_CHUNK)) * chunks + Math.min(chunks - 1, Math.floor(t.x / FOREST_CHUNK));
     let b = buckets.get(c);
     if (!b) { b = models.map(() => []); buckets.set(c, b); }

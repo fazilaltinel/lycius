@@ -38,13 +38,37 @@ import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
 /** Kenney models load while the menu is up; the game waits for them. */
-const assetsLoading = loadAssets();
+/** Model download progress, shown in the menu and when a game is started before it is done. */
+let assetsDone = 0, assetsTotal = 0, assetsReady = false;
+const assetWatchers = new Set<() => void>();
+const assetsLoading = loadAssets((done, total) => { assetsDone = done; assetsTotal = total; assetWatchers.forEach((f) => f()); })
+  .then(() => { assetsReady = true; assetWatchers.forEach((f) => f()); });
+
+/** A slim progress line in the menu while the game's art downloads. */
+function menuLoadBar() {
+  const bar = document.createElement('div');
+  bar.className = 'asset-load';
+  bar.innerHTML = '<span class="al-label">Preparing the world</span><span class="al-track"><i></i></span>';
+  document.body.appendChild(bar);
+  const update = () => {
+    const pct = assetsTotal ? Math.floor((assetsDone / assetsTotal) * 100) : 0;
+    bar.querySelector('i')!.style.width = `${pct}%`;
+    if (assetsReady) {
+      bar.classList.add('done');
+      setTimeout(() => bar.remove(), 600);
+      assetWatchers.delete(update);
+    }
+  };
+  assetWatchers.add(update);
+  update();
+}
 
 const LOCAL = 0;
 
 // Dev shortcut: URL parameters (?seed=…, ?army=…) skip the menu and start a game directly.
 const params = new URLSearchParams(location.search);
-const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age', 'town'].some((k) => params.has(k));
+const devStart = ['seed', 'army', 'units', 'map', 'reveal', 'age', 'town', 'players', 'brawl'].some((k) => params.has(k));
+const devPlayers = Math.max(2, Math.min(4, Number(params.get('players') ?? 2)));
 let setup: GameSetup = {
   seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e9)),
   mapSize: (params.get('size') as GameSetup['mapSize']) ?? 'medium',
@@ -54,9 +78,12 @@ let setup: GameSetup = {
   devArmy: Number(params.get('army') ?? 0),
   devAge: Number(params.get('age') ?? 0),
   devTown: params.has('town'),
+  devBrawl: params.has('brawl'),
   players: [
     { nation: 'tauria', color: 0, team: 1, ai: false },
-    { nation: 'kutaria', color: 2, team: 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate' },
+    ...(['kutaria', 'lydora', 'hattora'] as const).slice(0, devPlayers - 1).map((nation, i) => ({
+      nation, color: [2, 3, 4][i], team: i + 2, ai: params.get('ai') !== '0', difficulty: (params.get('ai') as GameSetup['players'][0]['difficulty']) ?? 'moderate',
+    })),
   ],
 };
 
@@ -104,6 +131,13 @@ let lastPlayers: PlayerSnap[] = [];
 
 let saveIsAuto = false;
 let loadingEl: HTMLElement | null = null;
+function showLoading(title: string) {
+  if (loadingEl) return;
+  loadingEl = document.createElement('div');
+  loadingEl.className = 'overlay show';
+  loadingEl.innerHTML = `<div class="dialog loading"><div class="dialog-title">${title}</div><div class="progress"><i style="width:0%"></i></div></div>`;
+  uiRoot.appendChild(loadingEl);
+}
 
 function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   const m = ev.data;
@@ -113,8 +147,19 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   }
   if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
   if (m.t === 'saved') { void storeSave(m.data); return; }
-  if (m.t === 'ready') { loadingEl?.remove(); loadingEl = null; }
-  if (m.t === 'ready') void assetsLoading.then(() => start(m));
+  if (m.t === 'ready') {
+    if (assetsReady) { loadingEl?.remove(); loadingEl = null; start(m); }
+    else {
+      // The world is ready but the art is still downloading: show how far it has come.
+      showLoading('Loading the world');
+      const update = () => {
+        if (loadingEl) loadingEl.querySelector('i')!.style.width = `${assetsTotal ? Math.floor((assetsDone / assetsTotal) * 100) : 0}%`;
+      };
+      assetWatchers.add(update);
+      update();
+      void assetsLoading.then(() => { assetWatchers.delete(update); loadingEl?.remove(); loadingEl = null; start(m); });
+    }
+  }
   else if (m.t === 'snap' && scene && hud) {
     scene.entities.applySnapshot(m.ents, m.count, performance.now());
     scene.animals.apply(m.animals, performance.now());
@@ -124,6 +169,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       firstFog = false;
     }
     lastTick = m.tick;
+    simMs = m.stepMs;
     // Autosave every five minutes of game time.
     if (m.tick > 0 && m.tick % 3000 === 0 && !gameOver) { saveIsAuto = true; send({ t: 'save' }); }
     if (m.hash) lastHash = m.hash;
@@ -953,7 +999,7 @@ function frame(now: number) {
 
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
-  hud!.debug.textContent = settings.get().showFps ? `${fps} fps · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}` : '';
+  hud!.debug.textContent = settings.get().showFps ? `${fps} fps · sim ${simMs.toFixed(1)} ms/tick · ${s.entities.ents.size} entities · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}` : '';
   sound.setListener(s.camera.target.x, s.camera.target.z, 70);
   requestAnimationFrame(frame);
 }
@@ -984,10 +1030,7 @@ async function loadGame(id: string) {
   backdrop = null;
   mainMenu?.destroy();
   mainMenu = null;
-  loadingEl = document.createElement('div');
-  loadingEl.className = 'overlay show';
-  loadingEl.innerHTML = '<div class="dialog loading"><div class="dialog-title">Loading</div><div class="progress"><i style="width:0%"></i></div></div>';
-  uiRoot.appendChild(loadingEl);
+  showLoading('Loading');
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
   send({ t: 'load', data });
@@ -1020,6 +1063,7 @@ function startGame(s: GameSetup) {
 for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.unlock(), { capture: true });
 document.addEventListener('click', (e) => { if ((e.target as HTMLElement).closest('button')) sound.play('click'); }, { capture: true });
 
+let simMs = 0;
 let mainMenu: MainMenu | null = null;
 let backdrop: Backdrop | null = null;
 if (devStart) {
@@ -1027,12 +1071,13 @@ if (devStart) {
   startGame({ ...setup, seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e6)) });
 } else {
   backdrop = new Backdrop(assetsLoading);
+  menuLoadBar();
   sound.setMusic('menu');
   mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves);
 }
 
 // Dev-only handle for debugging in the browser console.
-if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues, send, me: () => me };
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues, send, me: () => me, stats: () => ({ fps, simMs }) };
 
 // Offline play: register the service worker in production builds only (dev uses hot reload).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

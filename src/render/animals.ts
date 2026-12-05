@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+// Models ship meshopt-compressed (scripts/compress-models.mjs).
+import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { AnimalKind, ANIMALS } from '../data/animals';
 import { FP } from '../sim/fixed';
@@ -53,7 +55,7 @@ export class AnimalLayer {
 
   private async load() {
     const fbx = new FBXLoader();
-    const gltf = new GLTFLoader();
+    const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
     await Promise.all(Object.values(ANIMALS).map(async (d) => {
       if (this.templates.has(d.model)) return;
       try {
@@ -81,6 +83,7 @@ export class AnimalLayer {
             return new THREE.MeshLambertMaterial({ color: c });
           });
           if (mats.length === 1) m.material = (m.material as THREE.Material[])[0];
+          else mergeMaterialGroups(m);
         });
         const box = new THREE.Box3().setFromObject(root);
         const len = Math.max(box.max.z - box.min.z, box.max.x - box.min.x);
@@ -206,4 +209,36 @@ export class AnimalLayer {
     const a = this.live.get(id);
     return a ? { kind: a.kind, food: a.food, hunters: a.hunters, x: a.rx, z: a.rz } : null;
   }
+}
+
+/**
+ * Some animal models (the zebra has 264) come as hundreds of pieces of the same
+ * few colours, and each piece is a draw call. Fold them into one group per colour.
+ */
+function mergeMaterialGroups(m: THREE.Mesh) {
+  const mats = m.material as THREE.MeshLambertMaterial[];
+  const g = m.geometry;
+  if (!g.groups.length) return;
+  const unique: THREE.MeshLambertMaterial[] = [];
+  const slot = mats.map((mat) => {
+    const hex = mat.color.getHex();
+    let k = unique.findIndex((u) => u.color.getHex() === hex);
+    if (k < 0) { unique.push(mat); k = unique.length - 1; }
+    return k;
+  });
+  const index = g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, i) => i);
+  const buckets: number[][] = unique.map(() => []);
+  for (const grp of g.groups) {
+    const dst = buckets[slot[grp.materialIndex ?? 0]];
+    for (let i = grp.start; i < grp.start + grp.count; i++) dst.push(index[i]);
+  }
+  const merged: number[] = [];
+  g.clearGroups();
+  buckets.forEach((b, k) => {
+    if (!b.length) return;
+    g.addGroup(merged.length, b.length, k);
+    for (const i of b) merged.push(i);
+  });
+  g.setIndex(merged);
+  m.material = unique;
 }

@@ -94,6 +94,12 @@ export class GameScene {
 
   private unwatch: () => void;
   private resolution = 1;
+  /** Dynamic resolution: a scale under 1 while the frame rate struggles (see adapt). */
+  private dynScale = 1;
+  private autoRes = true;
+  private frameAcc = 0;
+  private frameN = 0;
+  private calmFor = 0;
 
   private applySettings(s: Settings) {
     this.camera.edgeScroll = s.edgeScroll;
@@ -108,6 +114,8 @@ export class GameScene {
         for (const mat of Array.isArray(m) ? m : [m]) mat.needsUpdate = true;
       });
     }
+    this.autoRes = s.autoResolution;
+    if (!s.autoResolution && this.dynScale !== 1) { this.dynScale = 1; this.resize(); }
     if (this.resolution !== s.resolution) {
       this.resolution = s.resolution;
       this.resize();
@@ -142,14 +150,35 @@ export class GameScene {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolution);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolution * this.dynScale);
     this.renderer.setSize(w, h, false);
     this.camera.resize(w, h);
   }
 
   groundY = (x: number, z: number) => sampleHeight(this.map, x, z);
 
+  /**
+   * Watch the frame rate over 2-second windows: below ~45 fps, render a little
+   * smaller (down to 60% of the chosen resolution); after a calm stretch above
+   * ~57 fps, step back up. Players on strong machines never notice it.
+   */
+  private adapt(dt: number) {
+    if (!this.autoRes || document.hidden || dt <= 0 || dt > 0.25) return;
+    this.frameAcc += dt;
+    this.frameN++;
+    if (this.frameAcc < 2) return;
+    const fps = this.frameN / this.frameAcc;
+    this.frameAcc = 0;
+    this.frameN = 0;
+    let next = this.dynScale;
+    if (fps < 45) { next = Math.max(0.6, this.dynScale - 0.1); this.calmFor = 0; }
+    else if (fps > 57) { this.calmFor += 2; if (this.calmFor >= 6) { next = Math.min(1, this.dynScale + 0.05); this.calmFor = 0; } }
+    else this.calmFor = 0;
+    if (Math.abs(next - this.dynScale) > 1e-3) { this.dynScale = next; this.resize(); }
+  }
+
   render(dt: number, now: number, tickMs: number) {
+    this.adapt(dt);
     this.camera.update(dt, this.groundY);
     const t = this.camera.target;
     this.sun.position.set(t.x - 30, t.y + 60, t.z + 22);
@@ -160,7 +189,7 @@ export class GameScene {
     this.animals.update(dt, now, tickMs);
     this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.markers.update(dt);
-    this.effects.update(dt);
+    this.effects.update(dt, this.camera.cam);
     this.renderer.render(this.scene, this.camera.cam);
   }
 
@@ -173,7 +202,7 @@ export class GameScene {
     this.entities.update(now, tickMs, cam);
     this.animals.update(dt, now, tickMs);
     this.roads.update(this.entities.ents.values(), this.entities.playerAges);
-    this.effects.update(dt);
+    this.effects.update(dt, cam);
     this.renderer.render(this.scene, cam);
   }
 
