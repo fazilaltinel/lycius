@@ -57,7 +57,11 @@ export function checkPlacement(ctx: PlacementContext, player: number, kind: Enti
       if (!TERRAIN[t].buildable) return { ok: false, reason: 'Cannot build on this terrain' };
       if (m.forest[i]) return { ok: false, reason: 'Blocked by forest' };
       if (ctx.occupied(tx, ty)) return { ok: false, reason: 'Blocked by a building' };
-      if (ctx.territoryOwner(tx, ty) !== player) return { ok: false, reason: 'Must be inside your borders' };
+      const owner = ctx.territoryOwner(tx, ty);
+      // Cities may also be founded on unclaimed land (colonizing, as in RoN): never inside a rival's borders.
+      if (owner !== player && !(kind === EntityKind.City && owner < 0)) {
+        return { ok: false, reason: owner >= 0 ? "Inside another nation's borders" : kind === EntityKind.City ? 'Must be on your land or unclaimed land' : 'Must be inside your borders' };
+      }
     }
   }
   for (const d of m.deposits) {

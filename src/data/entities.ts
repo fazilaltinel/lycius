@@ -225,7 +225,7 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
     cost: { food: 150, timber: 200, metal: 100 }, time: 60, placement: 'territory',
     trains: [EntityKind.Citizen], border: 13, armor: 'building',
     attack: { damage: 6, range: 8, cooldown: 2, projectile: 14, missile: 'arrow' },
-    desc: 'Seat of your territory. Trains citizens and projects your national border.',
+    desc: 'Seat of your territory. Trains citizens and projects your national border. Found it on your own land or on unclaimed land beyond your borders, even on another island.',
   },
   [EntityKind.Citizen]: {
     kind: EntityKind.Citizen, name: 'Citizen', building: false, footprint: 0, hp: 60, speed: 2.5, sight: 6, radius: 0.28,

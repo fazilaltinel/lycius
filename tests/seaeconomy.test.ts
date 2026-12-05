@@ -83,6 +83,33 @@ describe('sea economy, ruins and rare resources', () => {
     expect(w.players[0].res.timber).toBeGreaterThan(10);
   });
 
+  it('cities can be founded on unclaimed land (another island), never in a rival\'s borders', () => {
+    const w = new World(setup('cyclades'));
+    const S = w.map.size;
+    // A spot on an unclaimed island where a city fits.
+    let spot: [number, number] | null = null;
+    for (let y = 4; y < S - 4 && !spot; y++) for (let x = 4; x < S - 4 && !spot; x++) {
+      if (w.territory.ownerAt(x, y) !== -1 || w.map.terrain[y * S + x] === Terrain.Beach) continue;
+      const p = snapBuilding(EntityKind.City, x * FP + FP / 2, y * FP + FP / 2);
+      if (checkPlacement(w.placement, 0, EntityKind.City, p[0], p[1]).ok) spot = p;
+    }
+    expect(spot).toBeTruthy();
+    // Not other buildings out there.
+    expect(checkPlacement(w.placement, 0, EntityKind.Barracks, spot![0], spot![1]).ok).toBe(false);
+    // A citizen landed there founds the city; its borders follow.
+    const cit = w.spawnAt(EntityKind.Citizen, 0, spot![0] + 3 * FP, spot![1]);
+    run(w, 1, [{ type: 'build', ids: [cit], kind: EntityKind.City, x: spot![0], y: spot![1] }]);
+    const city = mine(w, 0, EntityKind.City).find((c) => w.ents.x[c] === spot![0] && w.ents.y[c] === spot![1]);
+    expect(city).toBeDefined();
+    run(w, 1500);
+    expect(w.ents.built[city!]).toBe(1);
+    expect(w.territory.ownerAt(Math.floor(spot![0] / FP), Math.floor(spot![1] / FP))).toBe(0);
+    // A rival's land stays closed.
+    const s1 = w.map.starts[1];
+    const inRival = snapBuilding(EntityKind.City, (s1.x + 9) * FP, s1.y * FP);
+    expect(checkPlacement(w.placement, 0, EntityKind.City, inRival[0], inRival[1]).ok).toBe(false);
+  });
+
   it('rare resources pay while inside your borders', () => {
     const w = new World(setup('pontic-forests'));
     run(w, 2);
