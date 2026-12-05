@@ -96,4 +96,34 @@ describe('air', () => {
     };
     expect(go()).toBe(go());
   });
+
+  it('a strike on parked planes hits their airbase, which takes them with it', () => {
+    const w = new World(setup());
+    const base = airbase(w, 1);
+    const parked = [0, 1].map(() => {
+      const id = w.spawnAt(EntityKind.Fighter, 1, w.ents.x[base], w.ents.y[base]);
+      (w as unknown as { park(id: number, base: number): void }).park(id, base);
+      return id;
+    });
+    airbase(w, 0);
+    const bombers = [0, 1, 2, 3].map((k) => w.spawnAt(EntityKind.HeavyBomber, 0, w.ents.x[base] - 12 * FP, w.ents.y[base] + k * FP));
+    run(w, 1, [{ type: 'attack', ids: bombers, target: parked[0] }]);
+    expect(w.ents.attackTarget[bombers[0]]).toBe(base);
+    run(w, 600);
+    expect(alive(w, base, EntityKind.Airbase)).toBe(false);
+    for (const p of parked) expect(alive(w, p, EntityKind.Fighter)).toBe(false);
+  });
+
+  it('bombers ordered onto an aircraft fly along instead of ignoring the order', () => {
+    const w = new World(setup());
+    const s = w.map.starts[0];
+    airbase(w, 0);
+    const x = (s.x + 20) * FP, y = s.y * FP;
+    const enemy = w.spawnAt(EntityKind.Fighter, 1, x, y);
+    const bomber = w.spawnAt(EntityKind.Bomber, 0, x - 10 * FP, y);
+    const fighter = w.spawnAt(EntityKind.Fighter, 0, x - 10 * FP, y + FP);
+    run(w, 1, [{ type: 'attack', ids: [bomber, fighter], target: enemy }]);
+    expect(w.ents.attackTarget[fighter]).toBe(enemy);
+    expect(w.ents.moving[bomber]).toBe(1);
+  });
 });

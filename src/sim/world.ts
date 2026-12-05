@@ -724,9 +724,19 @@ export class World {
         }
         break;
       case 'attack': {
-        const t = cmd.target;
+        let t = cmd.target;
         if (!(t >= 0 && t < e.count && e.alive[t] && this.isEnemy(c.player, e.owner[t]))) return;
-        const ids = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].attack && this.canHit(id, t)).sort((a, b) => a - b);
+        // Planes parked on their airfield cannot be hit themselves: the strike goes in on the airbase (which takes them with it).
+        if (e.landed[t]) {
+          const base = this.parkedAt(t);
+          if (base < 0) return;
+          t = base;
+        }
+        const mine = [...new Set(cmd.ids.filter(owned))].filter((id) => ENTITY_DEFS[e.kind[id]].attack).sort((a, b) => a - b);
+        const ids = mine.filter((id) => this.canHit(id, t));
+        // Those that cannot hit it (bombers against aircraft, say) go along and fight what they can on the way.
+        const along = mine.filter((id) => !ids.includes(id));
+        if (along.length) this.apply({ ...c, cmd: { type: 'attackMove', ids: along, x: e.x[t], y: e.y[t] } });
         this.takeOff(ids);
         for (const id of ids) {
           this.leaveBoarding(id);
@@ -1741,6 +1751,16 @@ export class World {
     this.paths.delete(id);
   }
 
+  /** The airbase a landed plane is parked at (-1 if none). */
+  private parkedAt(id: number): number {
+    const e = this.ents;
+    for (let b = 0; b < e.count; b++) {
+      if (!e.alive[b] || e.kind[b] !== EntityKind.Airbase || e.owner[b] !== e.owner[id]) continue;
+      if (Math.abs(e.x[b] - e.x[id]) <= 2 * FP && Math.abs(e.y[b] - e.y[id]) <= 2 * FP) return b;
+    }
+    return -1;
+  }
+
   private nearestAirbase(id: number): number {
     const e = this.ents;
     let best = -1, bd = Infinity;
@@ -2397,6 +2417,13 @@ export class World {
       if (!e.alive[i] || i === id) continue;
       if (e.target[i] === id) this.clearTask(i);
       if (e.attackTarget[i] === id) e.attackTarget[i] = -1;
+    }
+    // A destroyed airbase takes the planes parked on it.
+    if (e.kind[id] === EntityKind.Airbase) {
+      for (let i = 0; i < e.count; i++) {
+        if (e.alive[i] && e.landed[i] && e.owner[i] === e.owner[id]
+          && Math.abs(e.x[i] - e.x[id]) <= 2 * FP && Math.abs(e.y[i] - e.y[id]) <= 2 * FP) this.kill(i, killer);
+      }
     }
     this.paths.delete(id);
     this.releaseFlow(id);
