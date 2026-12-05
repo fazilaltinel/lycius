@@ -482,7 +482,7 @@ export class World {
   private evictUnits(b: number) {
     const e = this.ents;
     for (let i = 0; i < e.count; i++) {
-      if (!e.alive[i] || e.radius[i] === 0 || e.hidden[i] || ENTITY_DEFS[e.kind[i]].naval || !this.grid.blockedFp(e.x[i], e.y[i])) continue;
+      if (!e.alive[i] || e.radius[i] === 0 || e.hidden[i] || ENTITY_DEFS[e.kind[i]].naval || ENTITY_DEFS[e.kind[i]].air || !this.grid.blockedFp(e.x[i], e.y[i])) continue;
       const f = this.grid.nearestFree(Math.floor(e.x[i] / FP), Math.floor(e.y[i] / FP));
       if (f) { e.x[i] = f[0] * FP + FP / 2; e.y[i] = f[1] * FP + FP / 2; }
     }
@@ -769,6 +769,19 @@ export class World {
    * direction of travel. Slots are matched to units by sorted position so
    * paths cross as little as possible.
    */
+  /** The nearest free tile (the given one first) at least `gap` (fixed-point) from every point in `taken`, within r tiles. */
+  private freeTileNear(grid: PassGrid, tx: number, ty: number, taken: [number, number][], gap: number, r: number): [number, number] | null {
+    for (let d = 0; d <= r; d++) for (let dy = -d; dy <= d; dy++) for (let dx = -d; dx <= d; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== d) continue;
+      const x = tx + dx, y = ty + dy;
+      if (grid.blocked(x, y)) continue;
+      const cx = x * FP + FP / 2, cy = y * FP + FP / 2;
+      if (taken.some(([px, py]) => (px - cx) * (px - cx) + (py - cy) * (py - cy) < gap * gap)) continue;
+      return [x, y];
+    }
+    return null;
+  }
+
   private formationSlots(ids: number[], x: number, y: number): Waypoint[] {
     const e = this.ents;
     const n = ids.length;
@@ -776,7 +789,16 @@ export class World {
     const grid = this.gridOf(ids[0]);
     // Big units are kept apart by their collision radius (separation), not by wider formations:
     // wider formations spread assault waves too thin for the AI to finish a city.
-    const spacing = Math.round(FP * (ENTITY_DEFS[e.kind[ids[0]]].naval ? 1.6 : ENTITY_DEFS[e.kind[ids[0]]].air ? 1.2 : 0.9));
+    const naval = !!ENTITY_DEFS[e.kind[ids[0]]].naval;
+    let spacing = Math.round(FP * (naval ? 1.6 : ENTITY_DEFS[e.kind[ids[0]]].air ? 1.2 : 0.9));
+    if (naval) {
+      // Ships hold slots a hull apart: otherwise separation pushes them off their slots and
+      // they jiggle back and forth trying to reach them.
+      let widest = 0;
+      for (const id of ids) widest = Math.max(widest, e.radius[id]);
+      spacing = Math.max(spacing, widest * 2 + Math.round(FP * 0.3));
+    }
+    const usedPts: [number, number][] = [];
     const slots: Waypoint[] = [];
     for (let i = 0; i < n; i++) {
       const col = i % cols;
@@ -786,8 +808,17 @@ export class World {
       let sy = y + (row * 2 - (rowsTotal - 1)) * (spacing >> 1);
       if (!ENTITY_DEFS[e.kind[ids[0]]].air && grid.blockedFp(sx, sy)) {
         const f = grid.nearestFree(Math.floor(sx / FP), Math.floor(sy / FP));
-        if (f) { sx = f[0] * FP + FP / 2; sy = f[1] * FP + FP / 2; }
+        if (f) {
+          let [fx, fy] = f;
+          if (naval) {
+            // Slots pulled to the shore must still be a hull apart, or the ships jostle there forever.
+            const alt = this.freeTileNear(grid, fx, fy, usedPts, spacing, 8);
+            if (alt) [fx, fy] = alt;
+          }
+          sx = fx * FP + FP / 2; sy = fy * FP + FP / 2;
+        }
       }
+      usedPts.push([sx, sy]);
       slots.push({ x: sx, y: sy });
     }
     // Match: sort units by (y, x) and slots by (y, x).
@@ -1435,10 +1466,11 @@ export class World {
     const e = this.ents;
     let n = 0;
     for (let i = 0; i < e.count; i++) if (i !== id && e.alive[i] && e.landed[i] && e.owner[i] === e.owner[id] && Math.abs(e.x[i] - e.x[base]) + Math.abs(e.y[i] - e.y[base]) < 4 * FP) n++;
-    const ring = [[0, 2], [1, 2], [-1, 2], [2, 1], [-2, 1], [2, 0], [-2, 0], [2, -1], [-2, -1], [0, -2]];
-    const [ox, oy] = ring[n % ring.length];
-    e.x[id] = e.x[base] + ox * Math.round(FP * 0.9);
-    e.y[id] = e.y[base] + oy * Math.round(FP * 0.9);
+    // Parking bays on the apron (tenths of a tile): front row, then the row behind, clear of the hangar.
+    const bays = [[0, 11], [-9, 11], [9, 11], [-9, 3], [0, 3], [9, 3], [12, -4], [-12, -4], [4, -4], [-4, -4]];
+    const [ox, oy] = bays[n % bays.length];
+    e.x[id] = e.x[base] + Math.trunc((ox * FP) / 10);
+    e.y[id] = e.y[base] + Math.trunc((oy * FP) / 10);
     e.landed[id] = 1;
     e.returning[id] = 0;
     e.moving[id] = 0;

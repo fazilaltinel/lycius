@@ -456,48 +456,49 @@ function buildDeposits(map: MapData): THREE.Group {
 /** Instances of ground clutter per tile, so buildings can clear them. */
 const decorByTile = new Map<number, [THREE.InstancedMesh, number][]>();
 
-/** Ground clutter: bushes, grass tufts, flowers and pebbles on open land. */
+/**
+ * Ground detail: occasional small clusters of rocks on open land (no grass tufts or
+ * bushes). Kept off forests, deposits and start areas; buildings and roads clear
+ * any they cover (see clearDecor).
+ */
 function buildDecor(map: MapData): THREE.Group {
   const s = map.size;
   decorByTile.clear();
-  const kinds = [
-    { geo: new THREE.IcosahedronGeometry(0.22, 0).scale(1, 0.75, 1), color: '#4e7f37', y: 0.12, p: 0.05 },   // bush
-    { geo: new THREE.ConeGeometry(0.08, 0.28, 4), color: '#86ad55', y: 0.12, p: 0.10 },                       // grass tuft
-    { geo: new THREE.SphereGeometry(0.045, 5, 4), color: '#f0e2a8', y: 0.06, p: 0.035 },                     // flowers (light)
-    { geo: new THREE.SphereGeometry(0.045, 5, 4), color: '#d98aa6', y: 0.06, p: 0.02 },                      // flowers (rose)
-    { geo: new THREE.DodecahedronGeometry(0.1, 0).scale(1.2, 0.6, 1), color: '#8f8a80', y: 0.04, p: 0.03 }, // pebbles
-  ];
   const group = new THREE.Group();
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const v = new THREE.Vector3();
-  const sc = new THREE.Vector3();
-  kinds.forEach((k, ki) => {
-    const spots: [number, number, number][] = [];
-    for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
-      const i = y * s + x;
-      const t = map.terrain[i];
-      if (map.forest[i] || (t !== Terrain.Grass && t !== Terrain.Steppe && t !== Terrain.Hill)) continue;
-      if (map.deposits.some((d) => Math.abs(d.x - x) <= 1 && Math.abs(d.y - y) <= 1)) continue;
-      const clusters = ki === 1 ? 3 : 1;
-      for (let c = 0; c < clusters; c++) if (hash2(x * 5 + c, y * 7 + ki, 401) < k.p) spots.push([x + 0.1 + hash2(x, y + c, 402 + ki) * 0.8, y + 0.1 + hash2(x + c, y, 403 + ki) * 0.8, i]);
+  const spots: { x: number; z: number; tile: number; sc: number; v: number }[] = [];
+  for (let y = 2; y < s - 2; y++) for (let x = 2; x < s - 2; x++) {
+    const i = y * s + x;
+    const t = map.terrain[i];
+    if (map.forest[i] || (t !== Terrain.Grass && t !== Terrain.Steppe && t !== Terrain.Hill)) continue;
+    if (hash2(x, y, 401) > 0.0045) continue; // cluster centres are rare
+    if (map.deposits.some((d) => Math.abs(d.x - x) <= 3 && Math.abs(d.y - y) <= 3)) continue;
+    if (map.starts.some((st) => Math.abs(st.x - x) <= 7 && Math.abs(st.y - y) <= 7)) continue;
+    const n = 2 + Math.floor(hash2(x, y, 402) * 3);
+    for (let k = 0; k < n; k++) {
+      const px = x + 0.5 + (hash2(x + k, y, 403) - 0.5) * 1.4, pz = y + 0.5 + (hash2(x, y + k, 404) - 0.5) * 1.4;
+      const tx = Math.floor(px), tz = Math.floor(pz);
+      if (map.forest[tz * s + tx]) continue;
+      spots.push({ x: px, z: pz, tile: tz * s + tx, sc: k === 0 ? 0.28 : 0.13 + hash2(x, k, 405) * 0.12, v: Math.floor(hash2(k, y, 406) * 3) });
     }
-    const mesh = new THREE.InstancedMesh(k.geo, new THREE.MeshLambertMaterial({ color: k.color, flatShading: true }), Math.max(1, spots.length));
-    spots.forEach(([px, pz, tile], j) => {
-      const size = 0.7 + hash2(Math.floor(px * 10), Math.floor(pz * 10), 404) * 0.6;
-      q.setFromAxisAngle(up, px * 13.7);
-      m.compose(v.set(px, sampleHeight(map, px, pz) + k.y * size, pz), q, sc.set(size, size, size));
-      mesh.setMatrixAt(j, m);
-      const l = decorByTile.get(tile) ?? [];
-      l.push([mesh, j]);
-      decorByTile.set(tile, l);
+  }
+  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v3 = new THREE.Vector3(), sc = new THREE.Vector3();
+  for (let variant = 0; variant < 3; variant++) {
+    const list = spots.filter((p) => p.v === variant);
+    if (!list.length) continue;
+    const parts = texturedOf(`q/nature/Rock_Medium_${variant + 1}`);
+    const meshes = parts
+      ? parts.map((p) => new THREE.InstancedMesh(p.geometry, p.material, list.length))
+      : [new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0).scale(1.2, 0.6, 1), new THREE.MeshLambertMaterial({ color: '#8f8a80', flatShading: true }), list.length)];
+    list.forEach((p, j) => {
+      q.setFromAxisAngle(up, p.x * 13.7);
+      m.compose(v3.set(p.x, sampleHeight(map, p.x, p.z) - 0.02, p.z), q, sc.set(p.sc, p.sc, p.sc));
+      for (const mesh of meshes) {
+        mesh.setMatrixAt(j, m);
+        (decorByTile.get(p.tile) ?? decorByTile.set(p.tile, []).get(p.tile)!).push([mesh, j]);
+      }
     });
-    mesh.count = spots.length;
-    mesh.receiveShadow = true;
-    if (ki === 0) mesh.castShadow = true;
-    group.add(mesh);
-  });
+    for (const mesh of meshes) { mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); }
+  }
   return group;
 }
 

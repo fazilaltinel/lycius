@@ -477,15 +477,23 @@ function flakModel(parent: THREE.Object3D, sam: boolean) {
 }
 
 /** Airbase: runway, hangar (team roof) and a control tower. */
+/** Airfield inside its 3×3 footprint: concrete apron with parking marks, a hangar and a control tower. */
 function airbaseModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(1.0, 0.04, 3.4).translate(0.7, 0.02, 0), '#4a4d50'));
-  for (let i = 0; i < 6; i++) n.push(part(new THREE.BoxGeometry(0.06, 0.045, 0.25).translate(0.7, 0.025, -1.4 + i * 0.55), '#e4d3b2'));
-  n.push(part(new THREE.BoxGeometry(1.2, 0.04, 1.2).translate(-0.6, 0.02, 0.8), '#5d5a52'));
-  n.push(part(new THREE.CylinderGeometry(0.55, 0.55, 1.3, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(-0.6, 0, -0.6), '#8d949b'));
-  n.push(part(new THREE.BoxGeometry(0.25, 0.9, 0.25).translate(-1.15, 0.45, 0.55), '#cfc4ad'));
-  n.push(part(new THREE.BoxGeometry(0.4, 0.22, 0.4).translate(-1.15, 1.0, 0.55), '#3c4044'));
-  return model(n, [new THREE.BoxGeometry(0.42, 0.04, 0.42).translate(-1.15, 1.13, 0.55), new THREE.BoxGeometry(1.32, 0.06, 0.2).translate(-0.6, 0.56, -0.6)], parent);
+  const t: THREE.BufferGeometry[] = [];
+  n.push(part(new THREE.BoxGeometry(2.9, 0.04, 2.9).translate(0, 0.02, 0), '#8f8d86')); // apron
+  n.push(part(new THREE.BoxGeometry(2.7, 0.045, 0.05).translate(0, 0.025, 0.2), '#b9b5aa')); // taxi line
+  for (const x of [-0.8, 0, 0.8]) n.push(part(new THREE.BoxGeometry(0.6, 0.045, 0.04).translate(x, 0.025, 0.75), '#d8d2c2')); // parking bays
+  for (const x of [-1.1, -0.5, 0.1, 0.7, 1.3]) n.push(part(new THREE.BoxGeometry(0.04, 0.045, 0.55).translate(x - 0.3, 0.025, 1.02), '#d8d2c2'));
+  // Hangar: arched roof over a back wall.
+  n.push(part(new THREE.CylinderGeometry(0.62, 0.62, 1.7, 14, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).rotateY(Math.PI / 2).translate(-0.35, 0, -0.75), '#7d848b'));
+  n.push(part(new THREE.BoxGeometry(1.7, 0.6, 0.04).translate(-0.35, 0.3, -1.25), '#5d6369'));
+  t.push(new THREE.BoxGeometry(1.72, 0.07, 0.2).rotateX(0).translate(-0.35, 0.6, -0.75)); // team roof band
+  // Control tower.
+  n.push(part(new THREE.BoxGeometry(0.28, 0.85, 0.28).translate(1.05, 0.43, -0.95), '#cfc4ad'));
+  n.push(part(new THREE.BoxGeometry(0.44, 0.22, 0.44).translate(1.05, 0.95, -0.95), '#3c4044'));
+  t.push(new THREE.BoxGeometry(0.46, 0.04, 0.46).translate(1.05, 1.08, -0.95));
+  return model(n, t, parent);
 }
 
 // ---------------------------------------------------------------- wonders & silo
@@ -1053,7 +1061,9 @@ export class EntityRenderer {
         y = Math.max(ground, WATER_Y) + alt;
         q.setFromAxisAngle(up, heading);
         if (bank) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bank));
-        mat.compose(v.set(ax, y, az), q, one);
+        // Parked planes are drawn smaller so a full airfield fits on its apron without overlaps.
+        const k = e.landed ? 0.5 : 1;
+        mat.compose(v.set(ax, y, az), q, scl.set(k, k, k));
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
         e.airX = ax; e.airY = y; e.airZ = az;
       } else if (def.naval) {

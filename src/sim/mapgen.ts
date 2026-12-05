@@ -237,6 +237,15 @@ export function generateMap(opts: MapOptions): MapData {
     k++;
   }
 
+  // --- flat lands, as in RoN: land keeps only a gentle roll (hills still read in colour),
+  // mountains stay as low ridges; the sea floor is unchanged. (Heights are only drawn.)
+  for (let i = 0; i < n; i++) {
+    const h = height[i];
+    if (h < SEA_LEVEL) continue;
+    const rise = h - SEA_LEVEL;
+    height[i] = terrain[i] === Terrain.Mountain ? SEA_LEVEL + 8 + Math.round(rise * 0.3) : SEA_LEVEL + 1 + Math.round(rise * 0.06);
+  }
+
   return { size, seed: opts.seed, type: opts.type, height, terrain, forest, deposits, starts };
 }
 

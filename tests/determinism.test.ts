@@ -1,3 +1,4 @@
+import { SEA_LEVEL, Terrain } from '../src/data/terrain';
 import { describe, expect, it } from 'vitest';
 import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
@@ -46,7 +47,9 @@ describe('determinism', () => {
       for (let seed = 1; seed <= 20; seed++) {
         const m = generateMap({ seed, size: 'medium', type, players: 4 });
         for (const s of m.starts) {
-          expect(m.height[s.y * m.size + s.x]).toBeGreaterThan(70);
+          // Land (heights are flattened, so check the terrain rather than an altitude).
+          expect([Terrain.Grass, Terrain.Steppe, Terrain.Hill, Terrain.Beach]).toContain(m.terrain[s.y * m.size + s.x]);
+          expect(m.height[s.y * m.size + s.x]).toBeGreaterThan(SEA_LEVEL);
           const ore = m.deposits.filter((d) => d.kind === 1 && Math.abs(d.x - s.x) + Math.abs(d.y - s.y) <= 16);
           expect(ore.length).toBeGreaterThanOrEqual(1);
         }

@@ -3,6 +3,7 @@ import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
+import { clearDecor } from './terrain';
 import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
 
@@ -102,7 +103,7 @@ export class RoadLayer {
       const lines: [number, number][][] = [];
       const add = (tiles: number[]) => {
         for (const i of tiles) if (!onNet[i]) { onNet[i] = 1; netPts.push([(i % S) + 0.5, ((i / S) | 0) + 0.5]); }
-        lines.push(straighten(tiles.map((i) => [(i % S) + 0.5, ((i / S) | 0) + 0.5] as [number, number])));
+        lines.push(straighten(tiles.map((i) => [(i % S) + 0.5, ((i / S) | 0) + 0.5] as [number, number]), 0.75, (ax, az, bx, bz) => this.clearLine(cost, ax, az, bx, bz)));
       };
       for (const c of cities) {
         const ci = Math.floor(c.z) * S + Math.floor(c.x);
@@ -134,10 +135,20 @@ export class RoadLayer {
         for (const [x, z] of netPts) { const d = (x - b.x) ** 2 + (z - b.z) ** 2; if (d < bd) { bd = d; px = x; pz = z; } }
         if (!isFinite(bd)) continue;
         const [x0, y0, x1, y1] = footprintRect(b.kind, b.fx, b.fy);
-        const sx = Math.min(Math.max(px, x0 - 0.5), x1 + 1.5), sz = Math.min(Math.max(pz, y0 - 0.5), y1 + 1.5);
+        // Start a little off the footprint so the road's rounded end stays off the building (or field).
+        const sx = Math.min(Math.max(px, x0 - 0.9), x1 + 1.9), sz = Math.min(Math.max(pz, y0 - 0.9), y1 + 1.9);
         if (Math.hypot(sx - px, sz - pz) < 1) continue;
         const t = this.route(cost, onNet, sx, sz, px, pz);
         if (t.length > 1) add(t);
+      }
+      // Rocks and other ground clutter under a road are cleared.
+      for (const l of lines) for (let i = 0; i < l.length - 1; i++) {
+        const [x0, z0] = l[i], [x1, z1] = l[i + 1];
+        const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
+        for (let k = 0; k <= n; k++) {
+          const x = Math.floor(x0 + ((x1 - x0) * k) / n), z = Math.floor(z0 + ((z1 - z0) * k) / n);
+          clearDecor(this.map, x - 1, z - 1, x + 1, z + 1);
+        }
       }
       // Paint: soft shoulder, edge lines, surface, then centre dashes, all with round joins.
       const stroke = (w: number, color: string, dash?: number[]) => {
@@ -170,6 +181,21 @@ export class RoadLayer {
     this.texture.needsUpdate = true;
   }
 
+  /** Does a straight run (with the road's width) stay off buildings, farms and water? */
+  private clearLine(cost: Float32Array, ax: number, az: number, bx: number, bz: number): boolean {
+    const S = this.map.size;
+    const len = Math.hypot(bx - ax, bz - az), n = Math.max(1, Math.ceil(len / 0.2));
+    const nx = -(bz - az) / (len || 1) * 0.35, nz = (bx - ax) / (len || 1) * 0.35;
+    for (let k = 0; k <= n; k++) {
+      const x = ax + ((bx - ax) * k) / n, z = az + ((bz - az) * k) / n;
+      for (const [ox, oz] of [[0, 0], [nx, nz], [-nx, -nz]]) {
+        const tx = Math.floor(x + ox), tz = Math.floor(z + oz);
+        if (tx < 0 || tz < 0 || tx >= S || tz >= S || !isFinite(cost[tz * S + tx])) return false;
+      }
+    }
+    return true;
+  }
+
   /** Walking cost per tile: Infinity for water and mountains; woods, buildings and slopes cost extra. */
   private costField(blocks: RenderEnt[]): Float32Array {
     const S = this.map.size;
@@ -185,10 +211,18 @@ export class RoadLayer {
       );
       c[i] = 1 + (this.map.forest[i] ? 6 : 0) + dh * 0.25;
     }
+    // Roads never run through buildings or farms, and keep a tile clear of them where they can.
     for (const b of blocks) {
       if (b.kind === EntityKind.City) continue; // roads run into cities
       const [x0, y0, x1, y1] = footprintRect(b.kind, b.fx, b.fy);
-      for (let y = Math.max(0, y0); y <= Math.min(S - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(S - 1, x1); x++) c[y * S + x] += 25;
+      for (let y = Math.max(0, y0 - 1); y <= Math.min(S - 1, y1 + 1); y++) for (let x = Math.max(0, x0 - 1); x <= Math.min(S - 1, x1 + 1); x++) {
+        const inside = x >= x0 && x <= x1 && y >= y0 && y <= y1;
+        c[y * S + x] = inside ? Infinity : c[y * S + x] + 4;
+      }
+    }
+    // Ore, oil and rare deposits: go around.
+    for (const d of this.map.deposits) {
+      for (let y = Math.max(0, d.y - 1); y <= Math.min(S - 1, d.y + 1); y++) for (let x = Math.max(0, d.x - 1); x <= Math.min(S - 1, d.x + 1); x++) c[y * S + x] += 30;
     }
     return c;
   }
@@ -216,7 +250,7 @@ export class RoadLayer {
         const nx = cx + dx, ny = cy + dy;
         if (nx < 0 || ny < 0 || nx >= S || ny >= S) continue;
         const ni = ny * S + nx;
-        let tc = nearEnd(ni) ? Math.min(cost[ni], 2) : cost[ni];
+        let tc = nearEnd(ni) && isFinite(cost[ni]) ? Math.min(cost[ni], 2) : cost[ni];
         if (!isFinite(tc)) continue;
         if (onNet[ni]) tc = 0.35;
         if (dx && dy && (!isFinite(cost[cy * S + nx]) || !isFinite(cost[ny * S + cx]))) continue; // no corner cutting past water
@@ -239,7 +273,7 @@ export class RoadLayer {
  * Turn a staircase of tile centres into straight runs with angled turns, as
  * RoN draws its roads: Ramer–Douglas–Peucker simplification.
  */
-function straighten(p: [number, number][], eps = 0.75): [number, number][] {
+function straighten(p: [number, number][], eps = 0.75, clear: (ax: number, az: number, bx: number, bz: number) => boolean = () => true): [number, number][] {
   if (p.length < 3) return p;
   const keep = new Uint8Array(p.length);
   keep[0] = keep[p.length - 1] = 1;
@@ -253,6 +287,8 @@ function straighten(p: [number, number][], eps = 0.75): [number, number][] {
       const d = Math.abs((bx - ax) * (az - p[i][1]) - (ax - p[i][0]) * (bz - az)) / L;
       if (d > wd) { wd = d; worst = i; }
     }
+    // A straight run must not cut across a building, farm or water: keep the corner then.
+    if (worst < 0 && b - a > 1 && !clear(ax, az, bx, bz)) worst = (a + b) >> 1;
     if (worst >= 0) { keep[worst] = 1; stack.push([a, worst], [worst, b]); }
   }
   return p.filter((_, i) => keep[i]);
