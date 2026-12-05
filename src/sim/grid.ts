@@ -63,6 +63,19 @@ export class PassGrid {
   }
 
   /** Region of the nearest walkable tile around (tx, ty), searching a few tiles out. */
+  /** Tiles in a land region (0 for none). */
+  regionSize(id: number): number {
+    if (id < 0) return 0;
+    if (!this.regionSizes) {
+      this.region(0, 0); // make sure regions are built
+      const sizes = new Map<number, number>();
+      for (const r of this.regions!) if (r >= 0) sizes.set(r, (sizes.get(r) ?? 0) + 1);
+      this.regionSizes = sizes;
+    }
+    return this.regionSizes.get(id) ?? 0;
+  }
+  private regionSizes: Map<number, number> | null = null;
+
   regionNear(tx: number, ty: number, maxR = 4): number {
     for (let r = 0; r <= maxR; r++) {
       for (let dy = -r; dy <= r; dy++) {

@@ -69,6 +69,13 @@ export class AiPlayer {
   private waveStrength = 0;
   /** Decisions start a little later per player so the four AIs do not all think on one tick. */
   private offset: number;
+  /**
+   * A colony under way, as in RoN: settlers (and a small escort) ship to unclaimed
+   * land on another island and found a city there.
+   */
+  private colony: { x: number; y: number; settlers: number[]; escort: number[]; transport: number; stage: 'muster' | 'sail' | 'found'; since: number } | null = null;
+  /** No room anywhere for a colony (checked again now and then). */
+  private colonyBlockedUntil = 0;
 
   constructor(private w: World, readonly player: number, readonly difficulty: Difficulty) {
     this.profile = DIFFICULTY[difficulty];
@@ -83,6 +90,7 @@ export class AiPlayer {
     this.scout(v, issue);
     this.economy(v, issue);
     this.construct(v, issue);
+    this.colonize(v, tick, issue);
     this.research(v, issue);
     this.trainArmy(v, issue);
     this.command(v, tick, issue);
@@ -216,8 +224,10 @@ export class AiPlayer {
       // Nearest building of that resource with a free slot.
       const kind = GATHER_BUILDING[bestR];
       let best = -1, bd = Infinity;
+      const here = this.regionAt(e.x[c], e.y[c]);
       for (const b of v.buildings) {
         if (e.kind[b] !== kind || !e.built[b] || w.freeSlot(b) < 0) continue;
+        if (this.regionAt(e.x[b], e.y[b]) !== here) continue; // no walking across the sea
         const d = this.dist2(c, e.x[b], e.y[b]);
         if (d < bd) { bd = d; best = b; }
       }
@@ -278,7 +288,8 @@ export class AiPlayer {
     for (const b of building) {
       const builders = v.citizens.filter((c) => e.task[c] === 1 && e.target[c] === b).length;
       if (builders < 2) {
-        const helpers = this.pickWorkers(v, 2 - builders);
+        // Only citizens who can walk there (a colony site across the water has its own settlers).
+        const helpers = this.pickWorkers(this.onLandOf(v, e.x[b], e.y[b]), 2 - builders);
         if (helpers.length) issue({ type: 'work', ids: helpers, target: b });
       }
     }
@@ -289,7 +300,7 @@ export class AiPlayer {
       if (!this.afford(def.cost) || (def.minAge ?? 0) > me.age) return false;
       const spot = this.findSpot(kind, v, near);
       if (!spot) return false;
-      const ids = this.pickWorkers(v, 3);
+      const ids = this.pickWorkers(this.onLandOf(v, spot[0], spot[1]), 3);
       if (!ids.length) return false;
       issue({ type: 'build', ids, kind, x: spot[0], y: spot[1] });
       return true;
@@ -326,9 +337,10 @@ export class AiPlayer {
     }
     // 4. Nuclear deterrent (hard and tough only).
     if (this.profile.counters && me.age >= 7 && !v.buildings.some((b) => e.kind[b] === EntityKind.MissileSilo) && place(EntityKind.MissileSilo)) return;
-    // 5. Expand with a new city.
+    // 5. Expand with a new city (on a small island, new cities go abroad: see colonize).
     if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
-      place(EntityKind.City);
+      const small = w.grid.regionSize(this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]])) < 2500;
+      if (!small || this.colonyBlockedUntil > w.tick || !this.colonyTarget(v)) place(EntityKind.City);
     }
   }
 
@@ -376,8 +388,151 @@ export class AiPlayer {
           for (const [dx, dy] of [[k, -r], [r, k], [-k, r], [-r, -k]]) {
             const [x, y] = snapBuilding(kind, o.x + dx * FP, o.y + dy * FP);
             if (kind !== EntityKind.Farm && kind !== EntityKind.City && this.nearCityCenter(x, y, v)) continue;
-            if (checkPlacement(w.placement, this.player, kind, x, y).ok) return [x, y];
+            if (!checkPlacement(w.placement, this.player, kind, x, y).ok) continue;
+            // On the same land as the city it grows from: builders walk there (docks stand on the shore).
+            if (kind !== EntityKind.Dock && this.regionAt(x, y) !== this.regionAt(o.x, o.y)) continue;
+            return [x, y];
           }
+        }
+      }
+    }
+    return null;
+  }
+
+  /** The view with only the citizens standing on the same land as (x, y). */
+  private onLandOf(v: ReturnType<AiPlayer['view']>, x: number, y: number): ReturnType<AiPlayer['view']> {
+    const e = this.w.ents;
+    const r = this.regionAt(x, y);
+    return { ...v, citizens: v.citizens.filter((c) => this.regionAt(e.x[c], e.y[c]) === r) };
+  }
+
+  // ---------------------------------------------------------------- colonies
+
+  /**
+   * Colonizing, as in RoN: when the home land has no room for another city, ship
+   * settlers to the nearest unclaimed land on another island and found one there.
+   */
+  private colonize(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    const me = this.me;
+    const col = this.colony;
+    if (col) {
+      const settlers = col.settlers.filter((u) => e.alive[u] && e.owner[u] === this.player);
+      const transportOk = e.alive[col.transport] && e.owner[col.transport] === this.player && e.kind[col.transport] === EntityKind.Transport;
+      if (!settlers.length || tick - col.since > 6000) { this.colony = null; return; }
+      if (col.stage === 'muster') {
+        if (!transportOk) { this.colony = null; return; }
+        const aboard = [...settlers, ...col.escort].filter((u) => e.alive[u]);
+        if (aboard.every((u) => e.hidden[u]) || tick - col.since > 900) {
+          issue({ type: 'unload', transport: col.transport, x: col.x, y: col.y });
+          col.stage = 'sail';
+          col.since = tick;
+        }
+        return;
+      }
+      if (col.stage === 'sail') {
+        if (transportOk && w.cargo.get(col.transport)?.length) {
+          if (tick - col.since > 2000) this.colony = null; // stuck at sea: give up
+          return;
+        }
+        const landed = settlers.filter((u) => !e.hidden[u]);
+        if (!landed.length) { this.colony = null; return; }
+        // Found the city where they landed (the spot, or the nearest legal one on that land).
+        const spot = this.colonySpot(landed[0]) ?? [col.x, col.y];
+        if (!this.afford(ENTITY_DEFS[EntityKind.City].cost)) return;
+        issue({ type: 'build', ids: landed, kind: EntityKind.City, x: spot[0], y: spot[1] });
+        const escort = col.escort.filter((u) => e.alive[u] && !e.hidden[u]);
+        if (escort.length) issue({ type: 'attackMove', ids: escort, x: spot[0], y: spot[1] });
+        col.stage = 'found';
+        col.since = tick;
+        return;
+      }
+      // Founding: done once the new city stands (or the settlers gave up).
+      const site = v.buildings.find((b) => e.kind[b] === EntityKind.City && this.regionAt(e.x[b], e.y[b]) === this.regionAt(e.x[settlers[0]], e.y[settlers[0]]));
+      if ((site !== undefined && e.built[site]) || (site === undefined && tick - col.since > 300)) {
+        // Send the empty boat home for the next trip.
+        if (transportOk) issue({ type: 'unload', transport: col.transport, x: e.x[v.cities[0]], y: e.y[v.cities[0]] });
+        this.colony = null;
+      }
+      return;
+    }
+
+    // Start one? Room for a city, the means, and nowhere left at home.
+    if (tick < this.colonyBlockedUntil) return;
+    if (v.cities.length >= me.cityLimit || (me.age < 1 && w.tick <= 3000)) return;
+    if (v.buildings.some((b) => e.kind[b] === EntityKind.City && !e.built[b])) return;
+    if (!this.afford(ENTITY_DEFS[EntityKind.City].cost)) return;
+    // Colonize when home is full, or (on a small island) for every city after the first:
+    // the land across the water is what the map is about.
+    const homeRegion = this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]]);
+    const smallHome = w.grid.regionSize(homeRegion) < 2500;
+    if (this.findSpot(EntityKind.City, v) && !smallHome) return; // the usual expansion handles it
+    const target = this.colonyTarget(v);
+    if (!target) { this.colonyBlockedUntil = tick + 3000; return; }
+    // A dock and a transport first.
+    const dock = v.buildings.find((b) => e.kind[b] === EntityKind.Dock && e.built[b]);
+    if (dock === undefined) {
+      if (!v.buildings.some((b) => e.kind[b] === EntityKind.Dock) && this.afford(ENTITY_DEFS[EntityKind.Dock].cost)) {
+        const spot = this.findSpot(EntityKind.Dock, v);
+        const ids = spot ? this.pickWorkers(this.onLandOf(v, spot[0], spot[1]), 3) : [];
+        if (spot && ids.length) issue({ type: 'build', ids, kind: EntityKind.Dock, x: spot[0], y: spot[1] });
+      }
+      return;
+    }
+    const boat = v.transports.find((t) => !e.moving[t] && !w.cargo.get(t)?.length && this.mode !== 'load' && this.mode !== 'sail');
+    if (boat === undefined) {
+      const q = w.trainQueues.get(dock);
+      if (!q?.includes(EntityKind.Transport) && this.afford(ENTITY_DEFS[EntityKind.Transport].cost)) {
+        issue({ type: 'train', building: dock, kind: EntityKind.Transport, count: 1 });
+      }
+      return;
+    }
+    // Two settlers and a small escort board at the dock.
+    const home = this.onLandOf(v, e.x[dock], e.y[dock]);
+    const settlers = this.pickWorkers(home, 2);
+    if (settlers.length < 1) return;
+    const escort = v.army.filter((u) => !e.hidden[u] && this.regionAt(e.x[u], e.y[u]) === this.regionAt(e.x[dock], e.y[dock])).slice(0, 3);
+    issue({ type: 'unload', transport: boat, x: e.x[dock], y: e.y[dock] });
+    issue({ type: 'board', ids: [...settlers, ...escort], transport: boat });
+    this.colony = { x: target[0], y: target[1], settlers, escort, transport: boat, stage: 'muster', since: tick };
+  }
+
+  /** Nearest unclaimed spot on another land where a city may be founded. */
+  private colonyTarget(v: ReturnType<AiPlayer['view']>): [number, number] | null {
+    const w = this.w;
+    const e = w.ents;
+    const c0 = v.cities[0];
+    const home = this.regionAt(e.x[c0], e.y[c0]);
+    const S = w.map.size;
+    let best: [number, number] | null = null, bd = Infinity;
+    for (let ty = 4; ty < S - 4; ty += 3) {
+      for (let tx = 4; tx < S - 4; tx += 3) {
+        if (w.territory.ownerAt(tx, ty) !== -1) continue;
+        const [x, y] = snapBuilding(EntityKind.City, tx * FP + FP / 2, ty * FP + FP / 2);
+        const d = this.dist2(c0, x, y);
+        if (d >= bd) continue;
+        if (this.regionAt(x, y) === home) continue;
+        if (!checkPlacement(w.placement, this.player, EntityKind.City, x, y).ok) continue;
+        bd = d;
+        best = [x, y];
+      }
+    }
+    return best;
+  }
+
+  /** A legal city spot on the land a settler stands on, nearest to it. */
+  private colonySpot(settler: number): [number, number] | null {
+    const w = this.w;
+    const e = w.ents;
+    const sx = Math.floor(e.x[settler] / FP), sy = Math.floor(e.y[settler] / FP);
+    const region = this.regionAt(e.x[settler], e.y[settler]);
+    for (let r = 2; r <= 14; r++) {
+      for (let k = -r; k <= r; k++) {
+        for (const [dx, dy] of [[k, -r], [r, k], [-k, r], [-r, -k]]) {
+          const [x, y] = snapBuilding(EntityKind.City, (sx + dx) * FP + FP / 2, (sy + dy) * FP + FP / 2);
+          if (this.regionAt(x, y) !== region) continue;
+          if (checkPlacement(w.placement, this.player, EntityKind.City, x, y).ok) return [x, y];
         }
       }
     }
@@ -672,7 +827,7 @@ export class AiPlayer {
       const alive = inv.units.filter((u) => e.alive[u]).length;
       if (!v.transports.length) { this.mode = 'build-up'; this.invasion = null; return true; }
       if (aboard >= alive || tick - inv.started > 900) {
-        for (const t of v.transports) if (w.cargo.get(t)?.length) issue({ type: 'unload', transport: t, x: inv.x, y: inv.y });
+        for (const t of v.transports) if (w.cargo.get(t)?.length && t !== this.colony?.transport) issue({ type: 'unload', transport: t, x: inv.x, y: inv.y });
         if (v.fleet.length) issue({ type: 'attackMove', ids: v.fleet, x: inv.x, y: inv.y });
         this.mode = 'sail';
         this.lastOrder = tick;
@@ -700,7 +855,7 @@ export class AiPlayer {
   /** Start an amphibious wave if we have the boats. */
   private launchInvasion(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void): boolean {
     const e = this.w.ents;
-    const idleT = v.transports.filter((t) => !e.moving[t] && !this.w.cargo.get(t)?.length);
+    const idleT = v.transports.filter((t) => !e.moving[t] && !this.w.cargo.get(t)?.length && t !== this.colony?.transport);
     if (!idleT.length) return false;
     const point = this.invasionPoint(v);
     if (!point) return false;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ENTITY_DEFS, EntityKind } from '../src/data/entities';
+import { FP } from '../src/sim/fixed';
 import { Difficulty, World } from '../src/sim/world';
 
 const aiGame = (seed: number, difficulty: Difficulty, players = 2) =>
@@ -48,4 +49,29 @@ describe('AI', () => {
     expect(w.winnerTeam).toBeGreaterThanOrEqual(0);
     expect(w.players.filter((p) => p.defeated).length).toBe(1);
   }, 120_000);
+
+  it('colonizes other islands when its own has no room for another city', () => {
+    // The computer against an idle player on an archipelago.
+    const w = new World({
+      seed: 5, mapSize: 'medium', mapType: 'cyclades', startResources: 'deathmatch',
+      players: [
+        { nation: 'tauria', color: 0, team: 1, ai: false },
+        { nation: 'kutaria', color: 2, team: 2, ai: true, difficulty: 'hard' },
+      ],
+    });
+    const s = w.map.starts[1];
+    const home = w.grid.regionNear(s.x, s.y, 5);
+    // Cities it founded abroad (not the rival capital it might capture).
+    const capitals = new Set([...Array(w.ents.count).keys()].filter((i) => w.ents.kind[i] === EntityKind.City));
+    const colonies = () => {
+      let n = 0;
+      for (let i = 0; i < w.ents.count; i++) {
+        if (!w.ents.alive[i] || w.ents.owner[i] !== 1 || w.ents.kind[i] !== EntityKind.City || capitals.has(i)) continue;
+        if (w.grid.regionNear(Math.floor(w.ents.x[i] / FP), Math.floor(w.ents.y[i] / FP), 5) !== home) n++;
+      }
+      return n;
+    };
+    for (let t = 0; t < 8 * 600 && colonies() === 0; t++) w.step([]);
+    expect(colonies()).toBeGreaterThanOrEqual(1);
+  }, 120000);
 });
