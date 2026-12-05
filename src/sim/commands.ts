@@ -1,7 +1,10 @@
+/** Army formations, as in RoN: the shape a group takes and holds while it marches. */
+export type Formation = 'line' | 'box' | 'column';
+
 // Every player and AI action enters the sim as a command. In solo play the
 // queue is local; in multiplayer the same commands travel over lockstep.
 export type Command =
-  | { type: 'move'; ids: number[]; x: number; y: number; queue?: boolean }
+  | { type: 'move'; ids: number[]; x: number; y: number; queue?: boolean; formation?: Formation }
   | { type: 'stop'; ids: number[] }
   /** Place a building and send citizens to construct it. */
   | { type: 'build'; ids: number[]; kind: number; x: number; y: number }
@@ -13,7 +16,7 @@ export type Command =
   | { type: 'cancelTrain'; building: number; index: number }
   | { type: 'rally'; building: number; x: number; y: number }
   | { type: 'attack'; ids: number[]; target: number }
-  | { type: 'attackMove'; ids: number[]; x: number; y: number }
+  | { type: 'attackMove'; ids: number[]; x: number; y: number; formation?: Formation }
   | { type: 'surrender' }
   /** Fire a stored nuclear missile from a silo at a map point. */
   | { type: 'launch'; silo: number; x: number; y: number }

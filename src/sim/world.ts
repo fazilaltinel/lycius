@@ -5,7 +5,7 @@ import {
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { DepositKind, MapSize, MapType, RARE_INCOME } from '../data/terrain';
-import { StampedCommand } from './commands';
+import { StampedCommand, Formation } from './commands';
 import { FP, isqrt } from './fixed';
 import { PassGrid } from './grid';
 import { generateMap, MapData } from './mapgen';
@@ -555,6 +555,88 @@ export class World {
     for (const k in cost) (p.res as Record<string, number>)[k] += (cost as Record<string, number>)[k];
   }
 
+  private shapedSlots(ids: number[], x: number, y: number, formation: Formation): Waypoint[] {
+    const e = this.ents;
+    const grid = this.gridOf(ids[0]);
+    // Facing: from the group's centre toward the destination.
+    let cx = 0, cy = 0;
+    for (const id of ids) { cx += e.x[id]; cy += e.y[id]; }
+    cx = Math.trunc(cx / ids.length); cy = Math.trunc(cy / ids.length);
+    let dx = x - cx, dy = y - cy;
+    let len = isqrt(dx * dx + dy * dy);
+    if (len < FP) { dx = 0; dy = -FP; len = FP; }
+    const fx = Math.trunc((dx * FP) / len), fy = Math.trunc((dy * FP) / len); // forward, |f| = FP
+    const rx = -fy, ry = fx; // right
+    const role = (id: number) => {
+      const a = ENTITY_DEFS[e.kind[id]].armor;
+      return a === 'infantry' || a === 'armor' ? 0 : a === 'ranged' ? 1 : a === 'cavalry' ? 2 : a === 'siege' ? 3 : 4;
+    };
+    const groups: number[][] = [[], [], [], [], []];
+    for (const id of ids) groups[role(id)].push(id);
+    // Local slot positions in tiles: u to the right, v forward; tagged with the role they take.
+    const local: [number, number, number][] = [];
+    const SP = 1.0;
+    if (formation === 'line' || formation === 'column') {
+      const W = formation === 'column' ? 3 : Math.max(4, Math.min(16, Math.ceil(Math.sqrt(ids.length * 3))));
+      const ranks: [number, number[]][] = [];
+      const order = formation === 'column' ? [0, 2, 1, 3, 4] : [0, 1, 3, 4];
+      for (const r of order) for (let k = 0; k < groups[r].length; k += W) ranks.push([r, groups[r].slice(k, k + W)]);
+      ranks.forEach(([r, row], i) => {
+        const v = ((ranks.length - 1) / 2 - i) * SP;
+        row.forEach((_, k) => local.push([(k - (row.length - 1) / 2) * SP, v, r]));
+      });
+      if (formation === 'line') {
+        // Cavalry on both wings, level with the front ranks.
+        const front = ((ranks.length - 1) / 2) * SP;
+        groups[2].forEach((_, i) => {
+          const side = i % 2 ? 1 : -1, idx = Math.floor(i / 2);
+          local.push([side * ((W / 2) + 1 + (idx % 2)) * SP * 1.2, front - Math.floor(idx / 2) * SP * 1.2, 2]);
+        });
+      }
+    } else {
+      // Box: a square; the rim holds melee and cavalry, the inside ranged, siege and the rest.
+      const outer = [...groups[0], ...groups[2]].length;
+      let L = Math.max(3, Math.ceil(Math.sqrt(ids.length)));
+      while (L * L < ids.length) L++;
+      const rim: [number, number][] = [], inside: [number, number][] = [];
+      for (let j = 0; j < L; j++) for (let i = 0; i < L; i++) {
+        const p: [number, number] = [(i - (L - 1) / 2) * SP, ((L - 1) / 2 - j) * SP];
+        (i === 0 || j === 0 || i === L - 1 || j === L - 1 ? rim : inside).push(p);
+      }
+      const outerRoles = [0, 2], innerRoles = [1, 3, 4];
+      const rimTake = Math.min(rim.length, outer);
+      let ri = 0, ii = 0;
+      for (const r of outerRoles) for (let k = 0; k < groups[r].length; k++) {
+        const p = ri < rimTake ? rim[ri++] : inside[ii++] ?? rim[ri++];
+        local.push([p[0], p[1], r]);
+      }
+      for (const r of innerRoles) for (let k = 0; k < groups[r].length; k++) {
+        const p = ii < inside.length ? inside[ii++] : rim[ri++];
+        local.push([p[0], p[1], r]);
+      }
+    }
+    // To world space, nudging blocked slots to the nearest free tile.
+    const toWorld = (u: number, v: number): Waypoint => {
+      let sx = x + Math.trunc((rx * Math.round(u * 256) + fx * Math.round(v * 256)) / 256);
+      let sy = y + Math.trunc((ry * Math.round(u * 256) + fy * Math.round(v * 256)) / 256);
+      if (grid.blockedFp(sx, sy)) {
+        const f = grid.nearestFree(Math.floor(sx / FP), Math.floor(sy / FP));
+        if (f) { sx = f[0] * FP + FP / 2; sy = f[1] * FP + FP / 2; }
+      }
+      return { x: sx, y: sy };
+    };
+    // Within each role, match units to slots left-to-right (by their sideways position), so lines do not cross.
+    const out: Waypoint[] = new Array(ids.length);
+    const across = (px: number, py: number) => Math.trunc(((px - cx) * rx + (py - cy) * ry) / FP);
+    for (let r = 0; r < 5; r++) {
+      const units = ids.map((_, i) => i).filter((i) => role(ids[i]) === r)
+        .sort((a, b) => across(e.x[ids[a]], e.y[ids[a]]) - across(e.x[ids[b]], e.y[ids[b]]) || ids[a] - ids[b]);
+      const slots = local.filter((s) => s[2] === r).sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+      units.forEach((ui, k) => { const s = slots[k] ?? slots[slots.length - 1]; out[ui] = toWorld(s[0], s[1]); });
+    }
+    return out;
+  }
+
   /** Advance one tick. Commands must already be sorted deterministically. */
   step(cmds: StampedCommand[]): void {
     if (this.winnerTeam !== -1) return;
@@ -562,6 +644,7 @@ export class World {
     this.aiPending = [];
     for (const c of cmds) this.apply(c);
     for (const c of ai) this.apply(c);
+    this.paceSystem();
     this.taskSystem();
     this.transportSystem();
     this.buildHash();
@@ -595,7 +678,8 @@ export class World {
         this.takeOff(all);
         for (const ids of this.domains(all)) {
         if (!ids.length) continue;
-        const slots = this.formationSlots(ids, cmd.x, cmd.y);
+        const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation);
+        this.setPace(ids, cmd.formation);
         for (const id of ids) {
           this.clearTask(id);
           e.order[id] = Order.Move;
@@ -660,7 +744,8 @@ export class World {
         this.takeOff(all);
         for (const ids of this.domains(all)) {
         if (!ids.length) continue;
-        const slots = this.formationSlots(ids, cmd.x, cmd.y);
+        const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation);
+        this.setPace(ids, cmd.formation);
         ids.forEach((id, i) => {
           this.clearTask(id);
           this.orders.delete(id);
@@ -816,9 +901,43 @@ export class World {
     return null;
   }
 
-  private formationSlots(ids: number[], x: number, y: number): Waypoint[] {
+  /**
+   * Formation pace: units marching in formation move at the slowest member's speed, so
+   * the army arrives together. Each gets its own speed back when it stops or starts to fight.
+   */
+  private readonly pace = new Map<number, number>();
+  private setPace(ids: number[], formation: Formation | undefined) {
+    const e = this.ents;
+    for (const id of ids) this.restorePace(id);
+    const land = ids.filter((id) => !ENTITY_DEFS[e.kind[id]].air && !ENTITY_DEFS[e.kind[id]].naval);
+    if (!formation || land.length < 2) return;
+    let slowest = Infinity;
+    for (const id of land) slowest = Math.min(slowest, e.speed[id]);
+    for (const id of land) { this.pace.set(id, e.speed[id]); e.speed[id] = slowest; }
+  }
+  private restorePace(id: number) {
+    const base = this.pace.get(id);
+    if (base === undefined) return;
+    if (this.ents.alive[id]) this.ents.speed[id] = base;
+    this.pace.delete(id);
+  }
+  private paceSystem() {
+    const e = this.ents;
+    for (const id of [...this.pace.keys()]) {
+      if (!e.alive[id] || !e.moving[id] || e.attackTarget[id] >= 0) this.restorePace(id);
+    }
+  }
+
+  /**
+   * Slots for a group order. With a formation, land armies take a shape facing the march:
+   * line (melee front, ranged behind, siege at the back, cavalry on the wings), box (melee
+   * outside, the rest inside) or column (narrow, for passes and fords).
+   */
+  private formationSlots(ids: number[], x: number, y: number, formation?: Formation): Waypoint[] {
     const e = this.ents;
     const n = ids.length;
+    const d0 = ENTITY_DEFS[e.kind[ids[0]]];
+    if (formation && n >= 2 && !d0.air && !d0.naval) return this.shapedSlots(ids, x, y, formation);
     const cols = Math.max(1, Math.ceil(isqrt(n * 100) / 10));
     const grid = this.gridOf(ids[0]);
     // Big units are kept apart by their collision radius (separation), not by wider formations:
@@ -1943,6 +2062,7 @@ export class World {
       e.hp[i] = Math.max(1, Math.floor((e.hp[i] * def.hp) / from.hp));
       e.kind[i] = to;
       e.speed[i] = Math.round((def.speed * FP * (pl.mods.lineSpeedPct[def.line!] ?? 100)) / (TICK_HZ * 100));
+      this.pace.delete(i);
       e.radius[i] = Math.round(def.radius * FP);
     }
     for (const [b, q] of this.trainQueues) {
@@ -1989,6 +2109,7 @@ export class World {
         e.hp[i] = Math.max(1, Math.floor((e.hp[i] * to.hp) / from.hp));
         e.kind[i] = to.kind;
         e.speed[i] = Math.round((to.speed * FP * (pl.mods.lineSpeedPct[to.line!] ?? 100)) / (TICK_HZ * 100));
+        this.pace.delete(i);
         e.radius[i] = Math.round(to.radius * FP);
       }
       for (const q of this.trainQueues.values()) {

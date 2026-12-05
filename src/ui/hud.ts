@@ -30,6 +30,8 @@ export interface CommandButton {
   time?: number;
   /** Small number in the corner, e.g. queued units. */
   badge?: number;
+  /** Shown as switched on (the current formation, say). */
+  on?: boolean;
 }
 
 export const KIND_ICON: Record<number, IconName> = {
@@ -354,14 +356,14 @@ export class Hud {
   }
 
   setCommands(buttons: CommandButton[], armed?: string) {
-    const key = buttons.map((b) => `${b.id}:${b.enabled}:${b.badge ?? ''}`).join('|') + '#' + (armed ?? '');
+    const key = buttons.map((b) => `${b.id}:${b.enabled}:${b.badge ?? ''}:${b.on ? 1 : 0}`).join('|') + '#' + (armed ?? '');
     this.buttons = buttons;
     if (key === this.lastCmdKey) return;
     this.lastCmdKey = key;
     this.cmdGrid.innerHTML = '';
     for (const gk of GRID_KEYS) {
       const b = buttons.find((x) => x.key === gk);
-      const btn = el('button', 'cmd' + (b ? '' : ' empty') + (b && armed === b.id ? ' armed' : ''));
+      const btn = el('button', 'cmd' + (b ? '' : ' empty') + (b && (armed === b.id || b.on) ? ' armed' : ''));
       if (b) {
         btn.dataset.id = b.id;
         btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;

@@ -21,6 +21,7 @@ import { WATER_Y } from './render/terrain';
 import { FP } from './sim/fixed';
 import { DOOMSDAY_LIMIT, GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
+import type { IconName } from './ui/icons';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
 import { CURSORS, CursorKind } from './ui/cursors';
@@ -34,6 +35,7 @@ import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
 import { CITY_NAMES } from './data/cities';
 import { mapStyle, RANDOM_MAP } from './data/maps';
+import type { Formation } from './sim/commands';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -429,6 +431,16 @@ function refreshCommands() {
       { id: 'garrison', key: 'R', icon: 'garrison', title: 'Garrison', desc: 'Enter a building for protection.', enabled: false },
       { id: 'stop', key: 'S', icon: 'stop', title: 'Stop', desc: 'Halt all current orders.', enabled: true },
     );
+    // Formations for a land army.
+    if (units.filter((u) => { const d = ENTITY_DEFS[u.kind]; return d.attack && !d.air && !d.naval; }).length >= 2) {
+      const forms: [Formation | null, string, IconName, string, string][] = [
+        ['line', 'Z', 'formLine', 'Line formation', 'Melee in front, ranged behind, siege at the back, cavalry on the wings. The army marches at the pace of its slowest unit.'],
+        ['box', 'X', 'formBox', 'Box formation', 'Melee and cavalry on the outside guard ranged units and siege inside. Marches together.'],
+        ['column', 'C', 'formColumn', 'Column formation', 'A narrow column for passes, fords and roads. Marches together.'],
+        [null, 'V', 'formLoose', 'Loose', 'No formation: every unit moves at its own speed.'],
+      ];
+      for (const [f, key, icon, title, desc] of forms) buttons.push({ id: `form:${f ?? 'loose'}`, key, icon, title, desc, enabled: true, on: formation === f });
+    }
     if (units.some((u) => ENTITY_DEFS[u.kind].capacity)) {
       buttons.push({ id: 'unload', key: 'D', icon: 'unload', title: 'Unload', desc: 'Sail to the shore you click and land everyone aboard. Right-clicking land with a transport does the same.', enabled: true });
     }
@@ -503,6 +515,10 @@ function runCommand(id: string, shift = false) {
   } else if (id === 'back') {
     menu = menu === 'special' ? 'build' : 'root';
     cancelPlacing();
+  } else if (id.startsWith('form:')) {
+    const f = id.slice(5);
+    formation = f === 'loose' ? null : (f as Formation);
+    refreshCommands();
   } else if (id.startsWith('place:')) {
     const kind = Number(id.slice(6)) as EntityKind;
     if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
@@ -651,10 +667,24 @@ function disarm() {
   refreshCommands();
 }
 
+/** The formation armies take when moved (null: loose, as before). */
+let formation: Formation | null = 'line';
+/** Formation for an order to these units: only for a land army of two or more soldiers. */
+function formationFor(ids: number[]): Formation | undefined {
+  if (!formation || !scene) return undefined;
+  let soldiers = 0;
+  for (const id of ids) {
+    const e = scene.entities.ents.get(id);
+    const d = e && ENTITY_DEFS[e.kind];
+    if (d && d.attack && !d.air && !d.naval) soldiers++;
+  }
+  return soldiers >= 2 ? formation : undefined;
+}
+
 function orderMove(x: number, z: number, queue: boolean) {
   const ids = selectedUnits().map((e) => e.id);
   if (!ids.length) return;
-  send({ t: 'cmd', cmd: { type: 'move', ids, x: Math.round(x * FP), y: Math.round(z * FP), queue } });
+  send({ t: 'cmd', cmd: { type: 'move', ids, x: Math.round(x * FP), y: Math.round(z * FP), queue, formation: formationFor(ids) } });
   sound.play('order');
   scene!.markers.spawn(x, scene!.groundY(x, z), z, queue ? FX.moveQueued : FX.move);
 }
@@ -855,7 +885,7 @@ function setupInput() {
         if (target && target.owner !== LOCAL && isEnemy(target.owner)) orderAttack(target);
         else if (p) {
           const ids = selectedUnits().map((u) => u.id);
-          if (ids.length) send({ t: 'cmd', cmd: { type: 'attackMove', ids, x: Math.round(p.x * FP), y: Math.round(p.z * FP) } });
+          if (ids.length) send({ t: 'cmd', cmd: { type: 'attackMove', ids, x: Math.round(p.x * FP), y: Math.round(p.z * FP), formation: formationFor(ids) } });
           s.markers.spawn(p.x, s.groundY(p.x, p.z), p.z, FX.attack);
         }
         if (!e.shiftKey) disarm();
