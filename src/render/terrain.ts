@@ -367,12 +367,73 @@ function buildForests(map: MapData): THREE.Group {
   return group;
 }
 
-const RARE_COLORS: Partial<Record<DepositKind, string>> = {
-  [DepositKind.Spices]: '#fab387',
-  [DepositKind.Silk]: '#f5c2e7',
-  [DepositKind.Gems]: '#cba6f7',
-  [DepositKind.Horses]: '#f2cdcd',
-};
+/** A piece of a merged model, painted one colour. */
+function painted(g: THREE.BufferGeometry, color: string): THREE.BufferGeometry {
+  const out = g.index ? g.toNonIndexed() : g;
+  out.deleteAttribute('uv');
+  const c = new THREE.Color(color);
+  const n = out.attributes.position.count;
+  const col = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b; }
+  out.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  return out;
+}
+
+/** The model that marks a rare resource, about one tile across, standing on y = 0. */
+function rareModel(kind: DepositKind): THREE.BufferGeometry | null {
+  const parts: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, color: string) => parts.push(painted(g, color));
+  const WOOD = '#7a5a3c', DARK = '#5a4130';
+  if (kind === DepositKind.Spices) {
+    // Burlap sacks, rolled open, heaped with spice; a low tray of baskets.
+    add(new THREE.BoxGeometry(0.9, 0.06, 0.6).translate(0, 0.03, 0), WOOD);
+    const sacks: [number, number, string][] = [[-0.25, -0.1, '#c8642a'], [0.2, -0.12, '#d9a23b'], [-0.02, 0.2, '#8f2f1f']];
+    for (const [x, z, spice] of sacks) {
+      add(new THREE.CylinderGeometry(0.15, 0.18, 0.28, 8).translate(x, 0.2, z), '#b39a72');
+      add(new THREE.CylinderGeometry(0.17, 0.15, 0.04, 8).translate(x, 0.35, z), '#9c8460'); // rolled lip
+      add(new THREE.ConeGeometry(0.14, 0.12, 8).translate(x, 0.41, z), spice);
+    }
+    add(new THREE.CylinderGeometry(0.11, 0.08, 0.08, 8).translate(0.32, 0.1, 0.18), '#a5824f');
+    add(new THREE.ConeGeometry(0.09, 0.06, 8).translate(0.32, 0.17, 0.18), '#6b8f3a');
+  } else if (kind === DepositKind.Silk) {
+    // Bolts of dyed cloth stacked on a pallet.
+    add(new THREE.BoxGeometry(1.0, 0.08, 0.7).translate(0, 0.04, 0), WOOD);
+    for (const x of [-0.4, 0, 0.4]) add(new THREE.BoxGeometry(0.08, 0.06, 0.7).translate(x, 0.11, 0), DARK);
+    const bolt = (z: number, y: number, color: string) =>
+      add(new THREE.CylinderGeometry(0.11, 0.11, 0.85, 10).rotateZ(Math.PI / 2).translate(0, y, z), color);
+    bolt(-0.22, 0.25, '#b8325a');
+    bolt(0, 0.25, '#2f8a86');
+    bolt(0.22, 0.25, '#d9b44a');
+    bolt(-0.11, 0.44, '#7a4fa0');
+    bolt(0.11, 0.44, '#e8e0cf');
+  } else if (kind === DepositKind.Gems) {
+    // A grey outcrop with violet crystals breaking through.
+    add(new THREE.DodecahedronGeometry(0.42, 0).scale(1.2, 0.55, 1).translate(0, 0.15, 0), '#8a8784');
+    add(new THREE.DodecahedronGeometry(0.22, 0).translate(0.38, 0.08, 0.2), '#7b7875');
+    const crystals: [number, number, number, number, number, string][] = [
+      [0, 0, 0.55, 0, 0, '#9b6ad6'], [0.18, 0.1, 0.4, 0.4, 0.3, '#c3a3f0'], [-0.2, 0.05, 0.42, -0.35, 0.2, '#8457c4'],
+      [0.05, -0.2, 0.35, 0.1, -0.45, '#b48ee8'], [-0.08, 0.22, 0.3, -0.2, 0.5, '#a47ce0'],
+    ];
+    for (const [x, z, h, rz, rx, color] of crystals) {
+      const g = new THREE.OctahedronGeometry(0.1, 0).scale(1, h / 0.2, 1);
+      add(g.rotateZ(rz).rotateX(rx).translate(x, 0.3 + h * 0.3, z), color);
+    }
+  } else if (kind === DepositKind.Horses) {
+    // A rail paddock with a hay bale and a trough.
+    const half = 0.6;
+    for (const x of [-half, 0, half]) for (const z of [-half, half]) add(new THREE.BoxGeometry(0.06, 0.4, 0.06).translate(x, 0.2, z), DARK);
+    for (const z of [-half, half]) for (const x of [-half, half]) if (x !== 0) add(new THREE.BoxGeometry(0.06, 0.4, 0.06).translate(x, 0.2, z * 0), DARK);
+    for (const y of [0.18, 0.32]) {
+      for (const z of [-half, half]) add(new THREE.BoxGeometry(half * 2 + 0.04, 0.04, 0.03).translate(0, y, z), WOOD);
+      for (const x of [-half, half]) add(new THREE.BoxGeometry(0.03, 0.04, half * 2 + 0.04).translate(x, y, 0), WOOD);
+    }
+    add(new THREE.BoxGeometry(0.32, 0.2, 0.22).translate(-0.25, 0.1, -0.2), '#d6b65a');
+    add(new THREE.BoxGeometry(0.3, 0.18, 0.2).translate(-0.18, 0.09, 0.08), '#c9a64c');
+    add(new THREE.BoxGeometry(0.4, 0.12, 0.16).translate(0.25, 0.06, 0.3), WOOD);
+    add(new THREE.BoxGeometry(0.34, 0.02, 0.1).translate(0.25, 0.115, 0.3), '#4c7fa8');
+  } else return null;
+  return mergeGeometries(parts)!;
+}
 
 function buildDeposits(map: MapData): THREE.Group {
   const group = new THREE.Group();
@@ -407,20 +468,23 @@ function buildDeposits(map: MapData): THREE.Group {
   rocks.receiveShadow = true;
   group.add(rocks);
 
-  // Rare resources: small crates with a colored banner pole.
-  const crateGeo = new THREE.BoxGeometry(0.5, 0.4, 0.5);
-  crateGeo.translate(0, 0.2, 0);
-  const crates = new THREE.InstancedMesh(crateGeo, new THREE.MeshLambertMaterial({ color: '#ffffff' }), rares.length);
-  const c = new THREE.Color();
-  rares.forEach((d, i) => {
-    const px = d.x + 0.5;
-    const pz = d.y + 0.5;
-    m.compose(v.set(px, sampleHeight(map, px, pz), pz), q.identity(), sc.set(1, 1, 1));
-    crates.setMatrixAt(i, m);
-    crates.setColorAt(i, c.set(RARE_COLORS[d.kind] ?? '#ffffff'));
-  });
-  crates.castShadow = true;
-  group.add(crates);
+  // Rare resources: a small scene per kind (spice sacks, silk bolts, a gem outcrop, a paddock).
+  const byKind = new Map<DepositKind, typeof rares>();
+  for (const d of rares) byKind.set(d.kind, [...(byKind.get(d.kind) ?? []), d]);
+  for (const [kind, list] of byKind) {
+    const geo = rareModel(kind);
+    if (!geo) continue;
+    const mesh = new THREE.InstancedMesh(geo, new THREE.MeshLambertMaterial({ vertexColors: true }), list.length);
+    list.forEach((d, i) => {
+      const px = d.x + 0.5, pz = d.y + 0.5;
+      q.setFromEuler(e.set(0, hash2(d.x, d.y, 41) * Math.PI * 2, 0));
+      m.compose(v.set(px, sampleHeight(map, px, pz), pz), q, sc.set(1, 1, 1));
+      mesh.setMatrixAt(i, m);
+    });
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
 
   // Oil: an irregular tar seep with a stained rim and a glossy surface.
   // Hidden until the player reaches the Industrial age (see GameScene.setOilVisible).

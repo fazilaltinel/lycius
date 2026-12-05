@@ -72,7 +72,9 @@ export class FogLayer {
   /** Patch a material so it darkens with the fog. Safe to call once per material. */
   apply(mat: THREE.Material) {
     const u = this.uniforms;
-    const prev = mat.onBeforeCompile;
+    // Materials are shared between scenes (the menu intro, then the game): always build
+    // on the material's own patch, never on another scene's fog, or the shader declares it twice.
+    const prev: typeof mat.onBeforeCompile = mat.userData.fogBase ??= mat.onBeforeCompile;
     mat.onBeforeCompile = (shader, renderer) => {
       prev.call(mat, shader, renderer); // keep any patch the material already had (e.g. foliage)
       Object.assign(shader.uniforms, u);
