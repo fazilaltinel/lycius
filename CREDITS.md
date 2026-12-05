@@ -83,3 +83,9 @@ require attribution and share-alike terms on those files.
 
 Code, procedural models, terrain, UI and sounds are original to Lycius.
 Fonts: Inter, Barlow Condensed and Cinzel (SIL Open Font License) via Fontsource.
+
+## Music
+
+- **Menu theme:** 'Song Of The Forge' by Scott Buckley - released under CC-BY 4.0. www.scottbuckley.com.au
+  (<https://www.scottbuckley.com.au/library/song-of-the-forge/>, re-encoded to 128 kbps MP3 for the web.)
+

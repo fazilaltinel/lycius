@@ -312,6 +312,13 @@ export class Effects {
     this.smoke.add(this.particle(pos.x, pos.y, pos.z, color, s0, s1, dur, opacity, vel));
   }
 
+  /** A rising plume puff (chimneys, hearths, flares): for scenery, not combat. */
+  plume(x: number, y: number, z: number, color: string, size: number, life: number) {
+    if (this.smoke.full) return;
+    const drift = new THREE.Vector3(0.12 + Math.random() * 0.08, 0.45 + Math.random() * 0.2, (Math.random() - 0.5) * 0.08);
+    this.puff(new THREE.Vector3(x, y, z), color, size * 0.3, size, life, 0.5, drift);
+  }
+
   /** Where a unit's weapon is: in the air for aircraft, on deck for ships, at chest height on land. */
   private muzzle(src: number, x: number, z: number, toward: THREE.Vector3): THREE.Vector3 {
     const e = this.ents.ents.get(src);

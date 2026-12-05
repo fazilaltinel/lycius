@@ -369,7 +369,7 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .menu { position: fixed; inset: 0; z-index: 40; display: flex; align-items: stretch; pointer-events: none; }
 .menu::before {
   content: ''; position: absolute; inset: 0; pointer-events: none;
-  background: linear-gradient(90deg, rgba(13,17,16,.92) 0%, rgba(13,17,16,.75) 34%, rgba(13,17,16,0) 62%);
+  background: linear-gradient(90deg, rgba(13,17,16,.9) 0%, rgba(13,17,16,.62) 22%, rgba(13,17,16,0) 44%);
 }
 .menu-panel { position: relative; pointer-events: auto; display: flex; flex-direction: column; padding: 56px 56px 32px; }
 .menu-panel.home { width: 440px; }
@@ -523,3 +523,12 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .al-label { font-family: var(--font-ui); font-size: var(--fs-xs); letter-spacing: 0.12em; text-transform: uppercase; color: var(--dim); }
 .al-track { height: 2px; background: rgba(228, 211, 178, 0.14); }
 .al-track i { display: block; height: 100%; width: 0; background: var(--bronze); transition: width 200ms linear; }
+
+/* ---------- menu film: grade, vignette and cuts ---------- */
+#intro-grade {
+  position: fixed; inset: 0; z-index: 2; pointer-events: none;
+  background:
+    radial-gradient(ellipse 80% 90% at 64% 48%, rgba(0, 0, 0, 0) 60%, rgba(12, 9, 6, 0.3) 100%),
+    linear-gradient(180deg, rgba(255, 205, 140, 0.06), rgba(255, 180, 100, 0.03));
+}
+#intro-fade { position: fixed; inset: 0; z-index: 3; pointer-events: none; background: #0f0c09; opacity: 0; }

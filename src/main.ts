@@ -1107,7 +1107,7 @@ if (devStart) {
 }
 
 // Dev-only handle for debugging in the browser console.
-if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, queues: () => queues, send, me: () => me, stats: () => ({ fps, simMs }) };
+if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { scene: () => scene, backdrop: () => backdrop, queues: () => queues, send, me: () => me, stats: () => ({ fps, simMs }) };
 
 // Offline play: register the service worker in production builds only (dev uses hot reload).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {

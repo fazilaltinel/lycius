@@ -7,6 +7,7 @@ const el = (tag: string, cls: string, html = '') => {
 };
 
 const LINES: [string, string][] = [
+  ['Menu music', '<a href="https://www.scottbuckley.com.au/library/song-of-the-forge/" target="_blank" rel="noopener">\'Song Of The Forge\'</a> by Scott Buckley, released under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC-BY 4.0</a>. www.scottbuckley.com.au'],
   ['Low Poly Military Vehicles', 'by <a href="https://poly.pizza/bundle/Low-Poly-Military-Vehicles-lSgBuYh48X" target="_blank" rel="noopener">Zsky</a>, <a href="https://creativecommons.org/licenses/by/3.0/" target="_blank" rel="noopener">CC BY 3.0</a>. Helicopters and armoured car, recoloured.'],
   ['Aircraft, ships, artillery', 'CC BY 3.0 models from Poly Pizza: "plane 2" by Jake Blakeley, "Aeroplane" by Gilang Romadhan, "Jet" by jeremy, "Low poly Fighter" by Stephen Graybill, "low poly battleship" by angelo raffaele Catalano, "Simple Battleship" by Thomas de Rivaz, "artileria" by Andreev Evgeny, "CANON.LONG.FAR.AWAY" by Семён Хазам, "Drakkar" by Aimé Tribolet, "M939 Truck" by J-Toastie, two "Jet" models by Poly by Google, turrets by Zsky. Recoloured and rescaled.'],
   ['Quaternius', '<a href="https://quaternius.com" target="_blank" rel="noopener">quaternius.com</a>, CC0. Buildings, trees, animals, characters, animations, tanks.'],
@@ -18,7 +19,7 @@ export function openCredits(parent: HTMLElement) {
   const root = el('div', 'overlay show');
   const card = el('div', 'dialog settings-dialog');
   card.appendChild(el('h2', 'dialog-title', 'Credits'));
-  card.appendChild(el('p', 'credits-intro', 'Lycius is made with these freely licensed art packs. Thank you to their authors.'));
+  card.appendChild(el('p', 'credits-intro', 'Lycius is made with this freely licensed music and art. Thank you to their authors.'));
   for (const [name, text] of LINES) {
     const row = el('div', 'set-row credits-row');
     row.append(el('span', 'set-name', name), el('span', 'credits-text', text));

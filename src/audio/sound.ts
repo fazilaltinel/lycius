@@ -36,6 +36,7 @@ class SoundEngine {
   unlock() {
     if (this.ctx) {
       if (this.ctx.state === 'suspended') void this.ctx.resume();
+      if (this.mode === 'menu' && this.track?.paused) void this.track.play().catch(() => {});
       return;
     }
     const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
@@ -92,15 +93,45 @@ class SoundEngine {
       old.gain.setTargetAtTime(0, ctx.currentTime, 0.6);
       setTimeout(() => old.disconnect(), 4000);
     }
+    // The menu plays its recorded theme; stop it once it has faded under the game's music.
+    if (this.track && this.mode !== 'menu') {
+      const t = this.track;
+      setTimeout(() => { if (this.mode !== 'menu') t.pause(); }, 4000);
+    }
     const out = ctx.createGain();
     out.gain.value = 0;
     out.gain.setTargetAtTime(1, ctx.currentTime + 0.2, 0.8);
     out.connect(this.musicBus);
-    out.connect(this.reverb!);
     this.musicOut = out;
     this.playing = this.mode;
-    if (this.mode === 'menu') this.startTheme(out);
-    else this.startMusic(out);
+    if (this.mode === 'menu') this.startTrack(out);
+    else {
+      out.connect(this.reverb!);
+      this.startMusic(out);
+    }
+  }
+
+  /**
+   * Menu theme: 'Song Of The Forge' by Scott Buckley, released under CC-BY 4.0
+   * (www.scottbuckley.com.au; credited in the Credits dialog and CREDITS.md).
+   * Streamed, so it never delays the game's own loading.
+   */
+  private track: HTMLAudioElement | null = null;
+  private trackNode: MediaElementAudioSourceNode | null = null;
+  private startTrack(out: GainNode) {
+    const ctx = this.ctx!;
+    if (!this.track) {
+      this.track = new Audio('/audio/song-of-the-forge.mp3');
+      this.track.loop = true;
+      this.track.preload = 'auto';
+      this.trackNode = ctx.createMediaElementSource(this.track);
+    }
+    this.trackNode!.disconnect();
+    // The recording carries its own hall: a little quieter than the synth pad, no added reverb.
+    const level = ctx.createGain();
+    level.gain.value = 0.7;
+    this.trackNode!.connect(level).connect(out);
+    void this.track.play().catch(() => { /* blocked until a gesture: unlock() retries */ });
   }
 
   /** A stereo reverb impulse: decaying noise. */
@@ -113,104 +144,6 @@ class SoundEngine {
       for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
     }
     return buf;
-  }
-
-  /**
-   * Menu theme: an eight-bar heroic progression in D minor at 72 bpm — strings,
-   * low bass and timpani every pass, harp arpeggios in the second half, and a
-   * horn melody on alternate passes. Scheduled a little ahead on the audio clock.
-   */
-  private startTheme(out: GainNode) {
-    const ctx = this.ctx!;
-    const beat = 60 / 72, bar = beat * 4;
-    const hz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
-    const CHORDS = [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55], [50, 53, 57], [46, 50, 53], [55, 58, 62], [57, 61, 64]];
-    const BASS = [38, 34, 41, 36, 38, 34, 43, 45];
-    const MELODY: [number, number, number][][] = [
-      [[0, 62, 1.5], [1.5, 65, 0.5], [2, 69, 2]], [[0, 70, 1.5], [1.5, 69, 0.5], [2, 65, 2]],
-      [[0, 72, 2], [2, 69, 1], [3, 67, 1]], [[0, 67, 3], [3, 64, 1]],
-      [[0, 62, 1], [1, 65, 1], [2, 69, 1], [3, 74, 1]], [[0, 72, 2], [2, 70, 1], [3, 69, 1]],
-      [[0, 67, 1.5], [1.5, 70, 0.5], [2, 69, 1], [3, 67, 1]], [[0, 64, 1], [1, 61, 1], [2, 64, 2]],
-    ];
-    const voice = (type: OscillatorType, f: number, t: number, dur: number, peak: number, attack: number, release: number, cutoff: number, detune = 0) => {
-      const o = ctx.createOscillator();
-      o.type = type;
-      o.frequency.value = f;
-      o.detune.value = detune;
-      const flt = ctx.createBiquadFilter();
-      flt.type = 'lowpass';
-      flt.frequency.value = cutoff;
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(0, t);
-      g.gain.linearRampToValueAtTime(peak, t + attack);
-      g.gain.setValueAtTime(peak, t + Math.max(attack, dur - release));
-      g.gain.linearRampToValueAtTime(0, t + dur);
-      o.connect(flt).connect(g).connect(out);
-      o.start(t);
-      o.stop(t + dur + 0.05);
-      return o;
-    };
-    const timpani = (t: number, m: number, peak: number) => {
-      const o = ctx.createOscillator();
-      o.type = 'sine';
-      o.frequency.setValueAtTime(hz(m) * 1.5, t);
-      o.frequency.exponentialRampToValueAtTime(hz(m), t + 0.08);
-      const g = ctx.createGain();
-      g.gain.setValueAtTime(peak, t);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
-      o.connect(g).connect(out);
-      o.start(t);
-      o.stop(t + 1.5);
-      const n = ctx.createBufferSource();
-      n.buffer = this.noise;
-      const nf = ctx.createBiquadFilter();
-      nf.type = 'lowpass';
-      nf.frequency.value = 300;
-      const ng = ctx.createGain();
-      ng.gain.setValueAtTime(peak * 0.6, t);
-      ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
-      n.connect(nf).connect(ng).connect(out);
-      n.start(t);
-      n.stop(t + 0.3);
-    };
-    let barIndex = 0;
-    let next = ctx.currentTime + 0.3;
-    const schedule = () => {
-      while (next < ctx.currentTime + 1.2) {
-        const b = barIndex % 8, pass = Math.floor(barIndex / 8);
-        const t = next;
-        // Strings: the chord, two detuned saws per note, slow swell.
-        for (const m of CHORDS[b]) for (const d of [-7, 7]) voice('sawtooth', hz(m), t, bar + 0.6, 0.012, 0.9, 1.0, 1300, d);
-        voice('sawtooth', hz(CHORDS[b][0] + 12), t, bar + 0.6, 0.006, 1.2, 1.0, 1800, 4);
-        // Bass.
-        voice('triangle', hz(BASS[b]), t, bar, 0.05, 0.15, 0.6, 600);
-        // Timpani on the downbeat, a softer roll into the next bar on even bars.
-        timpani(t, BASS[b] - 12 + 12, 0.18);
-        if (b % 2 === 1) { timpani(t + beat * 3, BASS[b], 0.08); timpani(t + beat * 3.5, BASS[b], 0.1); }
-        // Harp arpeggio in the second half of the phrase.
-        if (b >= 4) {
-          const notes = [...CHORDS[b].map((m) => m + 12), CHORDS[b][0] + 24, CHORDS[b][2] + 12];
-          for (let k = 0; k < 8; k++) voice('triangle', hz(notes[k % notes.length]), t + k * (beat / 2), beat * 1.6, 0.03, 0.005, beat * 1.5, 3000);
-        }
-        // Horn melody on alternate passes (the first pass sets the scene).
-        if (pass % 2 === 1) {
-          for (const [at, m, len] of MELODY[b]) {
-            const o = voice('square', hz(m), t + at * beat, len * beat + 0.15, 0.028, 0.08, 0.25, 1400);
-            const lfo = ctx.createOscillator();
-            lfo.frequency.value = 5.2;
-            const depth = ctx.createGain();
-            depth.gain.value = 6;
-            lfo.connect(depth).connect(o.detune);
-            lfo.start(t + at * beat + 0.3);
-            lfo.stop(t + (at + len) * beat + 0.2);
-          }
-        }
-        barIndex++;
-        next += bar;
-      }
-    };
-    schedule();
-    this.musicTimer = window.setInterval(schedule, 250);
   }
 
   setListener(x: number, z: number, range: number) {

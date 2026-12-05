@@ -29,6 +29,7 @@ export class GameScene {
   readonly effects: Effects;
   readonly roads: RoadLayer;
   private sun: THREE.DirectionalLight;
+  private hemi: THREE.HemisphereLight;
   private water: THREE.Object3D | undefined;
   private clockStart = performance.now();
 
@@ -43,6 +44,7 @@ export class GameScene {
 
     // Bright, warm afternoon light (RoN's sunny look).
     const hemi = new THREE.HemisphereLight('#d9e6ff', '#7a6a50', 1.45);
+    this.hemi = hemi;
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight('#fff1d6', 3.0);
     this.sun.castShadow = true;
@@ -193,9 +195,37 @@ export class GameScene {
     this.renderer.render(this.scene, this.camera.cam);
   }
 
+  /**
+   * The menu film's atmosphere: a painted sky (top to horizon colours) and haze that
+   * fades the distance into the horizon colour.
+   */
+  setCinematicSky(top: string, horizon: string, hazeNear: number, hazeFar: number) {
+    const c = document.createElement('canvas');
+    c.width = 4; c.height = 256;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 256);
+    grad.addColorStop(0, top);
+    grad.addColorStop(0.62, horizon);
+    grad.addColorStop(1, horizon);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, 4, 256);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    this.scene.background = tex;
+    this.scene.fog = new THREE.Fog(horizon, hazeNear, hazeFar);
+  }
+
   /** Render with a scripted camera (the menu intro) instead of the player's RTS camera. */
-  renderCinematic(cam: THREE.PerspectiveCamera, focus: THREE.Vector3, dt: number, now: number, tickMs: number) {
-    this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
+  renderCinematic(cam: THREE.PerspectiveCamera, focus: THREE.Vector3, dt: number, now: number, tickMs: number,
+    light?: { sun: THREE.Vector3; sunColor: THREE.Color; sunIntensity: number; sky: THREE.Color; ground: THREE.Color; ambient: number }) {
+    if (light) {
+      this.sun.position.copy(focus).add(light.sun);
+      this.sun.color.copy(light.sunColor);
+      this.sun.intensity = light.sunIntensity;
+      this.hemi.color.copy(light.sky);
+      this.hemi.groundColor.copy(light.ground);
+      this.hemi.intensity = light.ambient;
+    } else this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
     this.sun.target.position.copy(focus);
     if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
     this.fog.update(dt);
