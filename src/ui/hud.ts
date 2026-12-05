@@ -296,6 +296,7 @@ export class Hud {
       el('div', 'sel-title', city ? city.name : ents.length === 1 ? def.name : `${ents.length} selected`),
       el('div', 'sel-sub', city ? `${city.capital ? 'Capital' : 'City'} · ${nationOf(city.nation).name}${first.build < 1000 ? ' · under construction' : ''}` : sub),
     );
+    (title.lastChild as HTMLElement).title = city ? '' : sub;
     this.portrait.append(box, title);
 
     if (ents.length > 1) {

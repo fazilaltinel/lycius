@@ -156,7 +156,9 @@ html, body {
 /* ---------- bottom HUD ---------- */
 .bottom {
   position: fixed; left: 0; right: 0; bottom: 0; height: var(--bottom-h);
-  display: grid; grid-template-columns: var(--bottom-h) 1fr 292px;
+  display: grid; grid-template-columns: var(--bottom-h) minmax(0, 1fr) 292px;
+  /* One row of exactly the panel's height: long selection text never pushes the panel off-screen. */
+  grid-template-rows: minmax(0, 1fr);
   background: var(--panel);
   border-top: var(--hair);
   z-index: 10;
@@ -164,10 +166,10 @@ html, body {
 .minimap { position: relative; border-right: var(--hair); background: var(--void); }
 .minimap canvas { width: 100%; height: 100%; display: block; image-rendering: pixelated; cursor: crosshair; }
 
-.selection { display: grid; grid-template-columns: 148px 1fr; min-width: 0; }
+.selection { display: grid; grid-template-columns: 148px minmax(0, 1fr); min-width: 0; min-height: 0; overflow: hidden; }
 .sel-portrait {
   border-right: var(--hair);
-  display: flex; flex-direction: column; justify-content: space-between; padding: 12px;
+  display: flex; flex-direction: column; justify-content: space-between; padding: 12px; min-height: 0; overflow: hidden;
 }
 .sel-portrait .icon-box {
   width: 56px; height: 56px; display: grid; place-items: center;
@@ -175,7 +177,10 @@ html, body {
 }
 .sel-portrait .icon-box svg { width: 32px; height: 32px; }
 .sel-title { font-family: var(--font-display); font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.04em; line-height: 1; margin-top: 10px; }
-.sel-sub { color: var(--text-2); font-size: var(--fs-xs); margin-top: 4px; }
+.sel-sub {
+  color: var(--text-2); font-size: var(--fs-xs); margin-top: 4px;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden;
+}
 .sel-body { padding: 12px 14px; overflow: hidden; display: flex; flex-direction: column; gap: 10px; }
 .sel-grid { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; }
 .sel-unit {
