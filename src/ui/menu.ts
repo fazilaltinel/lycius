@@ -203,17 +203,6 @@ export class MainMenu {
     row('Start age', ageSel);
     row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], this.settings.mapVisibility, (v) => { this.settings.mapVisibility = v as 'normal' | 'explored' | 'revealed'; }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
-    const seedBox = el('div', 'seed');
-    const seed = el('input', 'input') as HTMLInputElement;
-    seed.value = String(this.settings.seed);
-    seed.inputMode = 'numeric';
-    seed.addEventListener('input', () => { this.settings.seed = Number(seed.value.replace(/\D/g, '')) || 1; this.updatePreview(); });
-    seed.title = 'The number the map is built from: the same map style, size, players and seed always give the same map. Share it to replay a map you liked.';
-    const dice = el('button', 'icon-btn', ICONS.patrol);
-    dice.title = 'New random map';
-    dice.addEventListener('click', () => { this.settings.seed = newSeed(); seed.value = String(this.settings.seed); this.updatePreview(); });
-    seedBox.append(seed, dice);
-    row('Seed', seedBox);
     const body = el('div', 'game-body');
     body.append(grid, this.preview.el);
     set.appendChild(body);
@@ -223,7 +212,8 @@ export class MainMenu {
     // Start
     const teams = new Set(this.slots.map((s) => s.team));
     const foot = el('div', 'lobby-foot');
-    const msg = el('span', 'muted', teams.size < 2 ? 'Put at least one player on another team.' : `${this.slots.length} players · ${teams.size} teams`);
+    // Only a reason the game cannot start is worth saying here.
+    const msg = el('span', 'muted', teams.size < 2 ? 'Put at least one player on another team.' : '');
     const start = el('button', 'btn primary', '<span>Start game</span>') as HTMLButtonElement;
     start.disabled = teams.size < 2;
     start.addEventListener('click', () => {
