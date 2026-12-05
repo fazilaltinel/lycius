@@ -154,6 +154,19 @@ export class GameScene {
     this.renderer.render(this.scene, this.camera.cam);
   }
 
+  /** Render with a scripted camera (the menu intro) instead of the player's RTS camera. */
+  renderCinematic(cam: THREE.PerspectiveCamera, focus: THREE.Vector3, dt: number, now: number, tickMs: number) {
+    this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
+    this.sun.target.position.copy(focus);
+    if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
+    this.fog.update(dt);
+    this.entities.update(now, tickMs, cam);
+    this.animals.update(dt, now, tickMs);
+    this.roads.update(this.entities.ents.values(), this.entities.playerAges);
+    this.effects.update(dt);
+    this.renderer.render(this.scene, cam);
+  }
+
   /** Ray-march the heightfield to find the ground point under a screen pixel. */
   pickGround(clientX: number, clientY: number): THREE.Vector3 | null {
     const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);

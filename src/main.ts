@@ -932,6 +932,7 @@ async function storeSave(data: SaveData) {
 async function loadGame(id: string) {
   const data = await readSave(id);
   if (!data) return;
+  sound.setMusic('game');
   setup = data.setup;
   backdrop?.dispose();
   backdrop = null;
@@ -960,6 +961,7 @@ function quitToMenu() {
 
 function startGame(s: GameSetup) {
   setup = s;
+  sound.setMusic('game');
   backdrop?.dispose();
   backdrop = null;
   mainMenu?.destroy();
@@ -977,7 +979,8 @@ let backdrop: Backdrop | null = null;
 if (devStart) {
   startGame({ ...setup, seed: Number(params.get('seed') ?? 1 + Math.floor(Math.random() * 1e6)) });
 } else {
-  backdrop = new Backdrop();
+  backdrop = new Backdrop(assetsLoading);
+  sound.setMusic('menu');
   mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves);
 }
 

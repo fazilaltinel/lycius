@@ -460,3 +460,20 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .credits-row .set-name { min-width: 170px; }
 .credits-text { font-size: 13px; line-height: 1.45; }
 .credits-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- menu intro caption ---------- */
+.intro-caption {
+  position: fixed; right: 48px; bottom: 44px; z-index: 1; pointer-events: none;
+  display: flex; flex-direction: column; align-items: flex-end; gap: 4px;
+  color: var(--limestone, #e4d3b2); text-shadow: 0 2px 18px rgba(0,0,0,0.55);
+  opacity: 0;
+}
+.intro-caption.show { animation: introAge 8s var(--ease, ease-out) both; }
+.intro-caption .ic-num { font-family: 'Cinzel', serif; font-weight: 700; font-size: 22px; letter-spacing: 0.2em; color: var(--bronze, #c8a36a); }
+.intro-caption .ic-name { font-family: 'Cinzel', serif; font-weight: 600; font-size: 40px; letter-spacing: 0.1em; text-transform: uppercase; }
+@keyframes introAge {
+  0% { opacity: 0; transform: translateY(10px); }
+  12% { opacity: 1; transform: none; }
+  82% { opacity: 1; transform: none; }
+  100% { opacity: 0; transform: translateY(-6px); }
+}
