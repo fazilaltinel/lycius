@@ -66,4 +66,6 @@ export type FromWorker =
       events: SimEvent[];
       /** Nuclear launches so far (doomsday clock). */
       doomsday: number;
+      /** Names of the cities standing: [entity id, name]. */
+      cities: [number, string][];
     };

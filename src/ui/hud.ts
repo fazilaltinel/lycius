@@ -1,5 +1,6 @@
 import { AGES } from '../data/ages';
 import { canAfford, Cost, ENTITY_DEFS, EntityKind } from '../data/entities';
+import { nationOf } from '../data/nations';
 import { RESOURCE_LABEL, RESOURCES, ResourceBag, ResourceId } from '../data/resources';
 import { QueueSnap } from '../protocol';
 import { isTech, TECHS } from '../data/tech';
@@ -261,6 +262,9 @@ export class Hud {
     if (this.popEl.textContent !== t) this.popEl.textContent = t;
   }
 
+  /** Name and nation of a city, when the selected entity is one. */
+  cityInfo: (id: number) => { name: string; capital: boolean; nation: string } | undefined = () => undefined;
+
   setSelection(ents: RenderEnt[], queue: QueueSnap | null) {
     const key = ents.map((e) => `${e.id}:${e.hp}:${e.build}:${e.aux}`).join(',') + '|' + (queue ? `${queue.kinds.join('.')}:${queue.progress}` : '');
     if (key === this.lastSelKey) return;
@@ -282,7 +286,11 @@ export class Hud {
     const sub = ents.length === 1
       ? def.building ? (first.build < 1000 ? 'Under construction' : 'Building') : 'Unit'
       : [...counts].map(([k, n]) => `${n} ${ENTITY_DEFS[k].name}`).join(' · ');
-    title.append(el('div', 'sel-title', ents.length === 1 ? def.name : `${ents.length} selected`), el('div', 'sel-sub', sub));
+    const city = ents.length === 1 && first.kind === EntityKind.City ? this.cityInfo(first.id) : undefined;
+    title.append(
+      el('div', 'sel-title', city ? city.name : ents.length === 1 ? def.name : `${ents.length} selected`),
+      el('div', 'sel-sub', city ? `${city.capital ? 'Capital' : 'City'} · ${nationOf(city.nation).name}${first.build < 1000 ? ' · under construction' : ''}` : sub),
+    );
     this.portrait.append(box, title);
 
     if (ents.length > 1) {

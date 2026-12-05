@@ -17,6 +17,9 @@ import { AiPlayer } from '../ai/ai';
 import { computeMods, Mods } from '../data/bonuses';
 import { Wildlife } from './wildlife';
 import { ANIMALS, HUNTERS_PER_ANIMAL } from '../data/animals';
+import { nextCityName } from '../data/cities';
+import { nationId } from '../data/nations';
+import { hash2 } from './rng';
 
 export const TICK_HZ = 10;
 export const MAX_ENTITIES = 4096;
@@ -285,6 +288,10 @@ export class World {
   readonly territory: Territory;
   /** Training queues of buildings (entity kinds). */
   readonly trainQueues = new Map<number, number[]>();
+  /** City names by entity id; a city keeps its name when captured. */
+  readonly cityNames = new Map<number, string>();
+  /** Cities each player has founded (for the capital and the name roll). */
+  private founded: number[] = [];
   /** Standing spots at the forest edge for each woodcutter's camp. */
   private campSpots = new Map<number, number[]>();
   readonly placement: PlacementContext;
@@ -454,6 +461,15 @@ export class World {
     }
   }
 
+  /** A new city's name: the founder's capital first, then a seeded pick from their list. */
+  private nameCity(id: number, owner: number) {
+    const n = this.founded[owner] ?? 0;
+    this.founded[owner] = n + 1;
+    const roll = Math.floor(hash2(owner, n, this.setup.seed) * 1e6);
+    const nation = nationId(this.setup.players[owner]?.nation ?? 'tauria');
+    this.cityNames.set(id, nextCityName(nation, new Set(this.cityNames.values()), n === 0, roll));
+  }
+
   spawnAt(kind: EntityKind, owner: number, x: number, y: number, built = true): number {
     const def = ENTITY_DEFS[kind];
     const g = def.naval ? this.waterGrid : this.grid;
@@ -462,6 +478,7 @@ export class World {
       if (f) { x = f[0] * FP + FP / 2; y = f[1] * FP + FP / 2; }
     }
     const id = this.ents.spawn(kind, owner, x, y);
+    if (kind === EntityKind.City && owner >= 0) this.nameCity(id, owner);
     if (def.line && owner >= 0) {
       const pct = this.players[owner].mods.lineSpeedPct[def.line];
       if (pct) this.ents.speed[id] = Math.round((def.speed * FP * pct) / (TICK_HZ * 100));
@@ -2146,6 +2163,7 @@ export class World {
     }
     const owner = e.owner[id];
     e.remove(id);
+    this.cityNames.delete(id);
     this.nukes.delete(id);
     if (load) for (const u of load) if (e.alive[u]) this.kill(u, killer);
     if (def.wonder) this.refreshMods(owner);

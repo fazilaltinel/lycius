@@ -49,6 +49,38 @@ describe('nations', () => {
   });
 });
 
+describe('city names', () => {
+  it('capitals first, then random names from the nation list; captured cities keep theirs', async () => {
+    const { CITY_NAMES } = await import('../src/data/cities');
+    const w = new World(setup(['tauria', 'kutaria']));
+    const cityOf = (p: number) => [...Array(w.ents.count).keys()].find((i) => w.ents.alive[i] && w.ents.owner[i] === p && w.ents.kind[i] === EntityKind.City)!;
+    expect(w.cityNames.get(cityOf(0))).toBe('Termessa');
+    expect(w.cityNames.get(cityOf(1))).toBe('Kutbalik');
+    // More Taurian cities: distinct names from the rest of the list, seeded.
+    const names: string[] = [];
+    for (let k = 0; k < 5; k++) {
+      const [x, y] = near(w, 0, -10 + k * 5, 10);
+      names.push(w.cityNames.get(w.spawnAt(EntityKind.City, 0, x, y, true))!);
+    }
+    expect(new Set(names).size).toBe(5);
+    for (const n of names) expect(CITY_NAMES.tauria.slice(1)).toContain(n);
+    expect(names).not.toEqual(CITY_NAMES.tauria.slice(1, 6)); // not simply in list order
+    const again = new World(setup(['tauria', 'kutaria']));
+    const names2: string[] = [];
+    for (let k = 0; k < 5; k++) {
+      const [x, y] = near(again, 0, -10 + k * 5, 10);
+      names2.push(again.cityNames.get(again.spawnAt(EntityKind.City, 0, x, y, true))!);
+    }
+    expect(names2).toEqual(names); // the same on every client
+    // A captured city keeps its name; a razed one frees it.
+    const kut = cityOf(1);
+    w.ents.owner[kut] = 0;
+    expect(w.cityNames.get(kut)).toBe('Kutbalik');
+    (w as unknown as { kill(id: number, k: number): void }).kill(kut, 0);
+    expect([...w.cityNames.values()]).not.toContain('Kutbalik');
+  });
+});
+
 describe('wonders', () => {
   it('are one of a kind and grant their bonus while standing', () => {
     const w = new World(setup());

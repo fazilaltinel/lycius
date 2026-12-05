@@ -31,6 +31,8 @@ import { nationOf } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
+import { CityLabels } from './ui/citylabels';
+import { CITY_NAMES } from './data/cities';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -65,6 +67,17 @@ const uiRoot = document.getElementById('ui')!;
 
 let scene: GameScene | null = null;
 let hud: Hud | null = null;
+let cityLabels: CityLabels | null = null;
+/** City names by entity id, from the sim. */
+const cityNames = new Map<number, string>();
+const CAPITALS = new Set(Object.values(CITY_NAMES).map((l) => l[0]));
+/** Name, capital flag and owning nation of a city (undefined for anything else). */
+function cityInfo(id: number) {
+  const name = cityNames.get(id);
+  const e = scene?.entities.ents.get(id);
+  if (!name || !e) return undefined;
+  return { name, capital: CAPITALS.has(name), nation: setup.players[e.owner]?.nation ?? 'tauria' };
+}
 let minimap: Minimap | null = null;
 let lastTick = 0;
 let lastHash = 0;
@@ -129,6 +142,9 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       minimap!.setTerritory(m.territory);
     }
     for (const ev of m.events) handleEvent(ev);
+    // After the events, so a razed city's name is still there for its alert.
+    cityNames.clear();
+    for (const [id, name] of m.cities) cityNames.set(id, name);
     // Completion notices for your own buildings.
     for (const e of scene.entities.ents.values()) {
       if (e.owner !== LOCAL || !ENTITY_DEFS[e.kind].building) continue;
@@ -178,14 +194,17 @@ function handleEvent(ev: SimEvent) {
         sound.play(ENTITY_DEFS[ev.kind].building ? 'explosion' : 'death', { x, z });
       }
       const def = ENTITY_DEFS[ev.kind];
-      if (ev.owner === LOCAL && def.building) hud!.feed(`${def.name} destroyed`, 'danger', () => s.camera.lookAt(x, z + 4));
+      const city = ev.kind === EntityKind.City ? cityNames.get(ev.id) : undefined;
+      if (ev.owner === LOCAL && def.building) hud!.feed(`${city ?? def.name} destroyed`, 'danger', () => s.camera.lookAt(x, z + 4));
+      else if (city && s.fog.visibleAt(x, z)) hud!.feed(`${city} razed`, 'info', () => s.camera.lookAt(x, z + 4));
       break;
     }
     case 'capture': {
       const x = ev.x / FP, z = ev.y / FP;
       s.effects.capture(x, z, colorOf(ev.to).tint);
-      if (ev.to === LOCAL) hud!.feed('City captured', 'info', () => s.camera.lookAt(x, z + 4));
-      else if (ev.from === LOCAL) hud!.feed('Your city has fallen', 'danger', () => s.camera.lookAt(x, z + 4));
+      const city = cityNames.get(ev.id);
+      if (ev.to === LOCAL) hud!.feed(city ? `${city} captured` : 'City captured', 'info', () => s.camera.lookAt(x, z + 4));
+      else if (ev.from === LOCAL) hud!.feed(city ? `${city} has fallen` : 'Your city has fallen', 'danger', () => s.camera.lookAt(x, z + 4));
       break;
     }
     case 'hit': {
@@ -265,6 +284,8 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   scene = new GameScene(canvas, m.map);
   scene.effects.onImpact = (w, x, z) => sound.play(w === 'bomb' || w === 'artillery' ? 'blastBig' : 'blast', { x, z });
   hud = new Hud(uiRoot);
+  hud.cityInfo = cityInfo;
+  cityLabels = new CityLabels(uiRoot);
   const home = m.map.starts[LOCAL];
   scene.camera.lookAt(home.x + 0.5, home.y + 6);
   minimap = new Minimap(hud.minimapHost, m.map, {
@@ -889,6 +910,7 @@ function frame(now: number) {
   prevFrame = now;
   const s = scene!;
   s.render(dt, now, 1000 / TICK_HZ);
+  cityLabels?.update(s.camera.cam, s.entities.ents.values(), s.groundY, cityInfo, LOCAL);
 
   updateCursor();
   const sel = selectedEnts();

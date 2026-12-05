@@ -472,3 +472,23 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .credits-row .set-name { min-width: 170px; }
 .credits-text { font-size: 13px; line-height: 1.45; }
 .credits-text a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+
+/* ---------- city names on the map ---------- */
+.city-labels { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 1; }
+.city-label {
+  position: absolute; left: 0; top: 0; display: flex; align-items: center; gap: 6px;
+  padding: 3px 9px 3px 5px; white-space: nowrap;
+  background: rgba(20, 25, 23, 0.82); border: 1px solid rgba(228, 211, 178, 0.18);
+  border-bottom: 2px solid var(--tint); border-radius: 2px;
+  font-family: 'Cinzel', serif; font-size: 13px; font-weight: 600; letter-spacing: 0.12em;
+  text-transform: uppercase; color: var(--text);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.6);
+  will-change: transform;
+}
+.city-label.own { border-color: rgba(200, 163, 106, 0.6); border-bottom-color: var(--tint); }
+.city-label.capital .cl-name::before {
+  content: ''; display: inline-block; width: 5px; height: 5px; margin: 0 6px 2px 0;
+  background: var(--bronze); transform: rotate(45deg);
+}
+.city-label.building { opacity: 0.6; }
+.cl-flag { display: block; width: 11px; height: 15px; flex: none; }
