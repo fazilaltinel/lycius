@@ -12,6 +12,7 @@ import { FogLayer } from './fog';
 import { eraBuildings, eraOf } from './architecture';
 import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
+import { HealthBars } from './healthbars';
 
 type G = THREE.BufferGeometry;
 /** Model slot for the motorised scout (not an entity kind). */
@@ -669,9 +670,7 @@ export class EntityRenderer {
   selected = new Set<number>();
   /** Local citizens with nothing to do (updated every frame). */
   idleCitizens: RenderEnt[] = [];
-  private barBg: THREE.InstancedMesh;
-  private barFg: THREE.InstancedMesh;
-  private barColor = new THREE.Color();
+  private bars = new HealthBars(CAP);
 
   /** Called once for every building that appears (to level the ground). */
   onNewBuilding: (kind: number, fx: number, fy: number) => void = () => {};
@@ -774,20 +773,7 @@ export class EntityRenderer {
     };
     // Idle markers: a small amber diamond over citizens with nothing to do.
     // Health bars: camera-facing quads, shown for damaged or selected entities.
-    const quad = new THREE.PlaneGeometry(1, 1);
-    this.barBg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#0d1110', depthTest: false, transparent: true, opacity: 0.85 }), CAP);
-    // Both transparent, so render order (background first, fill on top) is respected.
-    this.barFg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 1 }), CAP);
-    // Allocate per-instance colors before the first render so the shader includes them.
-    this.barFg.setColorAt(0, new THREE.Color('#93b46a'));
-    for (const b of [this.barBg, this.barFg]) {
-      b.frustumCulled = false;
-      b.count = 0;
-      b.userData.noFog = true;
-      this.group.add(b);
-    }
-    this.barBg.renderOrder = 10;
-    this.barFg.renderOrder = 11;
+    this.group.add(this.bars.mesh);
     const ringGeo = new THREE.RingGeometry(0.34, 0.42, 24).rotateX(-Math.PI / 2);
     this.rings = new THREE.InstancedMesh(
       ringGeo,
@@ -844,39 +830,29 @@ export class EntityRenderer {
     }
   }
 
-  private updateBars(camera: THREE.Camera) {
+  private updateBars(camera: THREE.Camera, now: number) {
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
-    const sc = new THREE.Vector3();
+    const one = new THREE.Vector3(1, 1, 1);
     const q = camera.quaternion;
-    const right = new THREE.Vector3(1, 0, 0).applyQuaternion(q);
-    let n = 0;
+    const dt = this.bars.begin(now);
     for (const e of this.ents.values()) {
       if (!e.seen) continue;
       const def = ENTITY_DEFS[e.kind];
       const frac = Math.max(0, Math.min(1, e.hp / def.hp));
-      if (frac >= 1 && !this.selected.has(e.id)) continue;
+      if (frac >= 1 && !this.selected.has(e.id)) { this.bars.full(e.id); continue; }
       if (def.building && e.build < 1000 && !this.selected.has(e.id)) continue;
-      const w = def.building ? Math.min(3, def.footprint * 0.75) : 0.7;
-      const h = def.building ? 0.13 : 0.09;
+      const w = def.building ? Math.min(3.2, def.footprint * 0.8) : def.naval ? 1.1 : 0.8;
+      const h = def.building ? 0.16 : 0.12;
       const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.75 : 1.2;
       const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
-      m.compose(p, q, sc.set(w + 0.06, h + 0.05, 1));
-      this.barBg.setMatrixAt(n, m);
-      // Fill: left-aligned, shrinks with health.
-      const off = right.clone().multiplyScalar(-(w * (1 - frac)) / 2);
-      m.compose(p.clone().add(off), q, sc.set(Math.max(0.001, w * frac), h, 1));
-      this.barFg.setMatrixAt(n, m);
-      const own = e.owner === this.localPlayer;
-      this.barColor.set(frac < 0.3 ? FX.barLow : own ? FX.barOwn : FX.barEnemy);
-      this.barFg.setColorAt(n, this.barColor);
-      n++;
+      m.compose(p, q, one);
+      // A notch per 100 health on units, per 500 on buildings, never so many they blur.
+      const ticks = Math.min(def.building ? 12 : 10, Math.floor(def.hp / (def.building ? 500 : 100)));
+      this.bars.push(e.id, m, w, h, frac, ticks, e.owner === this.localPlayer, this.colors[e.owner] ?? this.colors[0], dt);
     }
-    this.barBg.count = this.barFg.count = n;
-    this.barBg.instanceMatrix.needsUpdate = true;
-    this.barFg.instanceMatrix.needsUpdate = true;
-    if (this.barFg.instanceColor) this.barFg.instanceColor.needsUpdate = true;
+    this.bars.end((id) => this.ents.has(id));
   }
 
   applySnapshot(buf: Int32Array, count: number, now: number) {
@@ -1130,7 +1106,7 @@ export class EntityRenderer {
     for (const m of Object.values(this.models)) m.end();
     for (const set of Object.values(this.eraModels)) for (const m of set!) m.end();
     this.chars.end();
-    this.updateBars(camera);
+    this.updateBars(camera, now);
     this.updateIdle(now);
     this.rings.count = r;
     this.bigRings.count = br;
