@@ -3,7 +3,7 @@ import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
-import { clearDecor } from './terrain';
+import { clearDecor, sampleHeight } from './terrain';
 import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
 
@@ -16,14 +16,14 @@ import { RenderEnt } from './entities';
  * drawn as soft-edged ribbons with capped joints. The surface follows the age:
  * dirt path, dirt track, cobbles, paved, asphalt with lane marks. Purely visual.
  */
-/** Per era: road width (tiles) and paint: shoulder, surface, optional edge lines and centre dashes. */
-interface Style { width: number; shoulder: string; surface: string; edge?: string; dash?: string }
+/** Per era: road width (tiles) and paint: optional shoulder, optional edge lines, surface, optional centre dashes. */
+interface Style { width: number; shoulder?: string; surface: string; edge?: string; dash?: string }
 
 const STYLES: Style[] = [
-  { width: 0.42, shoulder: 'rgba(120,100,70,0.35)', surface: '#a98f6b' },
-  { width: 0.55, shoulder: 'rgba(110,92,66,0.4)', surface: '#9c8463' },
-  { width: 0.62, shoulder: 'rgba(90,86,80,0.45)', surface: '#8f8a80', edge: '#b4ad9f' },
-  { width: 0.7, shoulder: 'rgba(60,62,64,0.5)', surface: '#4a4d50', edge: '#d6d0c2', dash: '#e4d3b2' },
+  { width: 0.42, surface: '#a58c68' },
+  { width: 0.55, surface: '#9a8262' },
+  { width: 0.62, shoulder: '#7d786d', surface: '#8f8a80', edge: '#b4ad9f' },
+  { width: 0.7, shoulder: '#6a6c6a', surface: '#4a4d50', edge: '#d6d0c2', dash: '#e4d3b2' },
 ];
 
 /** Keep roads outside the city walls. */
@@ -32,47 +32,23 @@ const CITY_CLEAR = 2.7;
 export class RoadLayer {
   readonly group = new THREE.Group();
   private key = '';
-  private canvas: HTMLCanvasElement;
-  private ctx: CanvasRenderingContext2D;
-  private texture: THREE.CanvasTexture;
-  /** Canvas pixels per tile. */
-  private px: number;
+  private materials = new Map<string, THREE.Material>();
 
   /**
-   * Roads are painted into a texture draped over a copy of the ground mesh
-   * (same vertices, so flattened building pads carry over): canvas strokes give
-   * clean round joins and turns, and the roads blend into the terrain like RoN's.
+   * Roads are real geometry (flat strips with round joins and caps, layered
+   * shoulder / edge lines / surface / lane dashes), so they stay crisp at any zoom.
    */
-  constructor(private map: MapData, applyFog: (m: THREE.Material) => void, ground?: THREE.Mesh) {
-    const S = map.size;
-    this.px = Math.max(6, Math.min(12, Math.floor(2048 / S)));
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = this.canvas.height = S * this.px;
-    this.ctx = this.canvas.getContext('2d')!;
-    this.texture = new THREE.CanvasTexture(this.canvas);
-    this.texture.colorSpace = THREE.SRGBColorSpace;
-    this.texture.flipY = false;
-    this.texture.anisotropy = 4;
-    if (!ground) return;
-    const g = ground.geometry as THREE.BufferGeometry;
-    const pos = g.attributes.position;
-    const uv = new Float32Array(pos.count * 2);
-    for (let i = 0; i < pos.count; i++) { uv[i * 2] = pos.getX(i) / S; uv[i * 2 + 1] = pos.getZ(i) / S; }
-    const overlay = new THREE.BufferGeometry();
-    overlay.setAttribute('position', pos); // shared: building pads flatten both
-    overlay.setAttribute('normal', g.attributes.normal ?? new THREE.BufferAttribute(new Float32Array(pos.count * 3), 3));
-    overlay.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
-    if (g.index) overlay.setIndex(g.index);
-    const mat = new THREE.MeshLambertMaterial({
-      map: this.texture, transparent: true, depthWrite: false,
-      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
-    });
-    applyFog(mat);
-    const mesh = new THREE.Mesh(overlay, mat);
-    mesh.receiveShadow = true;
-    mesh.renderOrder = 1;
-    mesh.frustumCulled = false;
-    this.group.add(mesh);
+  constructor(private map: MapData, private applyFog: (m: THREE.Material) => void, _ground?: THREE.Mesh) {}
+
+  private mat(color: string, layer: number): THREE.Material {
+    const k = `${color}:${layer}`;
+    let m = this.materials.get(k);
+    if (!m) {
+      m = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 - layer, polygonOffsetUnits: -2 - layer });
+      this.applyFog(m);
+      this.materials.set(k, m);
+    }
+    return m;
   }
 
   update(ents: Iterable<RenderEnt>, ages: number[]) {
@@ -91,9 +67,10 @@ export class RoadLayer {
     if (key === this.key) return;
     this.key = key;
     const cost = this.costField(blocks);
-    const ctx = this.ctx, P = this.px, S = this.map.size;
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    const S = this.map.size;
+    for (const c of [...this.group.children]) { this.group.remove(c); (c as THREE.Mesh).geometry.dispose(); }
     const allCities: RenderEnt[] = [];
+    const owners: { style: Style; lines: [number, number][][] }[] = [];
     for (const [owner, { cities, others }] of byOwner) {
       allCities.push(...cities);
       if (!cities.length) continue;
@@ -150,35 +127,80 @@ export class RoadLayer {
           clearDecor(this.map, x - 1, z - 1, x + 1, z + 1);
         }
       }
-      // Paint: soft shoulder, edge lines, surface, then centre dashes, all with round joins.
-      const stroke = (w: number, color: string, dash?: number[]) => {
-        ctx.strokeStyle = color;
-        ctx.lineWidth = w * P;
-        ctx.setLineDash(dash ? dash.map((d) => d * P) : []);
-        for (const l of lines) {
-          ctx.beginPath();
-          l.forEach(([x, z], i) => (i ? ctx.lineTo(x * P, z * P) : ctx.moveTo(x * P, z * P)));
-          ctx.stroke();
+      owners.push({ style, lines });
+    }
+    for (const { style, lines } of owners) {
+      const layers: [number, string | undefined, boolean][] = [
+        [style.width + 0.22, style.shoulder, false],
+        [style.width + 0.08, style.edge, false],
+        [style.width - (style.edge ? 0.04 : 0), style.surface, false],
+        [0.05, style.dash, true],
+      ];
+      layers.forEach(([w, color, dashed], layer) => {
+        if (!color) return;
+        const geo = this.strips(lines, w, 0.03 + layer * 0.006, allCities, dashed);
+        if (!geo) return;
+        const mesh = new THREE.Mesh(geo, this.mat(color, layer));
+        mesh.receiveShadow = true;
+        this.group.add(mesh);
+      });
+    }
+  }
+
+  /** Flat strips of width w along every line, with discs at joints and ends (round joins); clipped at cities and water. */
+  private strips(lines: [number, number][][], w: number, lift: number, cities: RenderEnt[], dashed: boolean): THREE.BufferGeometry | null {
+    const S = this.map.size;
+    const pos: number[] = [];
+    const h = (x: number, z: number) => sampleHeight(this.map, x, z) + lift;
+    const out = (x: number, z: number) => {
+      if (cities.some((c) => Math.hypot(x - c.x, z - c.z) < CITY_CLEAR)) return true;
+      const tx = Math.floor(x), tz = Math.floor(z);
+      if (tx < 0 || tz < 0 || tx >= S || tz >= S) return true;
+      const t = this.map.terrain[tz * S + tx];
+      return t === Terrain.DeepWater || t === Terrain.Shallows;
+    };
+    const half = w / 2;
+    const quad = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number) => {
+      const p = [[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax + nx, az + nz], [bx - nx, bz - nz], [ax - nx, az - nz]];
+      for (const [x, z] of p) pos.push(x, h(x, z), z);
+    };
+    const disc = (x: number, z: number) => {
+      if (out(x, z)) return;
+      const N = 12;
+      for (let k = 0; k < N; k++) {
+        const a0 = (k / N) * Math.PI * 2, a1 = ((k + 1) / N) * Math.PI * 2;
+        const x0 = x + Math.cos(a0) * half, z0 = z + Math.sin(a0) * half, x1 = x + Math.cos(a1) * half, z1 = z + Math.sin(a1) * half;
+        pos.push(x, h(x, z), z, x1, h(x1, z1), z1, x0, h(x0, z0), z0);
+      }
+    };
+    for (const l of lines) {
+      let u = 0;
+      for (let i = 0; i < l.length - 1; i++) {
+        const [x0, z0] = l[i], [x1, z1] = l[i + 1];
+        const len = Math.hypot(x1 - x0, z1 - z0);
+        if (len < 1e-3) continue;
+        const nx = (-(z1 - z0) / len) * half, nz = ((x1 - x0) / len) * half;
+        const step = dashed ? 0.425 : 0.5;
+        const n = Math.max(1, Math.ceil(len / step));
+        for (let k = 0; k < n; k++) {
+          const a = k / n, b = (k + 1) / n;
+          const ax = x0 + (x1 - x0) * a, az = z0 + (z1 - z0) * a, bx = x0 + (x1 - x0) * b, bz = z0 + (z1 - z0) * b;
+          if (out((ax + bx) / 2, (az + bz) / 2)) continue;
+          if (dashed && Math.floor((u + len * a) / 0.85) % 2 === 1) continue;
+          quad(ax, az, bx, bz, nx, nz);
         }
-      };
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      stroke(style.width + 0.35, style.shoulder);
-      if (style.edge) stroke(style.width + 0.08, style.edge);
-      stroke(style.width - (style.edge ? 0.04 : 0), style.surface);
-      if (style.dash) { ctx.lineCap = 'butt'; stroke(0.05, style.dash, [0.45, 0.4]); }
+        u += len;
+        if (!dashed) disc(x1, z1);
+      }
+      if (!dashed && l.length) disc(l[0][0], l[0][1]);
     }
-    // Roads stop at city walls and at the water's edge.
-    ctx.save();
-    ctx.globalCompositeOperation = 'destination-out';
-    ctx.setLineDash([]);
-    for (const c of allCities) { ctx.beginPath(); ctx.arc(c.x * P, c.z * P, CITY_CLEAR * P, 0, Math.PI * 2); ctx.fill(); }
-    for (let i = 0; i < S * S; i++) {
-      const t = this.map.terrain[i];
-      if (t === Terrain.DeepWater || t === Terrain.Shallows) ctx.fillRect((i % S) * P, ((i / S) | 0) * P, P, P);
-    }
-    ctx.restore();
-    this.texture.needsUpdate = true;
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const nor = new Float32Array(pos.length);
+    for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
+    g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    return g;
   }
 
   /** Does a straight run (with the road's width) stay off buildings, farms and water? */

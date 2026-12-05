@@ -664,7 +664,6 @@ export class EntityRenderer {
   private colors = PLAYER_COLORS.map((c) => new THREE.Color(c.hex));
   private scaffold = new THREE.Color('#9b8f7a');
   selected = new Set<number>();
-  private idleMarks: THREE.InstancedMesh;
   /** Local citizens with nothing to do (updated every frame). */
   idleCitizens: RenderEnt[] = [];
   private barBg: THREE.InstancedMesh;
@@ -769,11 +768,6 @@ export class EntityRenderer {
       [EntityKind.Market]: marketModel(this.group),
     };
     // Idle markers: a small amber diamond over citizens with nothing to do.
-    this.idleMarks = new THREE.InstancedMesh(new THREE.OctahedronGeometry(0.1, 0).scale(1, 1.5, 1), new THREE.MeshBasicMaterial({ color: '#d9924f' }), CAP);
-    this.idleMarks.frustumCulled = false;
-    this.idleMarks.count = 0;
-    this.idleMarks.userData.noFog = true;
-    this.group.add(this.idleMarks);
     // Health bars: camera-facing quads, shown for damaged or selected entities.
     const quad = new THREE.PlaneGeometry(1, 1);
     this.barBg = new THREE.InstancedMesh(quad, new THREE.MeshBasicMaterial({ color: '#0d1110', depthTest: false, transparent: true, opacity: 0.85 }), CAP);
@@ -834,24 +828,15 @@ export class EntityRenderer {
     return a;
   }
 
-  private updateIdle(now: number) {
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), now / 400);
-    const one = new THREE.Vector3(1, 1, 1);
-    const p = new THREE.Vector3();
-    let n = 0;
+  /** Idle citizens (for the HUD's idle button). No badge is drawn: working citizens animate, idle ones stand still. */
+  private updateIdle(_now: number) {
     this.idleCitizens = [];
     for (const e of this.ents.values()) {
       if (e.owner !== this.localPlayer || e.kind !== EntityKind.Citizen) continue;
       const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
       if (e.task !== 0 || !still) continue;
       this.idleCitizens.push(e);
-      p.set(e.rx, sampleHeight(this.map, e.rx, e.rz) + 1.42 + Math.sin(now / 300 + e.id) * 0.04, e.rz);
-      m.compose(p, q, one);
-      this.idleMarks.setMatrixAt(n++, m);
     }
-    this.idleMarks.count = n;
-    this.idleMarks.instanceMatrix.needsUpdate = true;
   }
 
   private updateBars(camera: THREE.Camera) {
@@ -999,8 +984,13 @@ export class EntityRenderer {
         else { A.x = ax; A.z = az; B.x = bx; B.z = bz; }
       }
     }
-    // The shore wins over spacing.
-    for (const s of ships) { s.e.rx = s.x; s.e.rz = s.z; this.keepOffShore(s.e, s.r); this.shipOffsets.set(s.e.id, [s.e.rx - s.x0, s.e.rz - s.z0]); }
+    // The shore wins over spacing. (keepOffShore works on e.rx/e.rz: put them back afterwards.)
+    for (const s of ships) {
+      s.e.rx = s.x; s.e.rz = s.z;
+      this.keepOffShore(s.e, s.r);
+      this.shipOffsets.set(s.e.id, [s.e.rx - s.x0, s.e.rz - s.z0]);
+      s.e.rx = s.x0; s.e.rz = s.z0;
+    }
   }
 
   update(now: number, tickMs: number, camera: THREE.Camera) {
@@ -1069,12 +1059,14 @@ export class EntityRenderer {
       } else if (def.naval) {
         y = WATER_Y + Math.sin(now / 700 + e.id * 1.7) * 0.04;
         // Drawn ship position, resolved for the whole fleet before this loop (see placeShips).
+        // Only the drawing moves: e.rx/e.rz stay the interpolated sim position, otherwise the
+        // offset leaks into the next snapshot's motion and heading and the ship shakes.
         const off = this.shipOffsets.get(e.id);
-        if (off) { e.rx += off[0]; e.rz += off[1]; }
+        const dx = off ? off[0] : 0, dz = off ? off[1] : 0;
         q.setFromAxisAngle(up, e.heading);
         const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(now / 900 + e.id) * 0.04);
         q.multiply(roll);
-        mat.compose(v.set(e.rx, y, e.rz), q, one);
+        mat.compose(v.set(e.rx + dx, y, e.rz + dz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       } else if (this.chars.has(e.kind)) {
         y = sampleHeight(this.map, e.rx, e.rz);

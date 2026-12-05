@@ -241,7 +241,11 @@ export function generateMap(opts: MapOptions): MapData {
   // mountains stay as low ridges; the sea floor is unchanged. (Heights are only drawn.)
   for (let i = 0; i < n; i++) {
     const h = height[i];
-    if (h < SEA_LEVEL) continue;
+    // Water that ships may sail must lie visibly under the water surface, so the drawn
+    // shoreline is exactly where navigable water ends.
+    if (terrain[i] === Terrain.Shallows) { height[i] = Math.min(h, SEA_LEVEL - 5); continue; }
+    if (terrain[i] === Terrain.DeepWater) { height[i] = Math.min(h, SEA_LEVEL - 9); continue; }
+    if (h < SEA_LEVEL) { height[i] = SEA_LEVEL + 1; continue; } // low land (beach) stays above water
     const rise = h - SEA_LEVEL;
     height[i] = terrain[i] === Terrain.Mountain ? SEA_LEVEL + 8 + Math.round(rise * 0.3) : SEA_LEVEL + 1 + Math.round(rise * 0.06);
   }
