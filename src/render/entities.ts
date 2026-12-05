@@ -828,8 +828,8 @@ export class EntityRenderer {
 
   /**
    * Buildings: a framed line while damaged or selected. Units: a slim line over
-   * the ones just hit, fading out a few seconds after the last hit (selected
-   * units show health in their ground ring instead).
+   * selected units (with their ground ring) and over ones just hit, fading out
+   * a few seconds after the last hit.
    */
   private updateBars(camera: THREE.Camera, now: number) {
     const m = new THREE.Matrix4();
@@ -847,15 +847,17 @@ export class EntityRenderer {
         if (frac >= 1 && !selected) { this.bars.full(e.id); continue; }
         if (e.build < 1000 && !selected) continue;
       } else {
-        if (selected) continue; // its ring shows it
-        if (frac >= 1) { this.bars.full(e.id); continue; }
-        const since = now - (e.hitAt ?? -1e9);
-        if (since > 5000) { this.bars.track(e.id, frac, dt); continue; }
-        alpha = since < 4000 ? 1 : 1 - (since - 4000) / 1000;
+        // Selected units show the line all the time, on top of their ground ring.
+        if (!selected) {
+          if (frac >= 1) { this.bars.full(e.id); continue; }
+          const since = now - (e.hitAt ?? -1e9);
+          if (since > 5000) { this.bars.track(e.id, frac, dt); continue; }
+          alpha = since < 4000 ? 1 : 1 - (since - 4000) / 1000;
+        }
       }
       const w = def.building ? Math.min(3.2, def.footprint * 0.8) : def.naval ? 0.95 : 0.62;
       const h = def.building ? 0.13 : 0.055;
-      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.7 : 1.15;
+      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' || def.armor === 'siege' ? 1.7 : def.armor === 'armor' ? 1.35 : 1.15;
       const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
       m.compose(p, q, one);
@@ -1118,7 +1120,7 @@ export class EntityRenderer {
         const k = def.radius > 0.45 ? def.radius / 0.4 : 1;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(k, 1, k));
         const frac = Math.max(0, Math.min(1, e.hp / def.hp));
-        this.rings.push(mat, frac, this.bars.track(e.id, frac, this.barDt), this.colors[e.owner] ?? this.colors[0]);
+        this.rings.push(mat, frac, this.bars.peek(e.id, frac), this.colors[e.owner] ?? this.colors[0]);
         r++;
       }
     }

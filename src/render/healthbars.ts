@@ -25,6 +25,8 @@ class Trail {
     return lag;
   }
   full(id: number) { this.lag.set(id, 1); }
+  /** The trail without advancing it. */
+  peek(id: number, frac: number): number { return Math.max(frac, this.lag.get(id) ?? frac); }
   prune(alive: (id: number) => boolean, keep: number) {
     if (this.lag.size > keep) for (const id of this.lag.keys()) if (!alive(id)) this.lag.delete(id);
   }
@@ -147,7 +149,10 @@ export class HealthLines {
     return dt;
   }
 
-  /** Keep the trail moving for an entity whose health shows elsewhere (its ring). */
+  /** The trail for an entity, as the line last drew it (for its ground ring). */
+  peek(id: number, frac: number): number { return this.trail.peek(id, frac); }
+
+  /** Keep the trail moving for an entity whose line is hidden. */
   track(id: number, frac: number, dt: number): number {
     return this.trail.at(id, frac, dt);
   }
