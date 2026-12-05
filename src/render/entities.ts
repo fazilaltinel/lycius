@@ -12,7 +12,7 @@ import { FogLayer } from './fog';
 import { eraBuildings, eraOf } from './architecture';
 import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
-import { HealthBars } from './healthbars';
+import { HealthLines, HealthRings } from './healthbars';
 
 type G = THREE.BufferGeometry;
 /** Model slot for the motorised scout (not an entity kind). */
@@ -46,6 +46,8 @@ export interface RenderEnt {
   attacking: boolean;
   /** Plane parked at an airbase. */
   landed: boolean;
+  /** When it last lost health (performance.now), for the fading health line. */
+  hitAt?: number;
   /** Rendered aircraft position (for picking, bars, rings). */
   airX?: number; airY?: number; airZ?: number;
   /** Workers (buildings) or task target (units). */
@@ -662,7 +664,7 @@ export class EntityRenderer {
   private chars: CharacterBank;
   /** Each player's current age (drives building architecture). */
   playerAges: number[] = [];
-  private rings: THREE.InstancedMesh;
+  private rings = new HealthRings(CAP);
   private bigRings: THREE.InstancedMesh;
   private lastSnapTime = 0;
   private colors = PLAYER_COLORS.map((_, o) => new THREE.Color(colorOf(o).tint));
@@ -670,7 +672,8 @@ export class EntityRenderer {
   selected = new Set<number>();
   /** Local citizens with nothing to do (updated every frame). */
   idleCitizens: RenderEnt[] = [];
-  private bars = new HealthBars(CAP);
+  private bars = new HealthLines(CAP);
+  private barDt = 0;
 
   /** Called once for every building that appears (to level the ground). */
   onNewBuilding: (kind: number, fx: number, fy: number) => void = () => {};
@@ -774,19 +777,12 @@ export class EntityRenderer {
     // Idle markers: a small amber diamond over citizens with nothing to do.
     // Health bars: camera-facing quads, shown for damaged or selected entities.
     this.group.add(this.bars.mesh);
-    const ringGeo = new THREE.RingGeometry(0.34, 0.42, 24).rotateX(-Math.PI / 2);
-    this.rings = new THREE.InstancedMesh(
-      ringGeo,
-      new THREE.MeshBasicMaterial({ color: FX.select, transparent: true, opacity: 0.95, depthWrite: false }),
-      CAP,
-    );
-    this.rings.frustumCulled = false;
-    this.rings.renderOrder = 2;
-    this.group.add(this.rings);
+    // Selected units: the ground ring is their health (see HealthRings).
+    this.group.add(this.rings.mesh);
     // Building ring: band is ~0.1 tile after scaling by 8.5.
     this.bigRings = new THREE.InstancedMesh(
       new THREE.RingGeometry(0.4, 0.412, 64).rotateX(-Math.PI / 2),
-      this.rings.material,
+      new THREE.MeshBasicMaterial({ color: FX.select, transparent: true, opacity: 0.95, depthWrite: false }),
       64,
     );
     this.bigRings.frustumCulled = false;
@@ -830,27 +826,42 @@ export class EntityRenderer {
     }
   }
 
+  /**
+   * Buildings: a framed line while damaged or selected. Units: a slim line over
+   * the ones just hit, fading out a few seconds after the last hit (selected
+   * units show health in their ground ring instead).
+   */
   private updateBars(camera: THREE.Camera, now: number) {
     const m = new THREE.Matrix4();
     const p = new THREE.Vector3();
     const one = new THREE.Vector3(1, 1, 1);
     const q = camera.quaternion;
-    const dt = this.bars.begin(now);
+    const dt = this.barDt;
     for (const e of this.ents.values()) {
       if (!e.seen) continue;
       const def = ENTITY_DEFS[e.kind];
       const frac = Math.max(0, Math.min(1, e.hp / def.hp));
-      if (frac >= 1 && !this.selected.has(e.id)) { this.bars.full(e.id); continue; }
-      if (def.building && e.build < 1000 && !this.selected.has(e.id)) continue;
-      const w = def.building ? Math.min(3.2, def.footprint * 0.8) : def.naval ? 1.1 : 0.8;
-      const h = def.building ? 0.16 : 0.12;
-      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.75 : 1.2;
+      const selected = this.selected.has(e.id);
+      let alpha = 1;
+      if (def.building) {
+        if (frac >= 1 && !selected) { this.bars.full(e.id); continue; }
+        if (e.build < 1000 && !selected) continue;
+      } else {
+        if (selected) continue; // its ring shows it
+        if (frac >= 1) { this.bars.full(e.id); continue; }
+        const since = now - (e.hitAt ?? -1e9);
+        if (since > 5000) { this.bars.track(e.id, frac, dt); continue; }
+        alpha = since < 4000 ? 1 : 1 - (since - 4000) / 1000;
+      }
+      const w = def.building ? Math.min(3.2, def.footprint * 0.8) : def.naval ? 0.95 : 0.62;
+      const h = def.building ? 0.13 : 0.055;
+      const above = def.building ? 1.6 + def.footprint * 0.25 : def.armor === 'cavalry' ? 1.7 : 1.15;
       const y = def.air && e.airY !== undefined ? e.airY + 0.6 : (def.naval ? WATER_Y + 0.4 : sampleHeight(this.map, e.rx, e.rz)) + above;
       p.set(def.air && e.airX !== undefined ? e.airX : e.rx, y, def.air && e.airZ !== undefined ? e.airZ : e.rz);
       m.compose(p, q, one);
-      // A notch per 100 health on units, per 500 on buildings, never so many they blur.
-      const ticks = Math.min(def.building ? 12 : 10, Math.floor(def.hp / (def.building ? 500 : 100)));
-      this.bars.push(e.id, m, w, h, frac, ticks, e.owner === this.localPlayer, this.colors[e.owner] ?? this.colors[0], dt);
+      const ticks = def.building ? Math.min(12, Math.floor(def.hp / 500)) : 0;
+      const style = def.building ? (e.owner === this.localPlayer ? 1 : 2) : 0;
+      this.bars.push(e.id, m, w, h, style, frac, ticks, alpha, this.colors[e.owner] ?? this.colors[0], dt);
     }
     this.bars.end((id) => this.ents.has(id));
   }
@@ -874,6 +885,7 @@ export class EntityRenderer {
       } else {
         e.px = e.rx; e.pz = e.rz;
         e.x = x; e.z = z;
+        if (buf[o + 5] < e.hp) e.hitAt = now;
         e.hp = buf[o + 5];
         e.owner = buf[o + 2];
         // Models face -z: heading turns -z toward the direction of travel.
@@ -993,6 +1005,8 @@ export class EntityRenderer {
     const zAxis = new THREE.Vector3(0, 0, 1);
     let r = 0;
     let br = 0;
+    this.barDt = this.bars.begin(now);
+    this.rings.begin(now);
     for (const e of this.ents.values()) {
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
@@ -1100,7 +1114,12 @@ export class EntityRenderer {
         const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) : y;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(s, 1, s));
         if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
-        this.rings.setMatrixAt(r++, mat);
+        // Units: the ring is the health ring, sized to the body.
+        const k = def.radius > 0.45 ? def.radius / 0.4 : 1;
+        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(k, 1, k));
+        const frac = Math.max(0, Math.min(1, e.hp / def.hp));
+        this.rings.push(mat, frac, this.bars.track(e.id, frac, this.barDt), this.colors[e.owner] ?? this.colors[0]);
+        r++;
       }
     }
     for (const m of Object.values(this.models)) m.end();
@@ -1108,9 +1127,9 @@ export class EntityRenderer {
     this.chars.end();
     this.updateBars(camera, now);
     this.updateIdle(now);
-    this.rings.count = r;
+    this.rings.end();
+    void r;
     this.bigRings.count = br;
     this.bigRings.instanceMatrix.needsUpdate = true;
-    this.rings.instanceMatrix.needsUpdate = true;
   }
 }

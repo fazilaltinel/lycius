@@ -2,89 +2,118 @@ import * as THREE from 'three';
 import { BRAND, UI } from '../data/palette';
 
 /**
- * Health bars in the Lycius style, drawn by one instanced quad and a small
- * shader: an obsidian plate in a hairline frame (bronze for your own units),
- * a fill in the player's colour with a soft top sheen, tick marks for reading
- * health at a glance, and a limestone trail that shows the health just lost
- * and drains away after a moment.
+ * Health, shown two quiet ways (as in Age of Empires IV or StarCraft II rather
+ * than a box over every head):
+ *
+ * - HealthRings: a selected unit's ground ring is its health. A dark track
+ *   split into quarters, filled clockwise from the top in the player's colour.
+ * - HealthLines: a slim line over a unit that was just hit, fading out a few
+ *   seconds after the fighting stops; buildings get a slightly heavier,
+ *   framed line while damaged or selected.
+ *
+ * Both draw the health just lost as a dimmed limestone trail that drains
+ * away, and turn toward danger red when health runs low.
  */
-const VERT = /* glsl */ `
-  attribute vec4 aBar;     // frac, lag (recent health), ticks, own (1/0)
+
+/** Displayed "recent health" per entity, for the draining trail. */
+class Trail {
+  private lag = new Map<number, number>();
+  at(id: number, frac: number, dt: number): number {
+    let lag = this.lag.get(id) ?? frac;
+    lag = lag < frac ? frac : Math.max(frac, lag - dt * 0.45);
+    this.lag.set(id, lag);
+    return lag;
+  }
+  full(id: number) { this.lag.set(id, 1); }
+  prune(alive: (id: number) => boolean, keep: number) {
+    if (this.lag.size > keep) for (const id of this.lag.keys()) if (!alive(id)) this.lag.delete(id);
+  }
+}
+
+const COMMON_UNIFORMS = () => {
+  const c = (hex: string) => new THREE.Color(hex);
+  return {
+    uPlate: { value: c(BRAND.obsidian) },
+    uBronze: { value: c(BRAND.bronze) },
+    uRim: { value: c('#3a3f38') },
+    uTrail: { value: c(BRAND.limestone) },
+    uDanger: { value: c(UI.danger) },
+    uTime: { value: 0 },
+  };
+};
+
+/** Shared GLSL: the fill colour at health `frac` for tint `tint`. */
+const FILL_GLSL = /* glsl */ `
+  vec3 healthFill(vec3 tint, float frac) {
+    float low = smoothstep(0.4, 0.22, frac);
+    return mix(tint, uDanger, low) * (1.0 + low * 0.18 * sin(uTime * 6.0));
+  }
+`;
+
+// ------------------------------------------------------------------ lines
+
+const LINE_VERT = /* glsl */ `
+  attribute vec4 aBar;     // frac, lag, ticks, alpha
   attribute vec3 aTint;
-  attribute vec2 aSize;    // world width, height
+  attribute vec3 aSize;    // world width, height, style (0 unit, 1 own building, 2 other building)
   varying vec2 vUv;
   varying vec4 vBar;
   varying vec3 vTint;
+  varying float vStyle;
   void main() {
     vUv = uv;
     vBar = aBar;
     vTint = aTint;
-    // Billboard: the instance matrix carries position and camera rotation.
+    vStyle = aSize.z;
     vec4 p = instanceMatrix * vec4(position.x * aSize.x, position.y * aSize.y, 0.0, 1.0);
     gl_Position = projectionMatrix * viewMatrix * modelMatrix * p;
   }
 `;
 
-const FRAG = /* glsl */ `
-  uniform vec3 uPlate;
-  uniform vec3 uBronze;
-  uniform vec3 uRim;
-  uniform vec3 uTrail;
-  uniform vec3 uDanger;
+const LINE_FRAG = /* glsl */ `
+  uniform vec3 uPlate, uBronze, uRim, uTrail, uDanger;
   uniform float uTime;
   varying vec2 vUv;
   varying vec4 vBar;
   varying vec3 vTint;
+  varying float vStyle;
+  ${FILL_GLSL}
   void main() {
     vec2 px = fwidth(vUv);
-    // Distance to the edge, in pixels.
     float ex = min(vUv.x, 1.0 - vUv.x) / px.x;
     float ey = min(vUv.y, 1.0 - vUv.y) / px.y;
-    // Clipped corners.
     if (ex + ey < 1.6) discard;
-    float frac = vBar.x, lag = vBar.y, ticks = vBar.z, own = vBar.w;
-    vec3 rim = mix(uRim, uBronze, own);
-    if (ex < 1.0 || ey < 1.0) { gl_FragColor = linearToOutputTexel(vec4(rim, 0.95)); return; }
-    // One pixel of plate between frame and fill.
-    if (ex < 2.0 || ey < 2.0) { gl_FragColor = linearToOutputTexel(vec4(uPlate, 0.92)); return; }
-    // Fill area, 0..1 inside the inset.
-    float x = (vUv.x - 2.0 * px.x) / (1.0 - 4.0 * px.x);
-    float y = (vUv.y - 2.0 * px.y) / (1.0 - 4.0 * px.y);
-    vec3 col;
-    float a = 0.92;
-    if (x <= frac) {
-      // Low health leans toward danger and breathes gently.
-      float low = smoothstep(0.4, 0.22, frac);
-      vec3 base = mix(vTint, uDanger, low) * (1.0 + low * 0.18 * sin(uTime * 6.0));
-      // Sheen on the upper third, a darker foot.
-      col = base * (0.78 + 0.42 * smoothstep(0.35, 0.95, y));
-      col = mix(col, vec3(1.0), 0.18 * smoothstep(0.62, 0.9, y));
-      a = 1.0;
-    } else if (x <= lag) {
-      // Recent damage: limestone, dimmed so it reads as lost, not as health.
-      col = mix(uTrail, uPlate, 0.35);
-      a = 0.9;
-    } else {
-      col = uPlate * (0.9 + 0.25 * y);
+    float frac = vBar.x, lag = vBar.y, ticks = vBar.z, alpha = vBar.w;
+    float inset = 0.0;
+    if (vStyle > 0.5) {
+      // Buildings: a hairline frame (bronze for your own) and a pixel of plate.
+      vec3 rim = vStyle < 1.5 ? uBronze : uRim;
+      if (ex < 1.0 || ey < 1.0) { gl_FragColor = linearToOutputTexel(vec4(rim, 0.95 * alpha)); return; }
+      if (ex < 2.0 || ey < 2.0) { gl_FragColor = linearToOutputTexel(vec4(uPlate, 0.92 * alpha)); return; }
+      inset = 2.0;
     }
-    // Tick marks across the bar (every chunk of health), drawn as 1 px notches.
+    float x = (vUv.x - inset * px.x) / (1.0 - 2.0 * inset * px.x);
+    vec3 col;
+    float a;
+    if (x <= frac) { col = healthFill(vTint, frac) * (0.85 + 0.3 * vUv.y); a = 1.0; }
+    else if (x <= lag) { col = mix(uTrail, uPlate, 0.35); a = 0.9; }
+    else { col = uPlate; a = vStyle > 0.5 ? 0.92 : 0.6; }
     if (ticks > 1.0) {
       float t = x * ticks;
-      float d = abs(t - floor(t + 0.5)) / (ticks * px.x / (1.0 - 4.0 * px.x));
+      float d = abs(t - floor(t + 0.5)) / (ticks * px.x / (1.0 - 2.0 * inset * px.x));
       if (d < 0.5 && t > 0.5 && t < ticks - 0.5) col *= 0.55;
     }
-    gl_FragColor = linearToOutputTexel(vec4(col, a));
+    gl_FragColor = linearToOutputTexel(vec4(col, a * alpha));
   }
 `;
 
-export class HealthBars {
+export class HealthLines {
   readonly mesh: THREE.InstancedMesh;
   private bar: THREE.InstancedBufferAttribute;
   private tint: THREE.InstancedBufferAttribute;
   private size: THREE.InstancedBufferAttribute;
   private material: THREE.ShaderMaterial;
-  /** Displayed "recent health" per entity, for the draining trail. */
-  private lag = new Map<number, number>();
+  private trail = new Trail();
   private n = 0;
   private lastTime = 0;
 
@@ -92,26 +121,14 @@ export class HealthBars {
     const geo = new THREE.PlaneGeometry(1, 1);
     this.bar = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4);
     this.tint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
-    this.size = new THREE.InstancedBufferAttribute(new Float32Array(cap * 2), 2);
+    this.size = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
     for (const a of [this.bar, this.tint, this.size]) a.setUsage(THREE.DynamicDrawUsage);
     geo.setAttribute('aBar', this.bar);
     geo.setAttribute('aTint', this.tint);
     geo.setAttribute('aSize', this.size);
-    const c = (hex: string) => new THREE.Color(hex);
     this.material = new THREE.ShaderMaterial({
-      vertexShader: VERT,
-      fragmentShader: FRAG,
-      uniforms: {
-        uPlate: { value: c(BRAND.obsidian) },
-        uBronze: { value: c(BRAND.bronze) },
-        uRim: { value: c('#3a3f38') },
-        uTrail: { value: c(BRAND.limestone) },
-        uDanger: { value: c(UI.danger) },
-        uTime: { value: 0 },
-      },
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
+      vertexShader: LINE_VERT, fragmentShader: LINE_FRAG, uniforms: COMMON_UNIFORMS(),
+      transparent: true, depthTest: false, depthWrite: false,
     });
     this.mesh = new THREE.InstancedMesh(geo, this.material, cap);
     this.mesh.frustumCulled = false;
@@ -120,10 +137,7 @@ export class HealthBars {
     this.mesh.userData.noFog = true;
   }
 
-  /** An entity at full health shows no bar; remember it as full so its first hit leaves a trail. */
-  full(id: number) {
-    this.lag.set(id, 1);
-  }
+  full(id: number) { this.trail.full(id); }
 
   begin(now: number) {
     this.n = 0;
@@ -133,26 +147,120 @@ export class HealthBars {
     return dt;
   }
 
-  /**
-   * One bar. `matrix` places and orients it (camera-facing); `ticks` is how many
-   * notches to draw (0 for none).
-   */
-  push(id: number, matrix: THREE.Matrix4, w: number, h: number, frac: number, ticks: number, own: boolean, tint: THREE.Color, dt: number) {
-    // The trail holds for a beat, then drains toward the current health.
-    let lag = this.lag.get(id) ?? frac;
-    lag = lag < frac ? frac : Math.max(frac, lag - dt * 0.45);
-    this.lag.set(id, lag);
+  /** Keep the trail moving for an entity whose health shows elsewhere (its ring). */
+  track(id: number, frac: number, dt: number): number {
+    return this.trail.at(id, frac, dt);
+  }
+
+  push(id: number, matrix: THREE.Matrix4, w: number, h: number, style: 0 | 1 | 2, frac: number, ticks: number, alpha: number, tint: THREE.Color, dt: number) {
+    const lag = this.trail.at(id, frac, dt);
     const i = this.n++;
     this.mesh.setMatrixAt(i, matrix);
-    this.bar.setXYZW(i, frac, lag, ticks, own ? 1 : 0);
+    this.bar.setXYZW(i, frac, lag, ticks, alpha);
     this.tint.setXYZ(i, tint.r, tint.g, tint.b);
-    this.size.setXY(i, w, h);
+    this.size.setXYZ(i, w, h, style);
   }
 
   end(alive: (id: number) => boolean) {
     this.mesh.count = this.n;
     this.mesh.instanceMatrix.needsUpdate = true;
     this.bar.needsUpdate = this.tint.needsUpdate = this.size.needsUpdate = true;
-    if (this.lag.size > this.n * 2 + 64) for (const id of this.lag.keys()) if (!alive(id)) this.lag.delete(id);
+    this.trail.prune(alive, this.n * 4 + 256);
+  }
+}
+
+// ------------------------------------------------------------------ rings
+
+const RING_VERT = /* glsl */ `
+  attribute vec3 aRing;    // frac, lag, unused
+  attribute vec3 aTint;
+  varying vec2 vP;
+  varying vec3 vRing;
+  varying vec3 vTint;
+  void main() {
+    vP = position.xz;
+    vRing = aRing;
+    vTint = aTint;
+    gl_Position = projectionMatrix * viewMatrix * modelMatrix * instanceMatrix * vec4(position, 1.0);
+  }
+`;
+
+const RING_FRAG = /* glsl */ `
+  uniform vec3 uPlate, uBronze, uRim, uTrail, uDanger;
+  uniform float uTime, uInner, uOuter;
+  varying vec2 vP;
+  varying vec3 vRing;
+  varying vec3 vTint;
+  ${FILL_GLSL}
+  void main() {
+    float r = length(vP);
+    float fr = fwidth(r);
+    // Soft radial edges, and a dark hairline on both sides for contrast on any ground.
+    float edge = smoothstep(uInner, uInner + fr, r) * (1.0 - smoothstep(uOuter - fr, uOuter, r));
+    if (edge <= 0.0) discard;
+    float line = 1.0 - smoothstep(uInner + fr, uInner + 2.0 * fr, r) * (1.0 - smoothstep(uOuter - 2.0 * fr, uOuter - fr, r));
+    // Clockwise from the top of the screen (-z).
+    float t = fract(atan(vP.x, -vP.y) / 6.2831853);
+    float ft = fwidth(t);
+    if (ft > 0.25) ft = fwidth(fract(t + 0.5)); // across the seam
+    float frac = vRing.x, lag = vRing.y;
+    vec3 col;
+    float a;
+    // Lifted a little so the ring reads on grass of any shade.
+    if (t <= frac) { col = mix(healthFill(vTint, frac), vec3(1.0), 0.22); a = 1.0; }
+    else if (t <= lag) { col = mix(uTrail, uPlate, 0.25); a = 0.95; }
+    else { col = uPlate; a = 0.62; }
+    // Quarter notches: a gap of about a pixel and a half.
+    float q = abs(t * 4.0 - floor(t * 4.0 + 0.5)) / (4.0 * ft);
+    if (q < 0.75) discard;
+    col = mix(col, uPlate, line * 0.75);
+    a = max(a, line * 0.7);
+    gl_FragColor = linearToOutputTexel(vec4(col, a * edge));
+  }
+`;
+
+export class HealthRings {
+  readonly mesh: THREE.InstancedMesh;
+  private ring: THREE.InstancedBufferAttribute;
+  private tint: THREE.InstancedBufferAttribute;
+  private material: THREE.ShaderMaterial;
+  private n = 0;
+
+  constructor(cap: number, inner = 0.32, outer = 0.45) {
+    const geo = new THREE.RingGeometry(inner, outer, 48).rotateX(-Math.PI / 2);
+    this.ring = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    this.tint = new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3);
+    for (const a of [this.ring, this.tint]) a.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('aRing', this.ring);
+    geo.setAttribute('aTint', this.tint);
+    this.material = new THREE.ShaderMaterial({
+      vertexShader: RING_VERT, fragmentShader: RING_FRAG,
+      uniforms: { ...COMMON_UNIFORMS(), uInner: { value: inner }, uOuter: { value: outer } },
+      transparent: true, depthWrite: false,
+      polygonOffset: true, polygonOffsetFactor: -2,
+    });
+    this.mesh = new THREE.InstancedMesh(geo, this.material, cap);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+    this.mesh.renderOrder = 2;
+    this.mesh.userData.noFog = true;
+  }
+
+  begin(now: number) {
+    this.n = 0;
+    this.material.uniforms.uTime.value = now / 1000;
+  }
+
+  push(matrix: THREE.Matrix4, frac: number, lag: number, tint: THREE.Color) {
+    const i = this.n++;
+    this.mesh.setMatrixAt(i, matrix);
+    this.ring.setXYZ(i, frac, lag, 0);
+    this.tint.setXYZ(i, tint.r, tint.g, tint.b);
+  }
+
+  end() {
+    this.mesh.count = this.n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    this.ring.needsUpdate = this.tint.needsUpdate = true;
   }
 }
