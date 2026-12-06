@@ -150,7 +150,7 @@ These are the targets and the latest measurements:
   - Everything else in the game stays static.
 - **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
-  - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at `lycius.fazilaltinel.workers.dev`.
+  - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at **https://lycius.io** (also `www.lycius.io` and `lycius.fazilaltinel.workers.dev`).
   - The custom domain will be lycius.io.
   - Commits use the GitHub no-reply email.
 
