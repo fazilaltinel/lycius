@@ -118,6 +118,7 @@ Lycius should look like a crafted strategy game, not a generic web app.
 
 **Don't:**
 - Purple-to-blue gradients, neon glow, glassmorphism or blurred panels.
+- Coloured stripes down the side of cards, notices or panels.
 - Big rounded "cards", emoji, or stock icon fonts.
 - Animations that bounce or loop for show.
 
