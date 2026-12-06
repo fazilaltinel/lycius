@@ -20,13 +20,13 @@ export interface PauseHandlers {
   save: () => void;
 }
 
-/** In-game menu (F10). The game is paused while it is open. */
+/** In-game menu (F10). In solo play the game pauses while it is open; online it keeps running, and there is no speed or saving. */
 export class PauseMenu {
   private root: HTMLElement;
   open = false;
   private speed = 1;
 
-  constructor(parent: HTMLElement, private h: PauseHandlers) {
+  constructor(parent: HTMLElement, private online: boolean, private h: PauseHandlers) {
     this.root = el('div', 'overlay');
     this.root.addEventListener('mousedown', (e) => { if (e.target === this.root) this.close(); });
     parent.appendChild(this.root);
@@ -41,7 +41,7 @@ export class PauseMenu {
     this.open = true;
     this.root.innerHTML = '';
     const card = el('div', 'dialog');
-    card.appendChild(el('h2', 'dialog-title', 'Paused'));
+    card.appendChild(el('h2', 'dialog-title', this.online ? 'Game menu' : 'Paused'));
     const btn = (label: string, cls: string, fn: () => void) => {
       const b = el('button', `btn ${cls}`, `<span>${label}</span>`);
       b.addEventListener('click', fn);
@@ -49,7 +49,9 @@ export class PauseMenu {
       return b;
     };
     btn('Resume', 'primary wide', () => this.close());
+    if (this.online) card.appendChild(el('p', 'dialog-text', 'This is an online game: it keeps running while this menu is open.'));
     const speedRow = el('div', 'dialog-row');
+    if (this.online) speedRow.style.display = 'none';
     speedRow.appendChild(el('span', 'label', 'Game speed'));
     const seg = el('div', 'seg');
     for (const m of [0.5, 1, 1.5, 2]) {
@@ -78,6 +80,7 @@ export class PauseMenu {
       this.h.save();
       saveBtn.querySelector('span')!.textContent = 'Saved';
     });
+    if (this.online) saveBtn.style.display = 'none';
     btn('Settings', 'ghost wide', () => this.h.settings());
     btn('Quit to main menu', 'ghost wide', () => this.h.quit());
     this.root.appendChild(card);
@@ -106,6 +109,8 @@ export function showEndScreen(
   onMenu: () => void,
   onWatch: (() => void) | null,
   winnerName?: string,
+  /** This machine's player number (not 0 in online games). */
+  local = 0,
 ): HTMLElement {
   document.querySelectorAll('.overlay.end').forEach((o) => o.remove());
   const root = el('div', 'overlay show end');
@@ -127,7 +132,7 @@ export function showEndScreen(
   const body = el('tbody');
   players.forEach((p, i) => {
     const ps = setup.players[i];
-    const name = i === 0 ? 'You' : `Computer ${i}`;
+    const name = i === local ? 'You' : setup.players[i].name ?? `Computer ${i}`;
     const nation = nationOf(ps.nation).name;
     const tr = el('tr', p.defeated ? 'out' : '');
     tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].tint}"></span><span class="flag-sm">${flagSvg(ps.nation)}</span>${name}<span class="muted"> · ${nation}</span></td>` +

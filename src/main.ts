@@ -36,7 +36,8 @@ import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
 import { CITY_NAMES } from './data/cities';
 import { mapStyle, RANDOM_MAP } from './data/maps';
-import type { Formation } from './sim/commands';
+import type { Command, Formation } from './sim/commands';
+import { NetClient } from './net/client';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -66,7 +67,10 @@ function menuLoadBar() {
   update();
 }
 
-const LOCAL = 0;
+/** This machine's player number: 0 in solo play, the server's slot number in multiplayer. */
+let LOCAL = 0;
+/** Multiplayer connection, while playing online. */
+let online: NetClient | null = null;
 
 // Dev shortcut: URL parameters (?seed=…, ?army=…) skip the menu and start a game directly.
 const params = new URLSearchParams(location.search);
@@ -91,7 +95,15 @@ let setup: GameSetup = {
 };
 
 let worker: Worker | null = null;
-const send = (m: ToWorker) => worker?.postMessage(m);
+const send = (m: ToWorker) => {
+  if (online) {
+    // Online, orders go to the server, which hands them to every player in the same turn.
+    if (m.t === 'cmd') { online.send({ t: 'cmd', cmd: m.cmd as unknown as Record<string, unknown> }); return; }
+    // There is no pausing, speeding up or saving in an online game.
+    if (m.t === 'speed' || m.t === 'pause' || m.t === 'save') return;
+  }
+  worker?.postMessage(m);
+};
 
 const canvas = document.getElementById('game') as HTMLCanvasElement;
 const uiRoot = document.getElementById('ui')!;
@@ -152,6 +164,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   }
   if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
   if (m.t === 'saved') { void storeSave(m.data); return; }
+  if (m.t === 'hash') { online?.send({ t: 'hash', tick: m.tick, hash: m.hash }); return; }
   if (m.t === 'ready') {
     if (assetsReady) { loadingEl?.remove(); loadingEl = null; start(m); }
     else {
@@ -296,9 +309,9 @@ function handleEvent(ev: SimEvent) {
         sound.play('defeat');
         // Out of the game: the whole map opens up so you can watch the rest.
         spectate();
-        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {});
+        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {}, undefined, LOCAL);
       } else if (ev.owner !== LOCAL) {
-        hud!.feed(`Computer ${ev.owner} has been defeated`, 'info');
+        hud!.feed(`${setup.players[ev.owner]?.name ?? `Computer ${ev.owner}`} has been defeated`, 'info');
       }
       break;
     }
@@ -308,10 +321,10 @@ function handleEvent(ev: SimEvent) {
       const won = ev.team === setup.players[LOCAL].team;
       const result = won ? (ev.reason === 'score' ? 'score-win' : 'win') : (ev.reason === 'score' ? 'score-loss' : 'loss');
       // Final summary for everyone, even a player knocked out earlier.
-      const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : `Computer ${i}`));
+      const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : setup.players[i].name ?? `Computer ${i}`));
       sound.play(won ? 'victory' : 'defeat');
       spectate();
-      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '));
+      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL);
       break;
     }
     case 'launch': {
@@ -347,7 +360,7 @@ function handleEvent(ev: SimEvent) {
     case 'armageddon':
       if (!gameOver) {
         gameOver = true;
-        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null);
+        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL);
       }
       break;
     case 'attrition':
@@ -374,9 +387,9 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   hud.onCommand = (id) => runCommand(id, shiftDown);
   hud.onIdle = () => selectNextIdle();
   hud.onCancelTrain = (building, index) => send({ t: 'cmd', cmd: { type: 'cancelTrain', building, index } });
-  pauseMenu = new PauseMenu(uiRoot, {
+  pauseMenu = new PauseMenu(uiRoot, !!online, {
     resume: () => {},
-    speed: (mult) => { send({ t: 'speed', mult }); if (scene) scene.camera.paused = mult === 0; },
+    speed: (mult) => { if (online) return; send({ t: 'speed', mult }); if (scene) scene.camera.paused = mult === 0; },
     surrender: () => send({ t: 'cmd', cmd: { type: 'surrender' } }),
     quit: () => quitToMenu(),
     settings: () => openSettings(uiRoot),
@@ -1129,11 +1142,52 @@ function spectate() {
 }
 
 function quitToMenu() {
+  online?.close();
+  online = null;
   location.href = location.pathname;
 }
 
-function startGame(s: GameSetup) {
+/** Online: listen to the server for turns, players leaving and desyncs. */
+function goOnline(client: NetClient) {
+  online = client;
+  client.on((m) => {
+    switch (m.t) {
+      case 'turn':
+        worker?.postMessage({ t: 'turn', tick: m.tick, cmds: m.cmds as unknown as [number, Command][] } satisfies ToWorker);
+        break;
+      case 'left':
+        hud?.feed(`${m.name} has left the game`, 'warn');
+        break;
+      case 'desync':
+        hud?.feed('The game has gone out of step between players. Results from here on may differ.', 'danger');
+        break;
+      case 'chat':
+        hud?.feed(`${m.from}: ${m.text}`, 'info');
+        break;
+    }
+  });
+  client.onClose((why) => {
+    if (gameOver) return;
+    gameOver = true;
+    showNotice(`${why} The game cannot continue.`, 'Back to the main menu', quitToMenu);
+  });
+}
+
+/** A blocking message with one button (connection lost and the like). */
+function showNotice(text: string, button: string, onClick: () => void) {
+  const root = document.createElement('div');
+  root.className = 'overlay show';
+  root.innerHTML = `<div class="dialog"><h2 class="dialog-title">Disconnected</h2><p class="dialog-text"></p><div class="dialog-actions"><button class="btn primary"><span></span></button></div></div>`;
+  root.querySelector('.dialog-text')!.textContent = text;
+  root.querySelector('button span')!.textContent = button;
+  root.querySelector('button')!.addEventListener('click', onClick);
+  uiRoot.appendChild(root);
+}
+
+function startGame(s: GameSetup, net?: { client: NetClient; you: number }) {
   setup = s;
+  LOCAL = net?.you ?? 0;
+  if (net) goOnline(net.client);
   sound.setMusic('game');
   backdrop?.dispose();
   backdrop = null;
@@ -1141,7 +1195,7 @@ function startGame(s: GameSetup) {
   mainMenu = null;
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
-  send({ t: 'init', setup, localPlayer: LOCAL });
+  send({ t: 'init', setup, localPlayer: LOCAL, online: !!net });
 }
 
 for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.unlock(), { capture: true });
@@ -1157,7 +1211,7 @@ if (devStart) {
   backdrop = new Backdrop(assetsLoading);
   menuLoadBar();
   sound.setMusic('menu');
-  mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves);
+  mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves, (s, net) => startGame(s, net));
 }
 
 // Dev-only handle for debugging in the browser console.

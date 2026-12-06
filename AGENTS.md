@@ -83,7 +83,7 @@ The target is 60 fps with 4 players and about 1,000 units, plus a fast first loa
 
 ## Git and pull requests
 
-- **Branches:** work on a branch named for the feature (`feature-name`, or `milestone-N-name` for milestones). Never commit directly to `main`.
+- **Branches:** work on a branch named for the feature, for example `online-multiplayer`. Keep plan numbers and internal names out of branch names, commit messages and files. Never commit directly to `main`.
 - **Maintainer approval:** the maintainer reviews and merges into `main`. Don't merge, push to `main`, deploy, publish or create releases unless the maintainer asks you to.
 - **Commit messages:** plain, descriptive and in the present tense. Say what changed and why.
 - **Never commit:** secrets, API keys, `.env` files, personal email addresses or machine-specific paths.

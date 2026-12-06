@@ -260,7 +260,7 @@ html, body {
   font-variant-numeric: tabular-nums; text-align: right; line-height: 1.5;
 }
 
-/* ---------- economy (milestone 3) ---------- */
+/* ---------- economy ---------- */
 .res .rate { color: var(--good); }
 .res.capped .rate { color: var(--warn); }
 .sel-row { display: flex; align-items: center; gap: 12px; }
@@ -555,3 +555,25 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 }
 .map-preview.busy canvas { opacity: 0.55; }
 .map-preview-note { font-family: var(--font-ui); font-size: 11px; letter-spacing: 0.02em; color: var(--text-2); line-height: 1.5; }
+
+/* Text inside dialogs (notices, online menu). */
+.dialog-text { margin: 0 0 14px; color: var(--text-1); font-size: var(--fs-sm); line-height: 1.5; max-width: 360px; }
+.set-row .set-text { grid-column: 2 / 4; font-size: 12px; }
+
+/* Multiplayer lobby */
+.mp-help { margin: 0; color: var(--text-2); font-size: var(--fs-sm); }
+.mp-join { display: flex; gap: 8px; align-items: center; }
+.mp-code { width: 120px; font-family: var(--font-ui); font-size: var(--fs-lg); letter-spacing: 0.25em; text-transform: uppercase; text-align: center; }
+.mp-error { color: var(--danger); font-size: var(--fs-sm); }
+.mp-ready { color: var(--good); font-family: var(--font-ui); font-weight: 600; }
+.mp-room-code {
+  appearance: none; display: flex; flex-direction: column; align-items: center; gap: 1px; margin-left: auto; margin-right: 12px;
+  padding: 4px 14px; background: var(--raised); border: var(--hair); border-radius: var(--radius); cursor: pointer; color: var(--text-2);
+  font-family: var(--font-ui); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase;
+}
+.mp-room-code b { color: var(--accent); font-size: var(--fs-lg); letter-spacing: 0.2em; font-weight: 700; }
+.mp-room-code:hover { border-color: var(--line-strong); }
+.slot.mine .slot-name { color: var(--text); }
+.slot-name em { font-style: normal; font-family: var(--font-ui); font-size: 10px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--accent); margin-left: 6px; }
+.settings.readonly .seg-btn:not(.on) { opacity: 0.45; }
+.settings.readonly select:disabled, .slot select:disabled { opacity: 0.8; cursor: default; }

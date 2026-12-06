@@ -30,3 +30,38 @@ export class LocalCommandQueue implements CommandQueue {
     return now;
   }
 }
+
+/**
+ * Multiplayer (lockstep): the server sends every player the same numbered turns.
+ * A tick can only run once its turn has arrived; until then `take` returns null
+ * and the game waits. Every machine applies the same commands in the same order.
+ */
+export class LockstepQueue implements CommandQueue {
+  private turns = new Map<number, StampedCommand[]>();
+  /** Highest tick received. */
+  latest = 0;
+
+  constructor(private players: number) {}
+
+  /** Local commands go to the server, not here. */
+  submit(): void {}
+
+  /** A turn from the server. Commands from unknown players or without a type are dropped (the same way on every machine). */
+  receive(tick: number, cmds: [number, Command][]) {
+    const list: StampedCommand[] = [];
+    for (const [player, cmd] of cmds) {
+      if (!Number.isInteger(player) || player < 0 || player >= this.players) continue;
+      if (!cmd || typeof cmd !== 'object' || typeof (cmd as { type?: unknown }).type !== 'string') continue;
+      list.push({ tick, player, cmd });
+    }
+    this.turns.set(tick, list);
+    if (tick > this.latest) this.latest = tick;
+  }
+
+  take(tick: number): StampedCommand[] | null {
+    const t = this.turns.get(tick);
+    if (!t) return null;
+    this.turns.delete(tick);
+    return t;
+  }
+}

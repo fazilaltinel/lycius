@@ -29,6 +29,8 @@ export const FLOW_GROUP_MIN = 8;
 const VIS_EVERY = 3;
 
 export interface PlayerSetup {
+  /** Multiplayer: the player's name (display only). */
+  name?: string;
   nation: string;
   color: number;
   team: number;
@@ -651,8 +653,8 @@ export class World {
     if (this.winnerTeam !== -1) return;
     const ai = this.aiPending;
     this.aiPending = [];
-    for (const c of cmds) this.apply(c);
-    for (const c of ai) this.apply(c);
+    for (const c of cmds) this.safeApply(c);
+    for (const c of ai) this.safeApply(c);
     this.paceSystem();
     this.taskSystem();
     this.transportSystem();
@@ -672,6 +674,19 @@ export class World {
     if (this.tick % 20 === 0) this.checkElimination();
     if (this.setup.timeLimit && this.tick === this.setup.timeLimit * 60 * TICK_HZ && this.winnerTeam === -1) this.endOnScore();
     for (const b of this.brains) b.tick(this.tick, (cmd) => this.aiPending.push({ tick: this.tick + 1, player: b.player, cmd }));
+  }
+
+  /**
+   * Apply a command, ignoring one that is malformed. In multiplayer, commands
+   * come from other machines; a bad one fails the same way everywhere, so
+   * skipping it keeps every game identical instead of crashing them all.
+   */
+  private safeApply(c: StampedCommand): void {
+    try {
+      this.apply(c);
+    } catch {
+      // Malformed command: ignored on every machine alike.
+    }
   }
 
   private apply(c: StampedCommand): void {

@@ -12,7 +12,16 @@ export interface Settings {
   /** Lower the resolution a little when the frame rate drops, and raise it back when it recovers. */
   autoResolution: boolean;
   showFps: boolean;
+  /** Multiplayer server address (WebSocket). */
+  server: string;
+  /** Name shown to other players in multiplayer. */
+  playerName: string;
 }
+
+/** The official server; a game run locally talks to a server run locally. */
+export const OFFICIAL_SERVER = 'wss://play.lycius.io/ws';
+const defaultServer = () =>
+  typeof location !== 'undefined' && (location.hostname === 'localhost' || location.hostname === '127.0.0.1') ? 'ws://localhost:8787/ws' : OFFICIAL_SERVER;
 
 const KEY = 'lycius.settings.v1';
 
@@ -26,6 +35,8 @@ export const DEFAULT_SETTINGS: Settings = {
   resolution: 1,
   autoResolution: true,
   showFps: false,
+  server: defaultServer(),
+  playerName: '',
 };
 
 type Listener = (s: Settings) => void;
@@ -123,6 +134,18 @@ export function openSettings(parent: HTMLElement, onClose?: () => void) {
   slider('Resolution', 'resolution', 0.5, 1, 0.05, pct);
   toggle('Adapt resolution to keep the game smooth', 'autoResolution');
   toggle('Show FPS', 'showFps');
+  section('Multiplayer');
+  {
+    const row = el('label', 'set-row');
+    const input = el('input', 'input set-text') as HTMLInputElement;
+    input.value = settings.get().server;
+    input.spellcheck = false;
+    input.placeholder = OFFICIAL_SERVER;
+    input.addEventListener('change', () => settings.set({ server: input.value.trim() || DEFAULT_SETTINGS.server }));
+    row.title = 'The multiplayer server to use. Leave it as it is for the official server, or enter the address of one you or a friend runs.';
+    row.append(el('span', 'set-name', 'Server'), input, el('span'));
+    card.appendChild(row);
+  }
 
   const actions = el('div', 'dialog-actions');
   const reset = el('button', 'btn ghost', '<span>Defaults</span>');

@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { LocalCommandQueue } from './net/commandQueue';
+import { CommandQueue, LocalCommandQueue, LockstepQueue } from './net/commandQueue';
 import { ENTITY_DEFS, EntityKind } from './data/entities';
 import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
 import { GameSetup, SimEvent, TICK_HZ, World } from './sim/world';
@@ -9,7 +9,11 @@ declare const self: DedicatedWorkerGlobalScope;
 
 let world: World | null = null;
 let localPlayer = 0;
-const queue = new LocalCommandQueue();
+let queue: CommandQueue = new LocalCommandQueue();
+/** Multiplayer: steps follow the server's turns, not the clock. */
+let online = false;
+/** Ticks between state hashes sent to the server (one a second). */
+const HASH_EVERY = TICK_HZ;
 let speed = 1;
 let paused = false;
 let timer: ReturnType<typeof setInterval> | null = null;
@@ -118,7 +122,28 @@ function snapshot() {
 
 let stepMs = 0;
 
+/** Multiplayer: run every tick whose turn has arrived (quickly when catching up), and report hashes. */
+function onlineLoop() {
+  const q = queue as LockstepQueue;
+  const behind = q.latest - world!.tick;
+  const max = behind > 10 ? 40 : 3;
+  let steps = 0;
+  while (steps < max) {
+    const cmds = q.take(world!.tick + 1);
+    if (!cmds) break;
+    const t0 = performance.now();
+    world!.step(cmds);
+    stepMs = stepMs * 0.9 + (performance.now() - t0) * 0.1;
+    for (const ev of world!.events) pendingEvents.push(ev);
+    world!.events = [];
+    if (world!.tick % HASH_EVERY === 0) post({ t: 'hash', tick: world!.tick, hash: world!.hash() });
+    steps++;
+  }
+  if (steps > 0) snapshot();
+}
+
 function loop() {
+  if (online) { onlineLoop(); return; }
   const now = performance.now();
   acc += (now - last) * speed;
   last = now;
@@ -176,6 +201,8 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     }
     case 'init': {
       world = new World(msg.setup);
+      online = !!msg.online;
+      queue = online ? new LockstepQueue(msg.setup.players.length) : new LocalCommandQueue();
       setupUsed = msg.setup;
       log = [];
       territoryVersion = -1;
@@ -189,7 +216,10 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     }
     case 'cmd':
-      if (world) queue.submit(localPlayer, msg.cmd, world.tick);
+      if (world && !online) queue.submit(localPlayer, msg.cmd, world.tick);
+      break;
+    case 'turn':
+      if (online) (queue as LockstepQueue).receive(msg.tick, msg.cmds);
       break;
     case 'speed':
       speed = msg.mult;

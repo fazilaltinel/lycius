@@ -22,7 +22,9 @@ export interface QueueSnap {
 }
 
 export type ToWorker =
-  | { t: 'init'; setup: GameSetup; localPlayer: number }
+  | { t: 'init'; setup: GameSetup; localPlayer: number; online?: boolean }
+  /** Multiplayer: a lockstep turn from the server. */
+  | { t: 'turn'; tick: number; cmds: [number, Command][] }
   | { t: 'cmd'; cmd: Command }
   | { t: 'speed'; mult: number }
   | { t: 'pause'; paused: boolean }
@@ -52,6 +54,8 @@ export interface PlayerSnap {
 }
 
 export type FromWorker =
+  /** Multiplayer: the state hash at a tick, for the server's desync check. */
+  | { t: 'hash'; tick: number; hash: number }
   | { t: 'ready'; map: MapData; players: GameSetup['players'] }
   | { t: 'saved'; data: SaveData }
   | { t: 'loading'; done: number; total: number }

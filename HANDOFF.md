@@ -82,7 +82,8 @@ src/render/   Three.js: scene.ts (GameScene), terrain, entities (instanced model
               fog, borders, roads, animals, health bars, camera, climate looks, backdrop.ts (menu film)
 src/ui/       hud.ts, menu.ts (home and skirmish lobby), mappreview(.worker).ts, minimap, icons (SVG), theme.css
 src/audio/    sound.ts (Web Audio sound effects, menu music track)
-src/net/      commandQueue (local now, lockstep later), saves (IndexedDB)
+src/net/      commandQueue (local and lockstep queues), client.ts (WebSocket to the multiplayer server),
+              protocol.ts (copy of the server's messages), saves (IndexedDB)
 tests/        Vitest: determinism, economy, combat, AI duels, navy, air, endgame and missiles, formations...
 scripts/      asset pipelines (Kenney, Quaternius, model compression), brand generator, AI match tools
 public/       models (compressed GLB), audio, brand files, sw.js (service worker), manifest
@@ -132,10 +133,10 @@ These are the targets and the latest measurements:
 
 ## Where things stand
 
-- **Branches:** one per milestone (`milestone-N-name`) or feature, committed at the end of the work. **Only the maintainer merges into `main`.**
-- **`main`** contains milestones 1–11, merged on 2026-12-06:
-  - 1–10: foundation, units, economy, combat, ages, AI, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
-  - 11 (polish, from `milestone-11-polish`):
+- **Branches:** one per feature, named for it (for example `online-multiplayer`), committed at the end of the work. Plan numbers and internal names stay out of branch names, commit messages and files. **Only the maintainer merges into `main`.**
+- **`main`** contains:
+  - The core game: units and movement, economy and borders, combat and capture, ages and research, the computer opponent, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
+  - Polish:
     - 17 map styles with RoN-like resources, colonizing, and AI growth and colonizing by sea.
     - Formations.
     - Performance and loading work, and a 4-player, 1,000-unit stress mode.
@@ -143,11 +144,17 @@ These are the targets and the latest measurements:
     - Menu music, the cinematic menu film, and the map preview.
     - Air-strike fixes, missiles and air defence as in RoN, the nuclear rule.
     - AI metal economy (more mines).
-- **Next milestone, 12:** online multiplayer, with a lockstep command relay.
-  - The server goes in its **own repository**, also AGPL. The official server runs on the maintainer's VPS, and anyone can run their own.
-  - The game needs a "server address" setting, pointing to the official server by default.
-  - The client and server need a protocol-version handshake, so mismatched versions can't play together.
-  - Everything else in the game stays static.
+- **Online multiplayer (in progress on `online-multiplayer`):**
+  - **The server** is in its own repository, [fazilaltinel/lycius-server](https://github.com/fazilaltinel/lycius-server), also AGPL. It's a thin lockstep relay: rooms by 5-letter code, the host's settings and computer players, ready and start, 10 turns a second with the same commands for everyone, hash comparison for desyncs, and surrender for players who leave. Its `src/protocol.ts` documents every message.
+  - **The game side:**
+    - The Multiplayer screen (`src/ui/mplobby.ts`): connect, create or join by code, then the room.
+    - The server address and player name are in Settings, defaulting to `wss://play.lycius.io/ws` (or `ws://localhost:8787/ws` when running locally).
+    - `NetClient` (`src/net/client.ts`) holds the connection.
+    - The worker's `LockstepQueue` steps only on turns from the server and reports a hash every second.
+    - `World.safeApply` ignores malformed commands identically on every machine.
+    - Online, `LOCAL` is the player's slot number, and there is no pause, speed or saving.
+  - **Checked:** two browsers played the same game, with identical hashes at the same ticks and a clean win when one player left.
+  - **Not done yet:** rejoining after a dropped connection, chat in the interface, a list of open games, and deploying the official server (`play.lycius.io`).
 - **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
   - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at **https://lycius.io** (also `www.lycius.io` and `lycius.fazilaltinel.workers.dev`).

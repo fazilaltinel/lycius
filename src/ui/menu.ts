@@ -12,13 +12,10 @@ import { MapSize, MapType } from '../data/terrain';
 import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
 import { ICONS } from './icons';
+import { el, segmented, select } from './controls';
+import { MultiplayerScreen } from './mplobby';
+import { NetClient } from '../net/client';
 
-const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (html !== undefined) e.innerHTML = html;
-  return e;
-};
 
 
 interface SlotState extends PlayerSetup {
@@ -50,6 +47,7 @@ export class MainMenu {
     private onStart: (setup: GameSetup) => void,
     private onLoad: (id: string) => void = () => {},
     private saves: () => Promise<SaveMeta[]> = async () => [],
+    private onOnline: (setup: GameSetup, net: { client: NetClient; you: number }) => void = () => {},
   ) {
     this.root = el('div', 'menu');
     this.panel = el('div', 'menu-panel');
@@ -90,7 +88,7 @@ export class MainMenu {
     });
     item('Skirmish', 'Play against the computer', () => this.showSkirmish());
     item('Load game', 'Saved and autosaved games', () => this.showLoad());
-    item('Multiplayer', 'Coming soon', null);
+    item('Multiplayer', 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('Credits', 'Art and licences', () => openCredits(document.getElementById('ui')!));
@@ -300,7 +298,8 @@ export class MainMenu {
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
       ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them. With a time limit, the highest score wins.'],
       ['Wonders', 'Each wonder can stand only once in the world. It gives a lasting bonus and 500 score.'],
-      ['Nukes', 'From the Information Age a missile silo fires nuclear missiles. Six launches and the world ends: everyone loses.'],
+      ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],
+      ['Online', 'Multiplayer: create a game and share its code, or join a friend\'s. The host picks the settings; the game starts when everyone is ready.'],
       ['Camera', 'Arrow keys or screen edges to pan, wheel to zoom, Home for your capital, Space for the selection.'],
       ['Groups', 'Ctrl+1–9 sets a group, 1–9 selects it (twice to jump), "." finds idle citizens.'],
     ];
@@ -316,29 +315,3 @@ function newSeed(): number {
   return 1 + Math.floor(Math.random() * 999_999);
 }
 
-function select(options: (string[] | [string, string])[], value: string, onChange: (v: string) => void): HTMLSelectElement {
-  const s = el('select', 'input') as HTMLSelectElement;
-  for (const [v, label] of options) {
-    const o = el('option') as HTMLOptionElement;
-    o.value = v;
-    o.textContent = label;
-    if (v === value) o.selected = true;
-    s.appendChild(o);
-  }
-  s.addEventListener('change', () => onChange(s.value));
-  return s;
-}
-
-function segmented(options: [string, string][], value: string, onChange: (v: string) => void): HTMLElement {
-  const g = el('div', 'seg');
-  for (const [v, label] of options) {
-    const b = el('button', 'seg-btn' + (v === value ? ' on' : ''), label);
-    b.addEventListener('click', () => {
-      g.querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
-      onChange(v);
-    });
-    g.appendChild(b);
-  }
-  return g;
-}

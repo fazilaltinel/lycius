@@ -13,7 +13,7 @@ A free, open-source real-time strategy game for the browser. Build cities, claim
 - Cities and borders, research, wonders and gather caps.
 - Land, sea and air warfare, with missiles and the Armageddon clock.
 - 17 map styles, up to 4 players, and computer opponents from Easy to Tough.
-- Online multiplayer is coming.
+- Online multiplayer: create a game, share its five-letter code, and play with up to three friends.
 
 ## Run it on your computer
 
