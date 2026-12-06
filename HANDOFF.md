@@ -144,7 +144,7 @@ These are the targets and the latest measurements:
     - Menu music, the cinematic menu film, and the map preview.
     - Air-strike fixes, missiles and air defence as in RoN, the nuclear rule.
     - AI metal economy (more mines).
-- **Online multiplayer (in progress on `online-multiplayer`):**
+- **Online multiplayer (live since 2026-12-06):**
   - **The server** is in its own repository, [fazilaltinel/lycius-server](https://github.com/fazilaltinel/lycius-server), also AGPL. It's a thin lockstep relay: rooms by 5-letter code, the host's settings and computer players, ready and start, 10 turns a second with the same commands for everyone, hash comparison for desyncs, and surrender for players who leave. Its `src/protocol.ts` documents every message.
   - **The game side:**
     - The Multiplayer screen (`src/ui/mplobby.ts`): connect, create or join by code, then the room.
@@ -153,8 +153,10 @@ These are the targets and the latest measurements:
     - The worker's `LockstepQueue` steps only on turns from the server and reports a hash every second.
     - `World.safeApply` ignores malformed commands identically on every machine.
     - Online, `LOCAL` is the player's slot number, and there is no pause, speed or saving.
-  - **Checked:** two browsers played the same game, with identical hashes at the same ticks and a clean win when one player left.
-  - **Not done yet:** rejoining after a dropped connection, chat in the interface, a list of open games, and deploying the official server (`play.lycius.io`).
+  - **The official server** runs at `wss://play.lycius.io/ws` (health check: `https://play.lycius.io/health`). It's deployed by the maintainer; the public server repository documents how anyone can host their own.
+  - When the server can't take players or can't be reached, the Multiplayer screen says online play is not available at the moment. A support link appears there once `SUPPORT_URL` is set in `src/data/project.ts`.
+  - **Checked on lycius.io:** two browsers played the same game, with identical hashes at the same ticks and a clean win when one player left.
+  - **Not done yet:** rejoining after a dropped connection, chat in the interface, and a list of open games.
 - **Deploying:** the build is a static site: about 19 MB, 272 files, no file over 5 MB.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
   - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at **https://lycius.io** (also `www.lycius.io` and `lycius.fazilaltinel.workers.dev`).
@@ -166,6 +168,7 @@ These are the targets and the latest measurements:
 - **Service worker:** it doesn't register on localhost inside the Claude app's Browser pane. On the live site (HTTPS) it registers and activates, as checked on 2026-12-06.
 - **Map edge:** the menu film's first shot shows the map's straight sea edge on very wide screens. It's mostly hidden under the dark menu shading.
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
+- **Updates reach players one visit late:** the service worker answers from its cache first and fetches the new version in the background, so a returning player sees the previous version until they reload. Online, a mismatched protocol is refused with a clear message.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
 
 ## Working on the project
