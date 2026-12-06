@@ -96,7 +96,7 @@ export class MainMenu {
     item('Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
-    item('Credits', 'Art and licences', () => openCredits(document.getElementById('ui')!));
+    item('Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
     this.panel.append(logo, tag, nav);
   }
 

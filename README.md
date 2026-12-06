@@ -43,3 +43,7 @@ Bug reports, ideas and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTI
 ## License
 
 Lycius is free software under the [GNU AGPL-3.0 or later](LICENSE). Its 3D models, music and fonts come from their authors under free licenses; see [CREDITS.md](CREDITS.md). The name "Lycius" and its logo are reserved for the official game ([TRADEMARKS.md](TRADEMARKS.md)).
+
+## Privacy
+
+No accounts, ads or cookies. See [PRIVACY.md](PRIVACY.md) for what the official game and server keep (very little).
