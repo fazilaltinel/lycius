@@ -1,9 +1,16 @@
-// Cloudflare deployment: lycius.io is a Worker that only serves the static build.
-// Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads dist/.
+// Deployment of the official site: lycius.io is a Worker that only serves the static build.
+// Every push to main: `npm run build`, then `npx wrangler deploy` uploads dist/.
 {
   "name": "lycius",
   "compatibility_date": "2026-12-01",
   "assets": {
     "directory": "./dist"
-  }
+  },
+  // Served only at lycius.io and www.lycius.io: no workers.dev or preview address.
+  "routes": [
+    { "pattern": "lycius.io", "custom_domain": true },
+    { "pattern": "www.lycius.io", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "preview_urls": false
 }
