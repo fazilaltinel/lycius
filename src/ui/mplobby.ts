@@ -12,6 +12,7 @@ import { flagSvg } from './flags';
 import { ICONS } from './icons';
 import { MapPreview } from './mappreview';
 import { settings } from './settings';
+import { SUPPORT_URL } from '../data/project';
 
 type Room = Extract<ServerMessage, { t: 'room' }>;
 
@@ -85,6 +86,8 @@ export class MultiplayerScreen {
   private room: Room | null = null;
   private preview = new MapPreview();
   private error = '';
+  /** The server can't take players right now (or can't be reached): show the friendly notice. */
+  private unavailable = false;
   private busy = false;
   private codeInput = '';
   /** Stop listening to the connection (when the game takes it over). */
@@ -109,6 +112,7 @@ export class MultiplayerScreen {
   // ------------------------------------------------------------ connecting
 
   private async connectAnd(action: (c: NetClient) => void) {
+    this.unavailable = false;
     const name = settings.get().playerName.trim();
     if (!name) { this.error = 'Enter your name first.'; this.render(); return; }
     this.busy = true;
@@ -127,6 +131,7 @@ export class MultiplayerScreen {
     } catch (e) {
       this.client = null;
       this.error = (e as Error).message;
+      this.unavailable = true;
     }
     this.busy = false;
     this.render();
@@ -161,6 +166,7 @@ export class MultiplayerScreen {
       }
       case 'error':
         this.error = m.message;
+        if (m.code === 'unavailable') this.unavailable = true;
         this.render();
         break;
     }
@@ -234,8 +240,23 @@ export class MultiplayerScreen {
     join.appendChild(row);
     p.appendChild(join);
 
+    if (this.unavailable && !this.busy) {
+      // The server is at capacity, down, or unreachable: say so plainly, without technical detail up front.
+      const note = el('section', 'lobby-sec mp-unavailable');
+      note.appendChild(el('div', 'mp-unavailable-title', 'Online play is not available at the moment'));
+      note.appendChild(el('p', 'mp-help', 'Please try again later. You can still play against the computer in Skirmish.'));
+      if (SUPPORT_URL) {
+        const a = el('a', 'btn ghost small', '<span>Support Lycius</span>') as HTMLAnchorElement;
+        a.href = SUPPORT_URL;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        note.appendChild(a);
+      }
+      p.insertBefore(note, p.children[1]);
+    }
     const foot = el('div', 'lobby-foot');
-    foot.append(el('span', this.error ? 'mp-error' : 'muted', this.busy ? 'Connecting…' : this.error || `Server: ${settings.get().server.replace(/^wss?:\/\//, '').replace(/\/ws$/, '')}. You can change it in Settings.`));
+    const server = `Server: ${settings.get().server.replace(/^wss?:\/\//, '').replace(/\/ws$/, '')}. You can change it in Settings.`;
+    foot.append(el('span', this.error && !this.unavailable ? 'mp-error' : 'muted', this.busy ? 'Connecting…' : this.unavailable ? `${this.error} ${server}` : this.error || server));
     p.appendChild(foot);
   }
 

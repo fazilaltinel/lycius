@@ -5,3 +5,5 @@
  */
 export const SOURCE_URL = 'https://github.com/fazilaltinel/lycius';
 export const LICENSE_NAME = 'GNU AGPL-3.0 or later';
+/** Where players can support the project (shown when online play is unavailable). Empty: no link. */
+export const SUPPORT_URL = '';
