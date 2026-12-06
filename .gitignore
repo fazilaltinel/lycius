@@ -1,4 +1,19 @@
+# Dependencies and build output
 node_modules
 dist
-.DS_Store
+
+# Raw model sources (large; see scripts/ for the asset pipelines)
 models-src/
+
+# Local tool and editor settings
+.claude/
+.vscode/
+.idea/
+
+# Secrets and logs
+.env
+.env.*
+*.log
+
+# System files
+.DS_Store
