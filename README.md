@@ -1,0 +1,45 @@
+# Lycius
+
+A free, open-source real-time strategy game for the browser. Build cities, claim land, research your way through eight ages of history, and lead armies, fleets and air forces against the computer.
+
+**Play it at [lycius.io](https://lycius.io).** No download or account needed.
+
+![A Lycius town on the coast](public/intro-poster.webp)
+
+## What's in the game
+
+- Eight ages, from the Ancient to the Information age.
+- Six nations, each with its own strengths.
+- Cities and borders, research, wonders and gather caps.
+- Land, sea and air warfare, with missiles and the Armageddon clock.
+- 17 map styles, up to 4 players, and computer opponents from Easy to Tough.
+- Online multiplayer is coming.
+
+## Run it on your computer
+
+You need [Node.js](https://nodejs.org) 22 or newer.
+
+```bash
+git clone https://github.com/fazilaltinel/lycius.git
+cd lycius
+npm install
+npm run dev
+```
+
+Then open http://localhost:5174.
+
+## Host your own copy
+
+```bash
+npm run build
+```
+
+This creates a `dist/` folder of plain files, so no game server is needed. Upload it to any static host, such as Cloudflare Pages, GitHub Pages or Netlify. If you publish a changed version, use your own name and logo (see [TRADEMARKS.md](TRADEMARKS.md)).
+
+## Help make it better
+
+Bug reports, ideas and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). If you use an AI coding agent, point it to [AGENTS.md](AGENTS.md). [HANDOFF.md](HANDOFF.md) explains how the code is organised.
+
+## License
+
+Lycius is free software under the [GNU AGPL-3.0 or later](LICENSE). Its 3D models, music and fonts come from their authors under free licenses; see [CREDITS.md](CREDITS.md). The name "Lycius" and its logo are reserved for the official game ([TRADEMARKS.md](TRADEMARKS.md)).

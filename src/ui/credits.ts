@@ -1,4 +1,6 @@
-/** Credits for third-party art (CC BY requires visible attribution). */
+import { LICENSE_NAME, SOURCE_URL } from '../data/project';
+
+/** Credits for third-party art (CC BY requires visible attribution), and where the source code is. */
 const el = (tag: string, cls: string, html = '') => {
   const e = document.createElement(tag);
   e.className = cls;
@@ -13,6 +15,7 @@ const LINES: [string, string][] = [
   ['Quaternius', '<a href="https://quaternius.com" target="_blank" rel="noopener">quaternius.com</a>, CC0. Buildings, trees, animals, characters, animations, tanks.'],
   ['Kenney', '<a href="https://kenney.nl" target="_blank" rel="noopener">kenney.nl</a>, CC0. Modern city blocks, ships, siege engines, props.'],
   ['Fonts', 'Inter, Barlow Condensed and Cinzel, SIL Open Font License.'],
+  ['Source code', `Lycius is free software under the ${LICENSE_NAME}. Get the source, report bugs or contribute at <a href="${SOURCE_URL}" target="_blank" rel="noopener">${SOURCE_URL.replace('https://', '')}</a>.`],
 ];
 
 export function openCredits(parent: HTMLElement) {

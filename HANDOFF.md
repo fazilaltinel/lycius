@@ -1,6 +1,6 @@
 # Lycius: project handoff
 
-Read this before working on the project. It covers what the game is, how the code is laid out, the rules that keep it working, where things stand and how the owner likes to work.
+Read this before working on the project. It covers what the game is, how the code is laid out, the rules that keep it working and where things stand. How to work on it (workflow, rules, style, Git) is in [AGENTS.md](AGENTS.md).
 
 ## What it is
 
@@ -16,7 +16,10 @@ Read this before working on the project. It covers what the game is, how the cod
   - Library research in 4 lines (military, civic, commerce, science) and age-ups.
   - Wonders, land, sea and air warfare, missiles and nukes with the Armageddon clock.
 - **Victory:** conquest, or the highest score when the time limit runs out.
-- **Business plan:** solo play is free in the browser. Paid online multiplayer comes later and runs on the owner's VPS.
+- **Open source:** the game is licensed under the AGPL-3.0 or later ([LICENSE](LICENSE)). The official version is hosted on lycius.io, and anyone may run their own copy of the game and, later, of the multiplayer server.
+  - The name and logo are reserved ([TRADEMARKS.md](TRADEMARKS.md)).
+  - Contributions come in under the same license, with nothing to sign ([CONTRIBUTING.md](CONTRIBUTING.md)).
+  - Donations (Patreon, Buy Me a Coffee or similar) may come later to cover the domain and server.
 - **Originality:** the game uses RoN's mechanics but must have its own name, nations, art and interface. Never copy RoN's assets, names or rosters.
 
 ## Commands
@@ -129,7 +132,7 @@ These are the targets and the latest measurements:
 
 ## Where things stand
 
-- **Branches:** one per milestone (`milestone-N-name`), committed at the end of the work. **Only the owner approves merges into `main`.**
+- **Branches:** one per milestone (`milestone-N-name`) or feature, committed at the end of the work. **Only the maintainer merges into `main`.**
 - **`main`** contains milestones 1–11, merged on 2026-12-06:
   - 1–10: foundation, units, economy, combat, ages, AI, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
   - 11 (polish, from `milestone-11-polish`):
@@ -140,8 +143,15 @@ These are the targets and the latest measurements:
     - Menu music, the cinematic menu film, and the map preview.
     - Air-strike fixes, missiles and air defence as in RoN, the nuclear rule.
     - AI metal economy (more mines).
-- **Next milestone, 12:** online multiplayer, with a lockstep command relay and a payment check before joining. It will run on the owner's VPS (or Cloudflare Workers) and needs a server. Everything else is static.
-- **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB. Commands: `npm run build`, then `npx wrangler pages deploy dist --project-name lycius`. Nothing has been deployed yet, and the repository has no git remote.
+- **Next milestone, 12:** online multiplayer, with a lockstep command relay.
+  - The server goes in its **own repository**, also AGPL. The official server runs on the maintainer's VPS, and anyone can run their own.
+  - The game needs a "server address" setting, pointing to the official server by default.
+  - The client and server need a protocol-version handshake, so mismatched versions can't play together.
+  - Everything else in the game stays static.
+- **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB.
+  - The plan is a public GitHub repository, `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`), connected to Cloudflare Pages: build `npm run build`, output `dist`.
+  - The custom domain will be lycius.io.
+  - Commits use the GitHub no-reply email.
 
 ### Known issues and loose ends
 
@@ -150,21 +160,10 @@ These are the targets and the latest measurements:
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
 
-## How the owner likes to work
+## Working on the project
 
-- **Ask before merging into `main`, or doing anything outward-facing** (deploying, pushing, publishing).
-- **Visual style:** Rise of Nations-like visuals, not cartoonish. Copy no assets from RoN.
-- **Interface:** the Lycius brand palette, with tokens in `src/ui/theme.css` and `src/data/palette.ts`:
-  - Bronze `#C8A36A`
-  - Limestone `#E4D3B2`
-  - Teal `#246A68`
-  - Obsidian `#141917`
-- **No "AI look":** no purple gradients, glow, glassmorphism, emoji or big rounded cards. Use flat fills, 1 px hairlines, 2–4 px radii and the custom SVG icon set.
-- **Fonts:** Cinzel (titles), Barlow Condensed (labels and numbers), Inter (body).
-- **Assets:** CC0 assets are preferred. CC-BY is fine with credit in `CREDITS.md` and the in-game Credits screen. The menu music, "Song Of The Forge" by Scott Buckley (CC-BY 4.0), must keep its credit.
-- **Copying RoN:** when the owner says "as in RoN", check how Rise of Nations does it first. The RoN Fandom wiki blocks automated fetches but reads fine in the browser pane. Then build the closest version that is still original.
-- **Testing:**
-  - Check visual and UI changes in the browser yourself, at a realistic size, not only with tests.
-  - Keep performance in mind at every stage, from first load to late-game battles.
-- **Commit messages:** plain and descriptive.
-- **The owner reads the results:** say clearly what was checked and what wasn't.
+See [AGENTS.md](AGENTS.md): the workflow, the rules, code and visual style, assets and licences, and Git. In short:
+- Keep the simulation deterministic.
+- Check visual changes in the browser.
+- Report honestly what was and wasn't checked.
+- Let the maintainer merge and deploy.

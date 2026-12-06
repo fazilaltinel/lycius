@@ -2,6 +2,8 @@
   "name": "lycius-io",
   "private": true,
   "version": "0.1.0",
+  "license": "AGPL-3.0-or-later",
+  "description": "Lycius: an open-source real-time strategy game for the browser, through eight ages of history.",
   "type": "module",
   "scripts": {
     "dev": "vite",
