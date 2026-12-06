@@ -130,15 +130,16 @@ These are the targets and the latest measurements:
 ## Where things stand
 
 - **Branches:** one per milestone (`milestone-N-name`), committed at the end of the work. **Only the owner approves merges into `main`.**
-- **`main`** contains milestones 1–10: foundation, units, economy, combat, ages, AI, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
-- **`milestone-11-polish` is not merged yet; it's waiting for the owner's approval.** It contains:
-  - 17 map styles with RoN-like resources, colonizing, and AI growth and colonizing by sea.
-  - Formations.
-  - Performance and loading work, and a 4-player, 1,000-unit stress mode.
-  - City names, health bars, sounds.
-  - Menu music, the cinematic menu film, and the map preview.
-  - Air-strike fixes, missiles and air defence as in RoN, the nuclear rule.
-  - AI metal economy (more mines).
+- **`main`** contains milestones 1–11, merged on 2026-12-06:
+  - 1–10: foundation, units, economy, combat, ages, AI, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
+  - 11 (polish, from `milestone-11-polish`):
+    - 17 map styles with RoN-like resources, colonizing, and AI growth and colonizing by sea.
+    - Formations.
+    - Performance and loading work, and a 4-player, 1,000-unit stress mode.
+    - City names, health bars, sounds.
+    - Menu music, the cinematic menu film, and the map preview.
+    - Air-strike fixes, missiles and air defence as in RoN, the nuclear rule.
+    - AI metal economy (more mines).
 - **Next milestone, 12:** online multiplayer, with a lockstep command relay and a payment check before joining. It will run on the owner's VPS (or Cloudflare Workers) and needs a server. Everything else is static.
 - **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB. Commands: `npm run build`, then `npx wrangler pages deploy dist --project-name lycius`. Nothing has been deployed yet, and the repository has no git remote.
 
