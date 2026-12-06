@@ -122,24 +122,41 @@ function snapshot() {
 
 let stepMs = 0;
 
-/** Multiplayer: run every tick whose turn has arrived (quickly when catching up), and report hashes. */
+let catchingUp = false;
+let lastCatchupPost = 0;
+
+/**
+ * Multiplayer: run every tick whose turn has arrived and report hashes. When
+ * far behind (rejoining, repairing), run as many ticks as fit in 35 ms per
+ * pass, without drawing every step.
+ */
 function onlineLoop() {
   const q = queue as LockstepQueue;
   const behind = q.latest - world!.tick;
-  const max = behind > 10 ? 40 : 3;
+  const fast = behind > 30;
+  const until = performance.now() + 35;
   let steps = 0;
-  while (steps < max) {
+  while (fast ? performance.now() < until : steps < 3) {
     const cmds = q.take(world!.tick + 1);
     if (!cmds) break;
     const t0 = performance.now();
     world!.step(cmds);
     stepMs = stepMs * 0.9 + (performance.now() - t0) * 0.1;
+    if (fast) world!.events = []; // no sounds or effects for the past
     for (const ev of world!.events) pendingEvents.push(ev);
     world!.events = [];
     if (world!.tick % HASH_EVERY === 0) post({ t: 'hash', tick: world!.tick, hash: world!.hash() });
     steps++;
   }
-  if (steps > 0) snapshot();
+  const left = q.latest - world!.tick;
+  const now = performance.now();
+  if (left > 30) {
+    catchingUp = true;
+    if (now - lastCatchupPost > 250) { lastCatchupPost = now; post({ t: 'catchup', behind: left }); snapshot(); }
+  } else {
+    if (catchingUp) { catchingUp = false; post({ t: 'catchup', behind: 0 }); }
+    if (steps > 0) snapshot();
+  }
 }
 
 function loop() {
@@ -221,6 +238,21 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case 'turn':
       if (online) (queue as LockstepQueue).receive(msg.tick, msg.cmds);
       break;
+    case 'resume': {
+      if (!online || !setupUsed) break;
+      if (msg.rebuild) {
+        // Start again from the first tick; the map and the scene stay as they are.
+        world = new World(setupUsed);
+        queue = new LockstepQueue(setupUsed.players.length);
+        territoryVersion = -1;
+        fogDirty = true;
+        pendingEvents = [];
+      }
+      (queue as LockstepQueue).receiveRange(msg.from, msg.tick, msg.turns);
+      // Report when caught up, even if it takes a single pass.
+      catchingUp = true;
+      break;
+    }
     case 'speed':
       speed = msg.mult;
       break;

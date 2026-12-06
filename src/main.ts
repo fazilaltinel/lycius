@@ -38,6 +38,8 @@ import { CITY_NAMES } from './data/cities';
 import { mapStyle, RANDOM_MAP } from './data/maps';
 import type { Command, Formation } from './sim/commands';
 import { NetClient } from './net/client';
+import { clearSeat, saveSeat, Seat } from './net/seat';
+import type { ServerMessage } from './net/protocol';
 import { RenderEnt } from './render/entities';
 import { loadAssets } from './render/assets';
 
@@ -165,6 +167,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
   if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
   if (m.t === 'saved') { void storeSave(m.data); return; }
   if (m.t === 'hash') { online?.send({ t: 'hash', tick: m.tick, hash: m.hash }); return; }
+  if (m.t === 'catchup') { setBanner(m.behind > 0 ? `Catching up with the game: ${Math.ceil(m.behind / TICK_HZ)} s of play to go…` : null); return; }
   if (m.t === 'ready') {
     if (assetsReady) { loadingEl?.remove(); loadingEl = null; start(m); }
     else {
@@ -324,6 +327,7 @@ function handleEvent(ev: SimEvent) {
       const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : setup.players[i].name ?? `Computer ${i}`));
       sound.play(won ? 'victory' : 'defeat');
       spectate();
+      clearSeat();
       showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL);
       break;
     }
@@ -360,6 +364,7 @@ function handleEvent(ev: SimEvent) {
     case 'armageddon':
       if (!gameOver) {
         gameOver = true;
+        clearSeat();
         showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL);
       }
       break;
@@ -1144,33 +1149,112 @@ function spectate() {
 function quitToMenu() {
   online?.close();
   online = null;
+  clearSeat();
   location.href = location.pathname;
 }
 
-/** Online: listen to the server for turns, players leaving and desyncs. */
+/** Online: this browser's seat (for rejoining) and the latest turn the server has sent. */
+let seat: Seat | null = null;
+let lastTurn = 0;
+let reconnecting = false;
+
+/** A slim notice at the top of the screen (reconnecting, catching up); null hides it. */
+let bannerEl: HTMLElement | null = null;
+function setBanner(text: string | null) {
+  if (!text) { bannerEl?.remove(); bannerEl = null; return; }
+  if (!bannerEl) {
+    bannerEl = document.createElement('div');
+    bannerEl.className = 'net-banner';
+    uiRoot.appendChild(bannerEl);
+  }
+  bannerEl.textContent = text;
+}
+
+/** Turns from the server go to the worker. */
+function forwardResume(m: Extract<ServerMessage, { t: 'resume' }>) {
+  lastTurn = Math.max(lastTurn, m.tick);
+  worker?.postMessage({ t: 'resume', rebuild: m.reason === 'resync', from: m.from, tick: m.tick, turns: m.turns as unknown as [number, [number, Command][]][] } satisfies ToWorker);
+}
+
+/** Online: listen to the server for turns, players coming and going, and desyncs. */
 function goOnline(client: NetClient) {
   online = client;
   client.on((m) => {
     switch (m.t) {
       case 'turn':
+        lastTurn = Math.max(lastTurn, m.tick);
         worker?.postMessage({ t: 'turn', tick: m.tick, cmds: m.cmds as unknown as [number, Command][] } satisfies ToWorker);
+        break;
+      case 'resume':
+        if (m.reason === 'resync') {
+          setBanner('Repairing the game: players had got out of step…');
+          hud?.feed('The game went out of step between players and is being rebuilt from the start. This takes a moment.', 'warn');
+        }
+        forwardResume(m);
+        break;
+      case 'away':
+        hud?.feed(`${m.name} lost their connection. They have a minute to come back.`, 'warn');
+        break;
+      case 'back':
+        hud?.feed(`${m.name} is back`, 'info');
         break;
       case 'left':
         hud?.feed(`${m.name} has left the game`, 'warn');
         break;
       case 'desync':
-        hud?.feed('The game has gone out of step between players. Results from here on may differ.', 'danger');
+        hud?.feed('The game has gone out of step between players again and could not be repaired. Results from here on may differ.', 'danger');
         break;
       case 'chat':
         hud?.feed(`${m.from}: ${m.text}`, 'info');
         break;
     }
   });
-  client.onClose((why) => {
-    if (gameOver) return;
+  client.onClose(() => void reconnect());
+}
+
+/** The connection dropped mid-game: try to get the seat back for up to a minute, then give up. */
+async function reconnect() {
+  if (gameOver || reconnecting) return;
+  online = null;
+  if (!seat) {
     gameOver = true;
-    showNotice(`${why} The game cannot continue.`, 'Back to the main menu', quitToMenu);
-  });
+    showNotice('The connection to the server was lost. The game cannot continue.', 'Back to the main menu', quitToMenu);
+    return;
+  }
+  reconnecting = true;
+  setBanner('Connection lost. Reconnecting…');
+  const until = Date.now() + 55_000;
+  while (Date.now() < until && !gameOver) {
+    try {
+      const c = await NetClient.connect(seat.server, 5000);
+      const answer = new Promise<'ok' | 'gone'>((resolve) => {
+        const off = c.on((m) => {
+          if (m.t === 'resume') { off(); resolve('ok'); }
+          else if (m.t === 'error') { off(); resolve('gone'); }
+        });
+        setTimeout(() => resolve('gone'), 8000);
+      });
+      goOnline(c);
+      c.send({ t: 'rejoin', code: seat.code, token: seat.token, from: lastTurn });
+      if ((await answer) === 'ok') {
+        reconnecting = false;
+        setBanner(null);
+        hud?.feed('Reconnected', 'info');
+        return;
+      }
+      c.close();
+      online = null;
+      break;
+    } catch {
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+  }
+  reconnecting = false;
+  setBanner(null);
+  if (gameOver) return;
+  gameOver = true;
+  clearSeat();
+  showNotice('The connection to the server was lost and the game could not be rejoined.', 'Back to the main menu', quitToMenu);
 }
 
 /** A blocking message with one button (connection lost and the like). */
@@ -1184,10 +1268,15 @@ function showNotice(text: string, button: string, onClick: () => void) {
   uiRoot.appendChild(root);
 }
 
-function startGame(s: GameSetup, net?: { client: NetClient; you: number }) {
+/** `net`: an online game, with this browser's seat, and the turns so far when rejoining. */
+function startGame(s: GameSetup, net?: { client: NetClient; you: number; seat: Seat; resume?: Extract<ServerMessage, { t: 'resume' }> }) {
   setup = s;
   LOCAL = net?.you ?? 0;
-  if (net) goOnline(net.client);
+  if (net) {
+    seat = net.seat;
+    saveSeat({ ...net.seat, at: Date.now() });
+    goOnline(net.client);
+  }
   sound.setMusic('game');
   backdrop?.dispose();
   backdrop = null;
@@ -1196,6 +1285,10 @@ function startGame(s: GameSetup, net?: { client: NetClient; you: number }) {
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
   send({ t: 'init', setup, localPlayer: LOCAL, online: !!net });
+  if (net?.resume) {
+    setBanner('Rejoining: catching up with the game…');
+    forwardResume(net.resume);
+  }
 }
 
 for (const ev of ['pointerdown', 'keydown'] as const) window.addEventListener(ev, () => sound.unlock(), { capture: true });

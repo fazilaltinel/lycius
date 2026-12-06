@@ -47,4 +47,15 @@ describe('online play', () => {
     expect(s.players[1]).toMatchObject({ ai: true, difficulty: 'moderate', team: 4, color: 4 });
     expect(setupFromRoom(slots, { mapType: 'cyclades', seed: 77 })).toEqual(setupFromRoom(slots, { mapType: 'cyclades', seed: 77 }));
   });
+
+  it('fills in missed turns after a reconnect: listed ones with their commands, the rest empty', () => {
+    const q = new LockstepQueue(2);
+    q.receiveRange(0, 4, [[2, [[1, { type: 'stop', ids: [] } as Command]]]]);
+    expect(q.take(1)).toEqual([]);
+    expect(q.take(2)).toEqual([{ tick: 2, player: 1, cmd: { type: 'stop', ids: [] } }]);
+    expect(q.take(3)).toEqual([]);
+    expect(q.take(4)).toEqual([]);
+    expect(q.take(5)).toBeNull();
+    expect(q.latest).toBe(4);
+  });
 });

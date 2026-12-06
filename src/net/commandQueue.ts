@@ -58,6 +58,12 @@ export class LockstepQueue implements CommandQueue {
     if (tick > this.latest) this.latest = tick;
   }
 
+  /** Turns after `from` up to `tick`; ticks not listed had no commands. */
+  receiveRange(from: number, tick: number, turns: [number, [number, Command][]][]) {
+    const byTick = new Map(turns);
+    for (let t = from + 1; t <= tick; t++) if (!this.turns.has(t)) this.receive(t, byTick.get(t) ?? []);
+  }
+
   take(tick: number): StampedCommand[] | null {
     const t = this.turns.get(tick);
     if (!t) return null;

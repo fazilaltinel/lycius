@@ -14,9 +14,13 @@ import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
 import { ICONS } from './icons';
 import { el, segmented, select } from './controls';
 import { MultiplayerScreen } from './mplobby';
-import { NetClient } from '../net/client';
+import { loadSeat } from '../net/seat';
 
 
+
+
+/** What starting an online game hands the game: see MultiplayerScreen. */
+type OnlineStart = ConstructorParameters<typeof MultiplayerScreen>[2] extends (s: GameSetup, n: infer N) => void ? N : never;
 
 interface SlotState extends PlayerSetup {
   difficulty: Difficulty;
@@ -47,7 +51,7 @@ export class MainMenu {
     private onStart: (setup: GameSetup) => void,
     private onLoad: (id: string) => void = () => {},
     private saves: () => Promise<SaveMeta[]> = async () => [],
-    private onOnline: (setup: GameSetup, net: { client: NetClient; you: number }) => void = () => {},
+    private onOnline: (setup: GameSetup, net: OnlineStart) => void = () => {},
   ) {
     this.root = el('div', 'menu');
     this.panel = el('div', 'menu-panel');
@@ -88,7 +92,8 @@ export class MainMenu {
     });
     item('Skirmish', 'Play against the computer', () => this.showSkirmish());
     item('Load game', 'Saved and autosaved games', () => this.showLoad());
-    item('Multiplayer', 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
+    const seat = loadSeat();
+    item('Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('Credits', 'Art and licences', () => openCredits(document.getElementById('ui')!));

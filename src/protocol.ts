@@ -25,6 +25,11 @@ export type ToWorker =
   | { t: 'init'; setup: GameSetup; localPlayer: number; online?: boolean }
   /** Multiplayer: a lockstep turn from the server. */
   | { t: 'turn'; tick: number; cmds: [number, Command][] }
+  /**
+   * Multiplayer: the turns after `from` up to `tick` (only those with commands are listed).
+   * `rebuild`: start the game again from the first tick (rejoining after a reload, or repairing a desync).
+   */
+  | { t: 'resume'; rebuild: boolean; from: number; tick: number; turns: [number, [number, Command][]][] }
   | { t: 'cmd'; cmd: Command }
   | { t: 'speed'; mult: number }
   | { t: 'pause'; paused: boolean }
@@ -56,6 +61,8 @@ export interface PlayerSnap {
 export type FromWorker =
   /** Multiplayer: the state hash at a tick, for the server's desync check. */
   | { t: 'hash'; tick: number; hash: number }
+  /** Multiplayer: ticks still to run to catch up with the game (0: caught up). */
+  | { t: 'catchup'; behind: number }
   | { t: 'ready'; map: MapData; players: GameSetup['players'] }
   | { t: 'saved'; data: SaveData }
   | { t: 'loading'; done: number; total: number }

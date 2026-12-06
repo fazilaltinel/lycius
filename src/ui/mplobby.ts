@@ -5,7 +5,8 @@ import { PLAYER_COLORS } from '../data/players';
 import { MapSize } from '../data/terrain';
 import { StartResources } from '../data/resources';
 import { NetClient } from '../net/client';
-import { ServerMessage, SlotInfo } from '../net/protocol';
+import { OpenGame, ServerMessage, SlotInfo } from '../net/protocol';
+import { clearSeat, loadSeat, Seat } from '../net/seat';
 import { Difficulty, GameSetup } from '../sim/world';
 import { el, segmented, select } from './controls';
 import { flagSvg } from './flags';
@@ -92,16 +93,33 @@ export class MultiplayerScreen {
   private codeInput = '';
   /** Stop listening to the connection (when the game takes it over). */
   private unlisten: (() => void)[] = [];
+  /** Our seat in the room we are in (saved when the game starts, for rejoining). */
+  private seat: Seat | null = null;
+  /** Rejoining a running game: waiting for the server's `resume`. */
+  private rejoining: Seat | null = null;
+  /** Lobbies waiting for players, and the list's element (updated in place). */
+  private games: OpenGame[] | null = null;
+  private gamesEl: HTMLElement | null = null;
+  private poll: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     private panel: HTMLElement,
     private onBack: () => void,
-    private onStart: (setup: GameSetup, net: { client: NetClient; you: number }) => void,
+    private onStart: (setup: GameSetup, net: { client: NetClient; you: number; seat: Seat; resume?: Extract<ServerMessage, { t: 'resume' }> }) => void,
   ) {
     this.render();
+    // The list of open games: fetched now and every five seconds while this screen is open.
+    void this.refreshGames();
+    this.poll = setInterval(() => { if (!this.room) void this.refreshGames(); }, 5000);
+  }
+
+  private stopPolling() {
+    if (this.poll) clearInterval(this.poll);
+    this.poll = null;
   }
 
   private leave() {
+    this.stopPolling();
     this.client?.close();
     this.client = null;
     this.room = null;
@@ -111,23 +129,37 @@ export class MultiplayerScreen {
 
   // ------------------------------------------------------------ connecting
 
-  private async connectAnd(action: (c: NetClient) => void) {
+  /** The connection, opened if needed. */
+  private async ensureClient(server = settings.get().server): Promise<NetClient> {
+    if (this.client) return this.client;
+    const c = await NetClient.connect(server);
+    this.client = c;
+    this.unlisten = [
+      c.on((m) => this.onMessage(m)),
+      c.onClose((why) => { this.client = null; this.room = null; this.error = why; this.render(); }),
+    ];
+    return c;
+  }
+
+  private async refreshGames() {
+    if (this.busy || this.room) return;
+    try {
+      (await this.ensureClient()).send({ t: 'list' });
+      if (this.unavailable) { this.unavailable = false; this.error = ''; this.render(); }
+    } catch (e) {
+      if (!this.unavailable) { this.unavailable = true; this.error = (e as Error).message; this.render(); }
+    }
+  }
+
+  private async connectAnd(action: (c: NetClient) => void, needName = true, server?: string) {
     this.unavailable = false;
     const name = settings.get().playerName.trim();
-    if (!name) { this.error = 'Enter your name first.'; this.render(); return; }
+    if (needName && !name) { this.error = 'Enter your name first.'; this.render(); return; }
     this.busy = true;
     this.error = '';
     this.render();
     try {
-      if (!this.client) {
-        const c = await NetClient.connect(settings.get().server);
-        this.client = c;
-        this.unlisten = [
-          c.on((m) => this.onMessage(m)),
-          c.onClose((why) => { this.client = null; this.room = null; this.error = why; this.render(); }),
-        ];
-      }
-      action(this.client);
+      action(await this.ensureClient(server));
     } catch (e) {
       this.client = null;
       this.error = (e as Error).message;
@@ -135,6 +167,21 @@ export class MultiplayerScreen {
     }
     this.busy = false;
     this.render();
+  }
+
+  /** Rejoin the online game this browser was in (after a reload or a lost connection). */
+  private rejoin(seat: Seat) {
+    this.rejoining = seat;
+    void this.connectAnd((c) => c.send({ t: 'rejoin', code: seat.code, token: seat.token, from: 0 }), false, seat.server);
+  }
+
+  private handOver(): NetClient {
+    const client = this.client!;
+    this.client = null; // the game owns the connection now
+    for (const off of this.unlisten) off();
+    this.stopPolling();
+    this.preview.dispose();
+    return client;
   }
 
   private onMessage(m: ServerMessage) {
@@ -156,16 +203,33 @@ export class MultiplayerScreen {
         this.render();
         break;
       }
+      case 'seat':
+        this.seat = { server: settings.get().server, code: m.code, token: m.token, at: Date.now() };
+        break;
+      case 'games':
+        this.games = m.games;
+        this.renderGames();
+        break;
       case 'start': {
-        const client = this.client!;
-        this.client = null; // the game owns the connection now
-        for (const off of this.unlisten) off();
-        this.preview.dispose();
-        this.onStart(setupFromRoom(m.slots, m.settings), { client, you: m.you });
+        const seat = this.seat!;
+        this.onStart(setupFromRoom(m.slots, m.settings), { client: this.handOver(), you: m.you, seat });
+        break;
+      }
+      case 'resume': {
+        const seat = this.rejoining;
+        if (!seat) break;
+        this.rejoining = null;
+        this.onStart(setupFromRoom(m.slots, m.settings), { client: this.handOver(), you: m.you, seat, resume: m });
         break;
       }
       case 'error':
-        this.error = m.message;
+        if (m.code === 'no-seat') {
+          clearSeat();
+          this.rejoining = null;
+          this.error = 'That game is no longer running.';
+        } else {
+          this.error = m.message;
+        }
         if (m.code === 'unavailable') this.unavailable = true;
         this.render();
         break;
@@ -208,6 +272,30 @@ export class MultiplayerScreen {
     grid.append(el('span', 'set-label', 'Your name'), name);
     sec.appendChild(grid);
     p.appendChild(sec);
+
+    // An online game this browser left (reload, lost connection) may still be running.
+    const seat = loadSeat();
+    if (seat) {
+      const back = el('section', 'lobby-sec mp-rejoin');
+      back.appendChild(el('div', 'label', 'Your game'));
+      back.appendChild(el('p', 'mp-help', `Your online game <b>${seat.code}</b> may still be running. If you left less than a minute ago, you can go back to it.`));
+      const btn = el('button', 'btn primary', '<span>Rejoin the game</span>') as HTMLButtonElement;
+      btn.disabled = this.busy;
+      btn.addEventListener('click', () => this.rejoin(seat));
+      const forget = el('button', 'btn ghost small', '<span>Forget it</span>');
+      forget.addEventListener('click', () => { clearSeat(); this.render(); });
+      const row = el('div', 'mp-join');
+      row.append(btn, forget);
+      back.appendChild(row);
+      p.appendChild(back);
+    }
+
+    const open = el('section', 'lobby-sec');
+    open.appendChild(el('div', 'label', 'Open games'));
+    this.gamesEl = el('div', 'mp-games');
+    open.appendChild(this.gamesEl);
+    this.renderGames();
+    p.appendChild(open);
 
     const create = el('section', 'lobby-sec');
     create.appendChild(el('div', 'label', 'New game'));
@@ -258,6 +346,29 @@ export class MultiplayerScreen {
     const server = `Server: ${settings.get().server.replace(/^wss?:\/\//, '').replace(/\/ws$/, '')}. You can change it in Settings.`;
     foot.append(el('span', this.error && !this.unavailable ? 'mp-error' : 'muted', this.busy ? 'Connecting…' : this.unavailable ? `${this.error} ${server}` : this.error || server));
     p.appendChild(foot);
+  }
+
+  /** The list of open games, updated in place (so typing in the fields above is not interrupted). */
+  private renderGames() {
+    const box = this.gamesEl;
+    if (!box) return;
+    box.innerHTML = '';
+    if (this.games === null) { box.appendChild(el('p', 'mp-help', this.unavailable ? 'Not available right now.' : 'Looking for games…')); return; }
+    if (!this.games.length) { box.appendChild(el('p', 'mp-help', 'No open games right now. Create one, or join a friend with their code.')); return; }
+    for (const g of this.games) {
+      const st = roomSettings({ mapType: g.mapType, mapSize: g.mapSize, startAge: g.startAge });
+      const map = st.mapType === RANDOM_MAP ? 'Random map' : mapStyle(st.mapType).name;
+      const row = el('div', 'mp-game');
+      const info = el('div', 'mp-game-info');
+      info.append(el('b', '', ''), el('span', '', `${map} · ${st.mapSize[0].toUpperCase()}${st.mapSize.slice(1)} · ${AGES[st.startAge].name}`));
+      info.firstChild!.textContent = `${g.host}'s game`;
+      const count = el('span', 'mp-game-count', `${g.players}/${g.max}`);
+      const join = el('button', 'btn small', '<span>Join</span>') as HTMLButtonElement;
+      join.disabled = this.busy;
+      join.addEventListener('click', () => void this.connectAnd((c) => c.send({ t: 'join', code: g.code, name: settings.get().playerName })));
+      row.append(info, count, join);
+      box.appendChild(row);
+    }
   }
 
   private renderRoom(r: Room) {
@@ -326,11 +437,19 @@ export class MultiplayerScreen {
       table.appendChild(row);
     });
     sec.appendChild(table);
+    const tools = el('div', 'mp-room-tools');
     if (isHost && r.slots.length < 4) {
       const add = el('button', 'btn ghost small', `${ICONS.pop}<span>Add computer player</span>`);
       add.addEventListener('click', () => c.send({ t: 'addAi' }));
-      sec.appendChild(add);
+      tools.appendChild(add);
     }
+    if (isHost) {
+      const who = segmented([['open', 'Listed in open games'], ['invite', 'Invite only (code)']], r.listed ? 'open' : 'invite', (v) => c.send({ t: 'listed', listed: v === 'open' }));
+      tools.appendChild(who);
+    } else {
+      tools.appendChild(el('span', 'muted', r.listed ? 'Listed in open games' : 'Invite only'));
+    }
+    sec.appendChild(tools);
     p.appendChild(sec);
 
     // Settings: the host chooses; everyone sees them.

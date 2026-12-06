@@ -579,3 +579,18 @@ select.input { padding-right: 24px; background-image: linear-gradient(45deg, tra
 .settings.readonly select:disabled, .slot select:disabled { opacity: 0.8; cursor: default; }
 .mp-unavailable { border-left: 2px solid var(--warn); padding-left: 14px; }
 .mp-unavailable-title { font-family: var(--font-display); font-size: var(--fs-md); color: var(--text); letter-spacing: 0.04em; }
+
+/* Online notices at the top of the screen (reconnecting, catching up, repairing). */
+.net-banner {
+  position: fixed; top: calc(var(--topbar-h) + 10px); left: 50%; transform: translateX(-50%); z-index: 25;
+  padding: 7px 16px; background: var(--panel); border: var(--hair); border-left: 2px solid var(--warn); border-radius: var(--radius);
+  font-family: var(--font-ui); font-size: var(--fs-sm); letter-spacing: 0.03em; color: var(--text); pointer-events: none;
+}
+.mp-games { display: flex; flex-direction: column; gap: 4px; max-height: 260px; overflow: auto; }
+.mp-game { display: grid; grid-template-columns: 1fr auto auto; gap: 14px; align-items: center; padding: 8px 10px; border: var(--hair); border-radius: var(--radius); background: var(--raised); }
+.mp-game-info { display: flex; flex-direction: column; min-width: 0; }
+.mp-game-info b { font-family: var(--font-ui); font-weight: 600; color: var(--text); }
+.mp-game-info span { color: var(--text-2); font-size: var(--fs-xs); }
+.mp-game-count { font-family: var(--font-ui); color: var(--text-1); }
+.mp-rejoin { border-left: 2px solid var(--accent); padding-left: 14px; }
+.mp-room-tools { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
