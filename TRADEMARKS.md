@@ -16,4 +16,6 @@ If you run your own copy, choose your own name and logo:
 - Replace the files in `public/brand/` and the title in `index.html` and `public/manifest.webmanifest`.
 - Change the source link in `src/data/project.ts` to your repository.
 
+How to use the name and logo correctly for the official game is described in [BRAND.md](BRAND.md).
+
 If you're unsure whether a use is fine, open an issue and ask.

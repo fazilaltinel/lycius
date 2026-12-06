@@ -1,15 +1,8 @@
 import { defineConfig } from 'vite';
-import { resolve } from 'node:path';
 
+// brand.html (the logo sheet) is a development page only: `npm run dev` serves it
+// at /brand.html, but it is not part of the production build.
 export default defineConfig({
   worker: { format: 'es' },
   server: { port: 5174 },
-  build: {
-    rollupOptions: {
-      input: {
-        main: resolve(__dirname, 'index.html'),
-        brand: resolve(__dirname, 'brand.html'),
-      },
-    },
-  },
 });

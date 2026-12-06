@@ -69,7 +69,7 @@ The target is 60 fps with 4 players and about 1,000 units, plus a fast first loa
 ## Visual style
 
 - **3D:** grounded and detailed like Rise of Nations, not cartoonish.
-- **Interface:** the Lycius palette, with tokens in `src/ui/theme.css` and `src/data/palette.ts`: bronze `#C8A36A`, limestone `#E4D3B2`, teal `#246A68`, obsidian `#141917`.
+- **Interface:** follow [BRAND.md](BRAND.md), the brand guide with the logo rules, colours, type and interface style. The Lycius palette is bronze `#C8A36A`, limestone `#E4D3B2`, teal `#246A68` and obsidian `#141917`, with tokens in `src/ui/theme.css` and `src/data/palette.ts`. Use the tokens; don't write hex values again.
 - **No generic "AI app" look:** no purple gradients, glow, glassmorphism, emoji or big rounded cards. Use flat fills, 1 px hairlines and 2–4 px corner radii.
 - **Icons** come from the custom SVG set in `src/ui/icons.ts`, drawn on a 24 px grid.
 - **Fonts:** Cinzel for titles, Barlow Condensed for labels and numbers, Inter for text.

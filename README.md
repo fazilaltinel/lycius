@@ -38,7 +38,7 @@ This creates a `dist/` folder of plain files, so no game server is needed. Uploa
 
 ## Help make it better
 
-Bug reports, ideas and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). If you use an AI coding agent, point it to [AGENTS.md](AGENTS.md). [HANDOFF.md](HANDOFF.md) explains how the code is organised.
+Bug reports, ideas and code are welcome. Start with [CONTRIBUTING.md](CONTRIBUTING.md). The colours, fonts and logo rules are in [BRAND.md](BRAND.md). If you use an AI coding agent, point it to [AGENTS.md](AGENTS.md). [HANDOFF.md](HANDOFF.md) explains how the code is organised.
 
 ## License
 
