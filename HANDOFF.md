@@ -150,13 +150,13 @@ These are the targets and the latest measurements:
   - Everything else in the game stays static.
 - **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
-  - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys.
+  - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at `lycius.fazilaltinel.workers.dev`.
   - The custom domain will be lycius.io.
   - Commits use the GitHub no-reply email.
 
 ### Known issues and loose ends
 
-- **Service worker:** it doesn't register inside the Claude app's Browser pane. It's served correctly, so this looks like a limitation of the pane; check in a normal browser.
+- **Service worker:** it doesn't register on localhost inside the Claude app's Browser pane. On the live site (HTTPS) it registers and activates, as checked on 2026-12-06.
 - **Map edge:** the menu film's first shot shows the map's straight sea edge on very wide screens. It's mostly hidden under the dark menu shading.
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
