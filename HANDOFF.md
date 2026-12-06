@@ -137,6 +137,7 @@ These are the targets and the latest measurements:
 
 ## Where things stand
 
+- **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.
 - **Branches:** one per feature, named for it (for example `online-multiplayer`), committed at the end of the work. Plan numbers and internal names stay out of branch names, commit messages and files. **Only the maintainer merges into `main`.**
 - **`main`** contains:
   - The core game: units and movement, economy and borders, combat and capture, ages and research, the computer opponent, the Modern and Information ages, navy, air, and the endgame (nations, wonders, nukes, score).
@@ -160,7 +161,10 @@ These are the targets and the latest measurements:
   - **The official server** runs at `wss://play.lycius.io/ws` (health check: `https://play.lycius.io/health`). It's deployed by the maintainer; the public server repository documents how anyone can host their own.
   - When the server can't take players or can't be reached, the Multiplayer screen says online play is not available at the moment. A support link appears there once `SUPPORT_URL` is set in `src/data/project.ts`.
   - **Checked on lycius.io:** two browsers played the same game, with identical hashes at the same ticks and a clean win when one player left.
-  - **Not done yet:** rejoining after a dropped connection, chat in the interface, and a list of open games.
+  - **Rejoining:** a player whose connection drops has a minute to come back. The game reconnects by itself, or offers "Rejoin the game" on the Multiplayer screen after a reload (seat token in `src/net/seat.ts`). The worker catches up from the server's turns.
+  - **Open games:** a list on the Multiplayer screen; hosts can switch theirs to invite only.
+  - **Desyncs:** the first one is repaired by everyone rebuilding from the turn history; a second one shows a warning.
+  - **Not done yet:** chat in the interface (the server supports it).
 - **Deploying:** the build is a static site: about 19 MB, 272 files, no file over 5 MB.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
   - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06 at **https://lycius.io** (also `www.lycius.io` and `lycius.fazilaltinel.workers.dev`).
