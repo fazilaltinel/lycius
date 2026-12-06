@@ -1220,4 +1220,10 @@ if (import.meta.env.DEV) (window as unknown as { __game: unknown }).__game = { s
 // Offline play: register the service worker in production builds only (dev uses hot reload).
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => void navigator.serviceWorker.register('/sw.js'));
+  // A new version of the offline support has taken over (an update was deployed):
+  // reload once to show the new version, but only from the menu, never mid-game.
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !worker) location.reload();
+  });
 }

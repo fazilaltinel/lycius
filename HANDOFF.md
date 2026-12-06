@@ -129,7 +129,11 @@ These are the targets and the latest measurements:
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.
-- **Loading:** there's a loading bar in the menu, and the service worker caches assets but skips `/audio/` and range requests.
+- **Loading:** there's a loading bar in the menu.
+- **Offline support:** the service worker (`public/sw.js`) caches the game.
+  - The page loads fresh when online, so updates show on the first visit, and from the cache when offline.
+  - Hashed build files are served from the cache. Models and icons are refreshed in the background. Audio is left alone.
+  - When an update to the offline support takes over, the menu reloads once (never during a game).
 
 ## Where things stand
 
@@ -168,7 +172,6 @@ These are the targets and the latest measurements:
 - **Service worker:** it doesn't register on localhost inside the Claude app's Browser pane. On the live site (HTTPS) it registers and activates, as checked on 2026-12-06.
 - **Map edge:** the menu film's first shot shows the map's straight sea edge on very wide screens. It's mostly hidden under the dark menu shading.
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
-- **Updates reach players one visit late:** the service worker answers from its cache first and fetches the new version in the background, so a returning player sees the previous version until they reload. Online, a mismatched protocol is refused with a clear message.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
 
 ## Working on the project
