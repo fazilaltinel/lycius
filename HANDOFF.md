@@ -149,7 +149,8 @@ These are the targets and the latest measurements:
   - The client and server need a protocol-version handshake, so mismatched versions can't play together.
   - Everything else in the game stays static.
 - **Deploying:** the build is a static site. It fits Cloudflare Pages' free plan: about 19 MB, 272 files, no file over 5 MB.
-  - The plan is a public GitHub repository, `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`), connected to Cloudflare Pages: build `npm run build`, output `dist`.
+  - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
+  - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys.
   - The custom domain will be lycius.io.
   - Commits use the GitHub no-reply email.
 

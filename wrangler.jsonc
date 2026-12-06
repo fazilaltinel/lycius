@@ -1,0 +1,9 @@
+// Cloudflare deployment: lycius.io is a Worker that only serves the static build.
+// Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads dist/.
+{
+  "name": "lycius",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./dist"
+  }
+}
