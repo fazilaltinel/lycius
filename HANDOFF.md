@@ -23,7 +23,7 @@ Read this before working on the project. It covers what the game is, how the cod
 
 ```bash
 npm install          # once
-npm run dev          # dev server (Vite), usually http://localhost:5173
+npm run dev          # dev server (Vite) at http://localhost:5174
 npm test             # all Vitest tests (about 80, about 20 s)
 npm run typecheck    # tsc --noEmit
 npm run build        # typecheck + production build into dist/ (about 19 MB, all static)
@@ -45,7 +45,7 @@ npm run build        # typecheck + production build into dist/ (about 19 MB, all
 | `reveal=1` | No fog of war |
 | `brawl=1` | Every army marches to the map centre (stress test) |
 
-Example: `http://localhost:5173/?age=6&army=2&reveal=1&size=small`.
+Example: `http://localhost:5174/?age=6&army=2&reveal=1&size=small`.
 
 The dev-only handle `window.__game` offers `scene()`, `backdrop()`, `send(msg)`, `me()`, `queues()` and `stats()` (fps and sim milliseconds).
 
