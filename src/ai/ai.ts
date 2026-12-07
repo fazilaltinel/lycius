@@ -148,6 +148,16 @@ export class AiPlayer {
     return canAfford(this.me.res, cost);
   }
 
+  /** Resources held back for the next age while saving up for it (set each think by research()). */
+  private reserve: Cost = {};
+
+  /** Affordable without touching what is being saved for the next age. */
+  private affordSpare(cost: Cost): boolean {
+    const res = this.me.res as unknown as Record<string, number>;
+    const keep = this.reserve as Record<string, number | undefined>;
+    return Object.entries(cost).every(([r, n]) => (res[r] ?? 0) - (keep[r] ?? 0) >= (n ?? 0));
+  }
+
   private dist2(a: number, x: number, y: number): number {
     const dx = this.w.ents.x[a] - x, dy = this.w.ents.y[a] - y;
     return dx * dx + dy * dy;
@@ -240,12 +250,28 @@ export class AiPlayer {
     }
     // Workers beyond a gather cap are wasted: free a couple so they get reassigned next time.
     if (!idle.length) {
+      let freed = false;
       for (const r of Object.keys(byRes)) {
         const extra = assigned[r] - useful(r);
         if (extra > 0) {
           issue({ type: 'stop', ids: byRes[r].slice(-Math.min(extra, 3)) });
+          freed = true;
           break;
         }
+      }
+      // Rebalance: a resource far below its share (say every farmer was killed in a raid) takes
+      // two workers from the one furthest above its share. Without this, a town with no food
+      // workers and no food to train new citizens never recovers.
+      if (!freed) {
+        const share = (r: string) => (weight(r) * total) / wsum;
+        let need = '', needGap = 0, extra = '', extraGap = 0;
+        for (const r of Object.keys(GATHER_WEIGHT)) {
+          if (!weight(r)) continue;
+          const gap = share(r) - assigned[r];
+          if (gap > needGap && assigned[r] < useful(r)) { needGap = gap; need = r; }
+          if (-gap > extraGap && byRes[r].length) { extraGap = -gap; extra = r; }
+        }
+        if (need && extra && needGap >= 2 && extraGap >= 1) issue({ type: 'stop', ids: byRes[extra].slice(-2) });
       }
     }
     // Any gather building short of workers while others idle? Also queue a new one if all are full.
@@ -567,9 +593,11 @@ export class AiPlayer {
     const e = w.ents;
     const me = this.me;
     const lib = v.buildings.find((b) => e.kind[b] === EntityKind.Library && e.built[b]);
+    const ageTech = TECH_BASE + me.age + 1;
     const try_ = (b: number, tech: number) => {
       if (!w.canResearch(this.player, e.kind[b], tech)) return false;
-      if (!this.afford(w.itemCost(this.player, tech))) return false;
+      // Everything but the age advance itself leaves the savings for it alone.
+      if (!(tech === ageTech ? this.afford(w.itemCost(this.player, tech)) : this.affordSpare(w.itemCost(this.player, tech)))) return false;
       issue({ type: 'train', building: b, kind: tech, count: 1 });
       return true;
     };
@@ -584,7 +612,10 @@ export class AiPlayer {
       if (crowded) order.push(next('military'));
       // Advance only with a standing army behind you (the first two ages are cheap).
       const armyReady = me.age < 2 || v.army.length >= Math.floor((this.waveSize() * 8) / 10);
-      if (me.age < this.profile.maxAge && armyReady) order.push(TECH_BASE + me.age + 1);
+      const wantAge = me.age < this.profile.maxAge && armyReady && w.canResearch(this.player, EntityKind.Library, ageTech);
+      // Wanted but not yet affordable: save for it (soldiers and other research wait).
+      this.reserve = wantAge && !this.afford(w.itemCost(this.player, ageTech)) ? w.itemCost(this.player, ageTech) : {};
+      if (wantAge) order.push(ageTech);
       // At the city limit with land still to claim: Civic next (more cities, wider borders).
       const roomToGrow = v.cities.length >= me.cityLimit && me.age >= 1 && (this.findSpot(EntityKind.City, v) !== null || this.colonyTarget(v) !== null);
       if (roomToGrow) order.push(next('civic'));
@@ -671,7 +702,7 @@ export class AiPlayer {
       // Supply wagons go with every attack: one, and another for each 30 soldiers (at most three).
       if (def.trains.includes(EntityKind.SupplyWagon) && (ENTITY_DEFS[EntityKind.SupplyWagon].minAge ?? 0) <= this.me.age) {
         const queuedW = q ? q.filter((k) => k === EntityKind.SupplyWagon).length : 0;
-        if (v.wagons.length + queuedW < Math.min(3, 1 + Math.floor(v.army.length / 30)) && this.afford(ENTITY_DEFS[EntityKind.SupplyWagon].cost)) {
+        if (v.wagons.length + queuedW < Math.min(3, 1 + Math.floor(v.army.length / 30)) && this.affordSpare(ENTITY_DEFS[EntityKind.SupplyWagon].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.SupplyWagon, count: 1 });
           continue;
         }
@@ -688,7 +719,7 @@ export class AiPlayer {
       }
       if (best === null) continue;
       const kind = this.me.tiers[ENTITY_DEFS[best].line!];
-      if (!this.afford(ENTITY_DEFS[kind].cost)) continue;
+      if (!this.affordSpare(ENTITY_DEFS[kind].cost)) continue;
       issue({ type: 'train', building: b, kind: best, count: 2 });
       have[ENTITY_DEFS[best].line!] += 2;
     }
@@ -984,7 +1015,9 @@ export class AiPlayer {
       .sort((a, b) => this.dist2(c0, a.s.x * FP, a.s.y * FP) - this.dist2(c0, b.s.x * FP, b.s.y * FP));
     let spot: { x: number; y: number } | null = foes.length ? foes[0].s : null;
     if (!spot) {
-      if (!this.w.players.some((p, i) => this.w.isEnemy(this.player, i) && !p.defeated)) return false;
+      // Search only where a living rival started on our own land; rivals overseas need a navy (see launchInvasion).
+      const rivalHere = this.w.map.starts.some((s, p) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && this.regionAt(s.x * FP, s.y * FP) === home);
+      if (!rivalHere) return false;
       const from = v.army.length ? v.army[0] : c0;
       let bd2 = Infinity;
       for (let y = 4; y < S; y += 8) for (let x = 4; x < S; x += 8) {
