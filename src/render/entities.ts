@@ -831,8 +831,10 @@ export class EntityRenderer {
         return true;
       }, (p) => artilleryModel(p, 1)),
       [SUPPLY_TRUCK]: kitOr(this.group, (n, t) => {
-        if (!fit(n, t, 'pp/truck', 0, 0, 0.5, -1, 1.02, -Math.PI / 2)) return false;
-        t.push(new THREE.BoxGeometry(0.34, 0.14, 0.44).translate(0, 0.52, 0.22));
+        // The model is scaled before it is turned: w is its length. About 0.37 wide, 0.42 tall, 1.0 long.
+        if (!fit(n, t, 'pp/truck', 0, 0, 1.0, -1, 2.04, -Math.PI / 2)) return false;
+        // Team-coloured tarp over the cargo bed (a half cylinder along the truck).
+        t.push(new THREE.CylinderGeometry(0.16, 0.16, 0.48, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.3, -0.2));
         return true;
       }, (p) => armorModel(p, 0)),
       [MOTOR_SCOUT]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/jeep', 0, 0, 0.55, -1, 0.85, Math.PI), (p) => armorModel(p, 0)),
