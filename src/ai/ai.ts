@@ -30,13 +30,19 @@ interface DifficultyProfile {
   counters: boolean;
   /** Ignores fog of war. */
   fullVision: boolean;
+  /** Most soldiers kept at once (0: up to the population cap). */
+  armyCap: number;
+  /** Most soldiers sent in one attack in the first ten minutes, growing by as much every ten minutes after; the rest stay home (0: everyone). */
+  waveCap: number;
 }
 
 export const DIFFICULTY: Record<Difficulty, DifficultyProfile> = {
-  easy: { think: 30, citizensBase: 10, citizensPerAge: 3, waveBase: 10, wavePerAge: 3, firstAttack: 600, maxAge: 3, counters: false, fullVision: false },
-  moderate: { think: 15, citizensBase: 14, citizensPerAge: 4, waveBase: 12, wavePerAge: 4, firstAttack: 480, maxAge: 5, counters: false, fullVision: false },
-  hard: { think: 10, citizensBase: 22, citizensPerAge: 6, waveBase: 18, wavePerAge: 5, firstAttack: 420, maxAge: 7, counters: true, fullVision: false },
-  tough: { think: 8, citizensBase: 26, citizensPerAge: 7, waveBase: 20, wavePerAge: 6, firstAttack: 400, maxAge: 7, counters: true, fullVision: true },
+  // Easy and Moderate keep a modest army and attack with part of it, so a player who is still
+  // learning the controls is not overrun by everything a Deathmatch stockpile can buy.
+  easy: { think: 30, citizensBase: 10, citizensPerAge: 3, waveBase: 10, wavePerAge: 3, firstAttack: 600, maxAge: 3, counters: false, fullVision: false, armyCap: 45, waveCap: 25 },
+  moderate: { think: 15, citizensBase: 14, citizensPerAge: 4, waveBase: 12, wavePerAge: 4, firstAttack: 480, maxAge: 5, counters: false, fullVision: false, armyCap: 100, waveCap: 50 },
+  hard: { think: 10, citizensBase: 22, citizensPerAge: 6, waveBase: 18, wavePerAge: 5, firstAttack: 420, maxAge: 7, counters: true, fullVision: false, armyCap: 0, waveCap: 0 },
+  tough: { think: 8, citizensBase: 26, citizensPerAge: 7, waveBase: 20, wavePerAge: 6, firstAttack: 400, maxAge: 7, counters: true, fullVision: true, armyCap: 0, waveCap: 0 },
 };
 
 /** Share of citizens per resource (before gather caps). */
@@ -67,6 +73,8 @@ export class AiPlayer {
   private lastOrder = 0;
   private scouted = false;
   private waveStrength = 0;
+  /** Units of the current attack when the wave is capped (null: the whole army). */
+  private wave: Set<number> | null = null;
   /** Decisions start a little later per player so the four AIs do not all think on one tick. */
   private offset: number;
   /**
@@ -707,6 +715,7 @@ export class AiPlayer {
           continue;
         }
       }
+      if (this.profile.armyCap && v.army.length >= this.profile.armyCap) continue;
       // The line this building makes that is furthest below its share.
       let best: EntityKind | null = null, bestGap = -1e9;
       for (const base of def.trains) {
@@ -788,11 +797,24 @@ export class AiPlayer {
         if (this.needsNavy(v)) this.launchInvasion(v, tick, issue);
         return;
       }
+      // The wave: everyone, or (Easy, Moderate) the units nearest the target up to the cap.
+      // The cap grows by its own size every ten minutes, so later waves can still break a defended city.
+      let wave = v.army;
+      const cap = this.profile.waveCap * (1 + Math.floor(tick / 6000));
+      if (cap && wave.length > cap) {
+        wave = [...wave].sort((a, b) => this.dist2(a, this.targetX, this.targetY) - this.dist2(b, this.targetX, this.targetY) || a - b).slice(0, cap);
+        this.wave = new Set(wave);
+      } else this.wave = null;
       this.mode = 'attack';
-      this.waveStrength = v.army.length;
-      issue({ type: 'attackMove', ids: v.army, x: this.targetX, y: this.targetY });
+      this.waveStrength = wave.length;
+      issue({ type: 'attackMove', ids: wave, x: this.targetX, y: this.targetY });
       this.lastOrder = tick;
       return;
+    }
+    // Attacking with a capped wave: only its units take part; the rest hold at home.
+    if (this.wave) {
+      v = { ...v, army: v.army.filter((u) => this.wave!.has(u)) };
+      if (!v.army.length) { this.mode = 'build-up'; this.wave = null; return; }
     }
 
     // Overseas, only the units on the target's island take part.
@@ -945,6 +967,7 @@ export class AiPlayer {
       if (!this.pickTarget(v, region)) { this.mode = 'build-up'; return true; }
       this.mode = 'attack';
       this.waveStrength = landed.length;
+      this.wave = null;
       issue({ type: 'attackMove', ids: landed, x: this.targetX, y: this.targetY });
       this.lastOrder = tick;
       return true;
@@ -1039,7 +1062,7 @@ export class AiPlayer {
     if (!v.wagons.length) return;
     const e = this.w.ents;
     let x: number, y: number;
-    const field = v.army.filter((u) => !e.hidden[u]);
+    const field = v.army.filter((u) => !e.hidden[u] && (!this.wave || this.wave.has(u)));
     if (this.mode === 'attack' && field.length) {
       x = 0; y = 0;
       for (const u of field) { x += e.x[u]; y += e.y[u]; }
