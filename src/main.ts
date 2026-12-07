@@ -430,6 +430,8 @@ function handleEvent(ev: SimEvent) {
 function start(m: Extract<FromWorker, { t: 'ready' }>) {
   setOwnerColors(setup.players.map((p) => p.color));
   scene = new GameScene(canvas, m.map);
+  // An id reused for another entity leaves every control group.
+  scene.entities.onReplaced = (id) => { for (const [n, ids] of groups) groups.set(n, ids.filter((x) => x !== id)); };
   mapData = m.map;
   depositAt = new Map(m.map.deposits.map((d, i) => [d.y * m.map.size + d.x, i]));
   scene.effects.onImpact = (w, x, z) => sound.play(w === 'bomb' || w === 'artillery' ? 'blastBig' : 'blast', { x, z });
@@ -874,7 +876,7 @@ function handleGroupKey(n: number, ctrl: boolean, shift: boolean) {
     groups.set(n, [...g]);
     return;
   }
-  const ids = (groups.get(n) ?? []).filter((id) => scene!.entities.ents.has(id));
+  const ids = (groups.get(n) ?? []).filter((id) => scene!.entities.ents.get(id)?.owner === LOCAL);
   groups.set(n, ids);
   sel.clear();
   ids.forEach((id) => sel.add(id));
