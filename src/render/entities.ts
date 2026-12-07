@@ -54,6 +54,10 @@ export interface RenderEnt {
   airX?: number; airY?: number; airZ?: number;
   /** Workers (buildings) or task target (units). */
   aux: number;
+  /** Full health (cities grow with their owner's age; capitals have double). */
+  maxHp: number;
+  /** Captured city still joining its new nation: ticks left (0 otherwise). */
+  assim: number;
   /** Raw fixed-point position. */
   fx: number;
   fy: number;
@@ -947,7 +951,7 @@ export class EntityRenderer {
     for (const e of this.ents.values()) {
       if (!e.seen) continue;
       const def = ENTITY_DEFS[e.kind];
-      const frac = Math.max(0, Math.min(1, e.hp / def.hp));
+      const frac = Math.max(0, Math.min(1, e.hp / (e.maxHp || def.hp)));
       const selected = this.selected.has(e.id);
       let alpha = 1;
       if (def.building) {
@@ -988,7 +992,7 @@ export class EntityRenderer {
         if (ENTITY_DEFS[buf[o + 1]]?.building) this.onNewBuilding(buf[o + 1], buf[o + 3], buf[o + 4]);
         e = {
           id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
-          build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0,
+          build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0, maxHp: buf[o + 9], assim: 0,
         };
         this.ents.set(id, e);
       } else {
@@ -1008,6 +1012,8 @@ export class EntityRenderer {
       e.attacking = (buf[o + 7] & 8) !== 0;
       e.landed = (buf[o + 7] & 16) !== 0;
       e.aux = buf[o + 8];
+      e.maxHp = buf[o + 9] || ENTITY_DEFS[e.kind].hp;
+      e.assim = buf[o + 10];
     }
     for (const id of this.ents.keys()) if (!seen.has(id)) { this.ents.delete(id); this.selected.delete(id); }
     this.lastSnapTime = now;
@@ -1227,7 +1233,7 @@ export class EntityRenderer {
         // Units: the ring is the health ring, sized to the body.
         const k = def.radius > 0.45 ? def.radius / 0.4 : 1;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(k, 1, k));
-        const frac = Math.max(0, Math.min(1, e.hp / def.hp));
+        const frac = Math.max(0, Math.min(1, e.hp / (e.maxHp || def.hp)));
         this.rings.push(mat, frac, this.bars.peek(e.id, frac), this.colors[e.owner] ?? this.colors[0]);
         r++;
       }

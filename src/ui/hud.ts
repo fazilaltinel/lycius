@@ -1,3 +1,4 @@
+import { cityGunPct, cityHp } from '../sim/world';
 import { AGES } from '../data/ages';
 import { canAfford, Cost, ENTITY_DEFS, EntityKind } from '../data/entities';
 import { nationOf } from '../data/nations';
@@ -120,6 +121,7 @@ export class Hud {
   onIdle: () => void = () => {};
   private ttTimer = 0;
   private ttTarget: HTMLElement | null = null;
+  private cmdLatest = new Map<string, CommandButton>();
   private ttContent: (() => { title: string; key: string; desc: string; cost?: Cost; time?: number }) | null = null;
   private lastSelKey = '';
   private lastCmdKey = '';
@@ -128,6 +130,8 @@ export class Hud {
   onCommand: (id: string) => void = () => {};
   onCancelTrain: (building: number, index: number) => void = () => {};
   onMenu: () => void = () => {};
+  /** Every player's age (cities' strength depends on it). */
+  playerAges: number[] = [];
   /** The top bar's score: opens the teams panel. */
   onTeams: () => void = () => {};
 
@@ -335,13 +339,13 @@ export class Hud {
       const grid = el('div', 'sel-grid');
       for (const e of ents.slice(0, 36)) {
         const d = ENTITY_DEFS[e.kind];
-        grid.appendChild(el('div', 'sel-unit', `${ICONS[iconFor(e.kind)]}<span class="hp"><i style="width:${(e.hp / d.hp) * 100}%"></i></span>`));
+        grid.appendChild(el('div', 'sel-unit', `${ICONS[iconFor(e.kind)]}<span class="hp"><i style="width:${(e.hp / (e.maxHp || d.hp)) * 100}%"></i></span>`));
       }
       this.selBody.appendChild(grid);
       return;
     }
 
-    const hpPct = Math.max(0, Math.min(100, (first.hp / def.hp) * 100));
+    const hpPct = Math.max(0, Math.min(100, (first.hp / (first.maxHp || def.hp)) * 100));
     const top = el('div', 'sel-row');
     top.appendChild(el('div', 'hpbar', `<i style="width:${hpPct}%"></i>`));
     this.selBody.appendChild(top);
@@ -351,14 +355,21 @@ export class Hud {
       w.append(el('div', 'label', label), el('div', 'num', value));
       stats.appendChild(w);
     };
-    stat('Hit points', `${first.hp} / ${def.hp}`);
+    stat('Hit points', `${first.hp.toLocaleString('en-US')} / ${(first.maxHp || def.hp).toLocaleString('en-US')}`);
+    if (first.assim > 0) { const s = Math.ceil(first.assim / 10); stat('Assimilating', `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`); }
     if (def.building && first.build < 1000) stat('Built', `${Math.floor(first.build / 10)}%`);
     if (def.gather && first.build >= 1000) {
       stat('Workers', `${first.aux} / ${def.gather.slots}`);
       stat(RESOURCE_LABEL[def.gather.resource], `+${first.aux * def.gather.rate}/min`);
     }
     if (def.attack) {
-      stat('Attack', `${def.attack.damage}${def.attack.range >= 1 ? ` · range ${def.attack.range}` : ''}`);
+      // A city's guns grow with its owner's age; a capital's hit twice as hard.
+      let dmg = def.attack.damage;
+      if (first.kind === EntityKind.City) {
+        const age = this.playerAges[first.owner] ?? 0;
+        dmg = Math.floor((dmg * cityGunPct(age, first.maxHp > cityHp(def.hp, age, false))) / 100);
+      }
+      stat('Attack', `${dmg}${def.attack.range >= 1 ? ` · range ${def.attack.range}` : ''}`);
     }
     if (!def.building) stat('Speed', def.speed.toFixed(1));
     if (def.builder) stat('Task', first.task === 1 ? 'Building' : first.task === 2 ? 'Gathering' : 'Idle');
@@ -389,6 +400,8 @@ export class Hud {
   }
 
   setCommands(buttons: CommandButton[], armed?: string) {
+    // Tooltips read the latest version of their button (prices and costs change while hovering).
+    this.cmdLatest = new Map(buttons.map((b) => [b.id, b]));
     const key = buttons.map((b) => `${b.id}:${b.enabled}:${b.badge ?? ''}:${b.on ? 1 : 0}`).join('|') + '#' + (armed ?? '');
     this.buttons = buttons;
     if (key === this.lastCmdKey) return;
@@ -402,7 +415,7 @@ export class Hud {
         btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;
         btn.disabled = !b.enabled;
         btn.addEventListener('click', () => b.enabled && this.onCommand(b.id));
-        this.attachTooltip(btn, () => ({ title: b.title, key: gk, desc: b.desc, cost: b.cost, time: b.time }));
+        this.attachTooltip(btn, () => { const c = this.cmdLatest.get(b.id) ?? b; return { title: c.title, key: gk, desc: c.desc, cost: c.cost, time: c.time }; });
       }
       this.cmdGrid.appendChild(btn);
     }

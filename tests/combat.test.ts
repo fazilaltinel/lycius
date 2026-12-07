@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ENTITY_DEFS, EntityKind } from '../src/data/entities';
 import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
-import { ATTRITION_EVERY, GameSetup, World } from '../src/sim/world';
+import { ASSIMILATE_TICKS, ATTRITION_EVERY, cityHp, GameSetup, World } from '../src/sim/world';
 
 const setup = (seed = 5): GameSetup => ({
   seed, mapSize: 'medium', mapType: 'continental', startResources: 'deathmatch',
@@ -77,18 +77,66 @@ describe('combat', () => {
   it('infantry captures a city; siege razes it', () => {
     const cap = new World(setup());
     const city = [...Array(cap.ents.count).keys()].find((i) => cap.ents.owner[i] === 1 && cap.ents.kind[i] === EntityKind.City)!;
+    // A second city keeps player 1 in the game once the first falls.
+    cap.spawnAt(EntityKind.City, 1, cap.map.starts[1].x * FP, (cap.map.starts[1].y + 20) * FP);
     cap.ents.hp[city] = 40;
     const men = [0, 1, 2, 3].map((k) => cap.spawnAt(EntityKind.Spearman, 0, cap.ents.x[city] + (k - 1.5) * FP, cap.ents.y[city] + 4 * FP));
     run(cap, 200, [{ type: 'attack', ids: men, target: city }]);
     expect(cap.ents.alive[city]).toBe(1);
     expect(cap.ents.owner[city]).toBe(0);
-    expect(cap.territory.ownerAt(Math.floor(cap.ents.x[city] / FP), Math.floor(cap.ents.y[city] / FP))).toBe(0);
+    // Assimilating: its land is nobody's yet; it joins after 2:13 and then claims its borders.
+    const tile = () => cap.territory.ownerAt(Math.floor(cap.ents.x[city] / FP), Math.floor(cap.ents.y[city] / FP));
+    expect(cap.assimilating.has(city)).toBe(true);
+    expect(tile()).not.toBe(0);
+    run(cap, ASSIMILATE_TICKS);
+    expect(cap.assimilating.has(city)).toBe(false);
+    expect(tile()).toBe(0);
 
     const raze = new World(setup());
     raze.ents.hp[city] = 30;
     const cat = raze.spawnAt(EntityKind.Catapult, 0, raze.ents.x[city], raze.ents.y[city] + 8 * FP);
     run(raze, 200, [{ type: 'attack', ids: [cat], target: city }]);
     expect(raze.ents.alive[city] === 1 && raze.ents.kind[city] === EntityKind.City).toBe(false);
+  });
+
+  it('cities grow tougher with the age; the capital has double health and guns', () => {
+    const w = new World({ ...setup(), startAge: 5 });
+    const e = w.ents;
+    const cap = w.capitals[1];
+    expect(e.hp[cap]).toBe(cityHp(ENTITY_DEFS[EntityKind.City].hp, 5, true));
+    expect(w.maxHp(cap)).toBeGreaterThan(2 * cityHp(ENTITY_DEFS[EntityKind.City].hp, 5, false));
+    expect(cityHp(3000, 7, false)).toBeGreaterThan(cityHp(3000, 2, false) * 3);
+    // Advancing an age keeps the city's share of health.
+    const w2 = new World(setup());
+    const c2 = w2.capitals[0];
+    w2.ents.hp[c2] = Math.floor(w2.maxHp(c2) / 2);
+    w2.players[0].res.food = w2.players[0].res.timber = w2.players[0].res.knowledge = 99999;
+    const lib = w2.spawnAt(EntityKind.Library, 0, w2.ents.x[c2] + 8 * FP, w2.ents.y[c2]);
+    run(w2, 1200, [{ type: 'train', building: lib, kind: 1001, count: 1 }]);
+    expect(w2.players[0].age).toBe(1);
+    expect(w2.ents.hp[c2]).toBe(Math.floor(w2.maxHp(c2) / 2));
+  });
+
+  it('an assimilating city cannot be retaken, train or shoot', () => {
+    const w = new World(setup());
+    const e = w.ents;
+    const city = w.capitals[1];
+    w.spawnAt(EntityKind.City, 1, w.map.starts[1].x * FP, (w.map.starts[1].y + 20) * FP);
+    e.hp[city] = 40;
+    const men = [0, 1, 2, 3].map((k) => w.spawnAt(EntityKind.Spearman, 0, e.x[city] + (k - 1.5) * FP, e.y[city] + 4 * FP));
+    run(w, 200, [{ type: 'attack', ids: men, target: city }]);
+    expect(e.owner[city]).toBe(0);
+    expect(w.capitals[1]).toBe(-1); // a lost capital is gone for good
+    // The old owner strikes back at once: the city holds at 1 HP and stays player 0's.
+    e.hp[city] = 40;
+    const back = [0, 1, 2, 3].map((k) => w.spawnAt(EntityKind.Spearman, 1, e.x[city] + (k - 1.5) * FP, e.y[city] - 4 * FP));
+    run(w, 200, [{ type: 'attack', ids: back, target: city }], 1);
+    expect(e.owner[city]).toBe(0);
+    expect(e.hp[city]).toBeGreaterThanOrEqual(1);
+    // No training meanwhile.
+    w.players[0].res.food = 9999;
+    run(w, 5, [{ type: 'train', building: city, kind: EntityKind.Citizen, count: 1 }]);
+    expect(w.trainQueues.get(city)).toBeUndefined();
   });
 
   /** Health a unit of `kind` loses over `n` attrition rounds deep in the enemy's land, kept on the move unless `still`. */

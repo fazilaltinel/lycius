@@ -11,7 +11,8 @@ import { ResourceBag } from './data/resources';
  * [id, kind, owner, x, y, hp, build‰ (1000 = finished), task | working << 2 | attacking << 3, aux]
  * aux = working gatherers for buildings; attack target (when attacking) or task target for units.
  */
-export const SNAP_STRIDE = 9;
+/** Per entity: id, kind, owner, x, y, hp, build or fuel, flags, aux, max hp, assimilation ticks left. */
+export const SNAP_STRIDE = 11;
 
 export interface QueueSnap {
   building: number;
@@ -87,6 +88,8 @@ export type FromWorker =
       cities: [number, string][];
       /** Ruins already collected (deposit indices). */
       ruins: number[];
+      /** Market price per lot of 100, in wealth (TRADE_RESOURCES order). */
+      prices: number[];
       /** Average milliseconds per simulation tick (performance readout). */
       stepMs: number;
     };

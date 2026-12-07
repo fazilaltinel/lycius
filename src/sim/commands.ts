@@ -1,3 +1,4 @@
+import type { TradeResource } from '../data/market';
 /** Army formations, as in RoN: the shape a group takes and holds while it marches. */
 export type Formation = 'line' | 'box' | 'column';
 
@@ -20,6 +21,8 @@ export type Command =
   | { type: 'surrender' }
   /** Fire a stored missile (a nuke unless `missile` says rocket) from a silo at a map point. */
   | { type: 'launch'; silo: number; x: number; y: number; missile?: 'rocket' | 'nuke' }
+  /** Buy or sell lots of 100 at a market you own, for wealth. */
+  | { type: 'trade'; resource: TradeResource; buy: boolean; lots: number }
   /** Land units walk to a transport and board it. */
   | { type: 'board'; ids: number[]; transport: number }
   /** A transport sails to the nearest shore by (x, y) and lands its cargo. */

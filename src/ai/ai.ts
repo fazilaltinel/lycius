@@ -1,6 +1,7 @@
 import { HUNTERS_PER_ANIMAL } from '../data/animals';
 import { AIR_DEFENSES, airDefenseFor, canAfford, Cost, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
+import { TRADE_RESOURCES, TradeResource } from '../data/market';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
 import { Command } from '../sim/commands';
 import { FP, isqrt } from '../sim/fixed';
@@ -156,8 +157,9 @@ export class AiPlayer {
     return canAfford(this.me.res, cost);
   }
 
-  /** Resources held back for the next age while saving up for it (set each think by research()). */
+  /** Resources held back for a new city or the next age while saving up (set each think by research()). */
   private reserve: Cost = {};
+  private savingForCity = false;
 
   /** Affordable without touching what is being saved for the next age. */
   private affordSpare(cost: Cost): boolean {
@@ -199,6 +201,8 @@ export class AiPlayer {
         }
       }
     }
+
+    this.trade(v, issue);
 
     // Who works where.
     const assigned: Record<string, number> = { food: 0, timber: 0, metal: 0, knowledge: 0, wealth: 0, oil: 0 };
@@ -300,6 +304,30 @@ export class AiPlayer {
     }
   }
 
+  /**
+   * The market: buy what we are short of (what we are saving for, or the basics running dry)
+   * and sell big surpluses for wealth. At most one purchase and one sale per think.
+   */
+  private trade(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    const w = this.w;
+    const e = w.ents;
+    if (!v.buildings.some((b) => e.kind[b] === EntityKind.Market && e.built[b]) || w.embargoed(this.player)) return;
+    const res = this.me.res as unknown as Record<string, number>;
+    const keep = this.reserve as Record<string, number | undefined>;
+    let need: TradeResource | null = null, worst = 0;
+    let surplus: TradeResource | null = null, most = 0;
+    TRADE_RESOURCES.forEach((r, i) => {
+      if (r === 'oil' && this.me.age < 5) return;
+      const want = Math.max(keep[r] ?? 0, 250);
+      const short = want - res[r];
+      if (short > worst && res.wealth >= w.prices[i] + 50) { worst = short; need = r; }
+      const extra = res[r] - Math.max(3000, (keep[r] ?? 0) + 1500);
+      if (extra > most && w.prices[i] >= 60) { most = extra; surplus = r; }
+    });
+    if (need) issue({ type: 'trade', resource: need, buy: true, lots: 1 });
+    if (surplus && surplus !== need) issue({ type: 'trade', resource: surplus, buy: false, lots: 1 });
+  }
+
   /** A visible animal within reach of one of our cities that still has room for a hunter, or -1. */
   private preyNear(v: ReturnType<AiPlayer['view']>): number {
     const w = this.w;
@@ -339,9 +367,11 @@ export class AiPlayer {
     }
     if (building.length >= 2) return;
 
-    const place = (kind: EntityKind, near?: { x: number; y: number }) => {
+    const place = (kind: EntityKind, near?: { x: number; y: number }, spare = true) => {
       const def = ENTITY_DEFS[kind];
-      if (!this.afford(def.cost) || (def.minAge ?? 0) > me.age) return false;
+      // Other buildings leave the savings for a city or the next age alone.
+      const cost = w.itemCost(this.player, kind);
+      if (!(spare && kind !== EntityKind.City ? this.affordSpare(cost) : this.afford(cost)) || (def.minAge ?? 0) > me.age) return false;
       const spot = this.findSpot(kind, v, near);
       if (!spot) return false;
       const ids = this.pickWorkers(this.onLandOf(v, spot[0], spot[1]), 3);
@@ -353,7 +383,7 @@ export class AiPlayer {
     // 0. Rivals across the water: a dock comes first.
     if (this.needsNavy(v) && !v.buildings.some((b) => e.kind[b] === EntityKind.Dock) && place(EntityKind.Dock)) return;
     // 1. Gather building we ran out of.
-    if (this.needGather && place(GATHER_BUILDING[this.needGather])) return;
+    if (this.needGather && place(GATHER_BUILDING[this.needGather], undefined, false)) return;
     // 1b. Short of metal with ore free in our land: another mine (up to two per city). Metal is
     // what every late army and missile needs, and nothing else turns into it.
     const mines = v.buildings.filter((b) => e.kind[b] === EntityKind.Mine).length;
@@ -367,6 +397,8 @@ export class AiPlayer {
     const counts = new Map<number, number>();
     for (const b of v.buildings) counts.set(e.kind[b], (counts.get(e.kind[b]) ?? 0) + 1);
     const seen = new Map<number, number>();
+    // Saving up but short of something: the first market comes first, as trading fills the gap.
+    if (this.savingForCity && !counts.get(EntityKind.Market) && place(EntityKind.Market, undefined, false)) return;
     for (const [kind, age] of BUILD_ORDER) {
       seen.set(kind, (seen.get(kind) ?? 0) + 1);
       if (me.age < age) continue;
@@ -610,6 +642,11 @@ export class AiPlayer {
     const me = this.me;
     const lib = v.buildings.find((b) => e.kind[b] === EntityKind.Library && e.built[b]);
     const ageTech = TECH_BASE + me.age + 1;
+    // Savings: a new city first (below the city limit, with land to settle), else the next age (below).
+    const cityCost = w.itemCost(this.player, EntityKind.City);
+    this.savingForCity = v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !this.afford(cityCost)
+      && !v.buildings.some((b) => e.kind[b] === EntityKind.City && !e.built[b]) && this.findSpot(EntityKind.City, v) !== null;
+    this.reserve = this.savingForCity ? cityCost : {};
     const try_ = (b: number, tech: number) => {
       if (!w.canResearch(this.player, e.kind[b], tech)) return false;
       // Everything but the age advance itself leaves the savings for it alone.
@@ -629,8 +666,8 @@ export class AiPlayer {
       // Advance only with a standing army behind you (the first two ages are cheap).
       const armyReady = me.age < 2 || v.army.length >= Math.floor((this.waveSize() * 8) / 10);
       const wantAge = me.age < this.profile.maxAge && armyReady && w.canResearch(this.player, EntityKind.Library, ageTech);
-      // Wanted but not yet affordable: save for it (soldiers and other research wait).
-      this.reserve = wantAge && !this.afford(w.itemCost(this.player, ageTech)) ? w.itemCost(this.player, ageTech) : {};
+      // Wanted but not yet affordable: save for it (soldiers and other research wait), unless a city is being saved for.
+      if (!this.savingForCity && wantAge && !this.afford(w.itemCost(this.player, ageTech))) this.reserve = w.itemCost(this.player, ageTech);
       if (wantAge) order.push(ageTech);
       // At the city limit with land still to claim: Civic next (more cities, wider borders).
       const roomToGrow = v.cities.length >= me.cityLimit && me.age >= 1 && (this.findSpot(EntityKind.City, v) !== null || this.colonyTarget(v) !== null);
@@ -706,9 +743,9 @@ export class AiPlayer {
         const boats = e.count ? [...Array(e.count).keys()].filter((i) => e.alive[i] && e.owner[i] === this.player && e.kind[i] === EntityKind.FishingBoat).length : 0;
         const queuedF = q ? q.filter((k) => k === EntityKind.FishingBoat).length : 0;
         const wantF = w.map.deposits.some((d) => d.kind === DepositKind.Fish || d.kind === DepositKind.Whale) ? 2 + v.cities.length : 0;
-        if (boats + queuedF < wantF && this.afford(ENTITY_DEFS[EntityKind.FishingBoat].cost)) {
+        if (boats + queuedF < wantF && this.affordSpare(ENTITY_DEFS[EntityKind.FishingBoat].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.FishingBoat, count: 1 });
-        } else if (v.transports.length + queuedT < wantT && this.afford(ENTITY_DEFS[EntityKind.Transport].cost)) {
+        } else if (v.transports.length + queuedT < wantT && this.affordSpare(ENTITY_DEFS[EntityKind.Transport].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.Transport, count: 1 });
         } else if (v.fleet.length + (q ? q.filter((k) => ENTITY_DEFS[k]?.line === 'naval').length : 0) < this.fleetWanted(v) && this.afford(ENTITY_DEFS[ship].cost)) {
           issue({ type: 'train', building: b, kind: EntityKind.Galley, count: 1 });

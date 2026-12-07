@@ -5,6 +5,7 @@ import {
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
 import { DepositKind, MapSize, MapType, RARE_INCOME } from '../data/terrain';
+import { BASE_PRICE, PRICE_DRIFT_EVERY, PRICE_MAX, PRICE_MIN, PRICE_STEP, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from '../data/market';
 import { StampedCommand, Formation } from './commands';
 import { FP, isqrt } from './fixed';
 import { PassGrid } from './grid';
@@ -130,6 +131,8 @@ export type SimEvent =
   | { t: 'hit'; target: number; owner: number; attackerOwner: number; x: number; y: number; melee?: boolean }
   | { t: 'death'; id: number; kind: number; owner: number; x: number; y: number }
   | { t: 'capture'; id: number; from: number; to: number; x: number; y: number }
+  | { t: 'assimilated'; id: number; owner: number; x: number; y: number }
+  | { t: 'trade'; owner: number; resource: TradeResource; buy: boolean; lots: number; wealth: number }
   | { t: 'attrition'; owner: number; x: number; y: number }
   | { t: 'tech'; owner: number; tech: number }
   | { t: 'defeat'; owner: number }
@@ -157,6 +160,28 @@ const ATTRITION_AGE_PCT = 25;
 const LEASH = 9;
 /** A city drops to this share of HP (percent) when captured. */
 const CAPTURE_HP_PCT = 30;
+/** Ticks a captured city takes to join its new nation (2:13, as in the genre's classic). */
+export const ASSIMILATE_TICKS = 1330;
+
+/**
+ * City health by age, in tenths of the base. Cities grow gently, so armies can still take them;
+ * the capital has two and a half times as much and stays the hardest prize in every age (50
+ * soldiers need about a minute for an undefended one).
+ */
+const CITY_HP_TENTHS = [10, 12, 15, 18, 22, 28, 40, 60];
+/** A capital's health relative to a city's, in percent. */
+const CAPITAL_HP_PCT = 250;
+
+/** City health for its owner's age; a capital has two and a half times as much. */
+export function cityHp(base: number, age: number, capital: boolean): number {
+  const hp = Math.floor((base * CITY_HP_TENTHS[Math.max(0, Math.min(7, age))]) / 10);
+  return capital ? Math.floor((hp * CAPITAL_HP_PCT) / 100) : hp;
+}
+
+/** City guns: damage in percent of the base, rising with the owner's age; a capital's hit twice as hard. */
+export function cityGunPct(age: number, capital: boolean): number {
+  return (100 + 80 * age) * (capital ? 2 : 1);
+}
 
 const zeroBag = (): ResourceBag => ({ food: 0, timber: 0, metal: 0, wealth: 0, knowledge: 0, oil: 0 });
 
@@ -309,6 +334,12 @@ export class World {
   readonly fishing = new Map<number, number>();
   /** Ruins (deposit indices) already collected. */
   readonly ruinsTaken = new Set<number>();
+  /** Market prices per lot of 100, in wealth, shared by every player (TRADE_RESOURCES order). */
+  readonly prices: number[] = TRADE_RESOURCES.map(() => BASE_PRICE);
+  /** Each player's capital (their starting city), or -1 once it is lost. */
+  readonly capitals: number[] = [];
+  /** Captured cities still assimilating: ticks left. No borders, guns or training, and no recapture, until done. */
+  readonly assimilating = new Map<number, number>();
   /** Rare resources inside each player's borders, refreshed when borders change. */
   private rareCache = { version: -1, owner: [] as number[] };
   /** City names by entity id; a city keeps its name when captured. */
@@ -394,7 +425,7 @@ export class World {
       // Even footprint: anchor on a tile corner so the model centers on its footprint.
       const cx = s.x * FP;
       const cy = s.y * FP;
-      this.spawnAt(EntityKind.City, pid, cx, cy);
+      this.capitals[pid] = this.spawnAt(EntityKind.City, pid, cx, cy);
       const offsets: [number, number][] = [[-4, 3], [-2, 4], [0, 4.5], [2, 4], [4, 3]];
       offsets.forEach(([ox, oy]) => this.spawnAt(EntityKind.Citizen, pid, cx + ox * FP, cy + oy * FP));
       this.spawnAt(EntityKind.Scout, pid, cx + 5 * FP, cy - 2 * FP);
@@ -474,6 +505,8 @@ export class World {
         this.spawnAt(EntityKind.Citizen, pid, cx + ((k % 8) - 4) * FP, cy + (6 + Math.floor(k / 8)) * FP);
       }
     });
+    // Starting cities: full health for their age, and double for the capital.
+    for (let i = 0; i < this.ents.count; i++) if (this.ents.alive[i] && this.ents.kind[i] === EntityKind.City) this.ents.hp[i] = this.maxHp(i);
     this.recomputeTerritory();
     this.updateVisibility();
     setup.players.forEach((p, id) => { if (p.ai) this.brains.push(new AiPlayer(this, id, p.difficulty ?? 'moderate')); });
@@ -512,7 +545,7 @@ export class World {
       if (f) { x = f[0] * FP + FP / 2; y = f[1] * FP + FP / 2; }
     }
     const id = this.ents.spawn(kind, owner, x, y);
-    if (kind === EntityKind.City && owner >= 0) this.nameCity(id, owner);
+    if (kind === EntityKind.City && owner >= 0) { this.nameCity(id, owner); if (built) this.ents.hp[id] = this.maxHp(id); }
     if (def.line && owner >= 0) {
       const pct = this.players[owner].mods.lineSpeedPct[def.line];
       if (pct) this.ents.speed[id] = Math.round((def.speed * FP * pct) / (TICK_HZ * 100));
@@ -547,11 +580,19 @@ export class World {
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i] || !e.built[i]) continue;
       const def = ENTITY_DEFS[e.kind[i]];
-      if (!def.border) continue;
+      if (!def.border || this.assimilating.has(i)) continue;
       const civic = this.players[e.owner[i]].levels.civic;
       cities.push({ id: i, owner: e.owner[i], tx: Math.floor(e.x[i] / FP), ty: Math.floor(e.y[i] / FP), radius: def.border + civic + this.players[e.owner[i]].mods.borderBonus });
     }
     this.territory.recompute(cities);
+  }
+
+  /** Full health. Cities grow with their owner's age and the capital has double; everything else has its kind's fixed health. */
+  maxHp(i: number): number {
+    const e = this.ents;
+    const def = ENTITY_DEFS[e.kind[i]];
+    if (e.kind[i] !== EntityKind.City || e.owner[i] < 0) return def.hp;
+    return cityHp(def.hp, this.players[e.owner[i]].age, this.capitals[e.owner[i]] === i);
   }
 
   cityCount(player: number): number {
@@ -675,6 +716,9 @@ export class World {
     this.wild.step();
     this.trainingSystem();
     if (this.tick % ATTRITION_EVERY === 0) this.attritionSystem();
+    this.assimilationSystem();
+    // Market prices drift back toward the base.
+    if (this.tick % PRICE_DRIFT_EVERY === 0) for (let r = 0; r < this.prices.length; r++) this.prices[r] += Math.sign(BASE_PRICE - this.prices[r]);
     this.tick++;
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
     this.strikeSystem();
@@ -869,6 +913,7 @@ export class World {
       case 'train': {
         const b = cmd.building;
         if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.built[b])) return;
+        if (this.assimilating.has(b)) return;
         const def = ENTITY_DEFS[e.kind[b]];
         const pl = this.players[c.player];
         const q = this.trainQueues.get(b) ?? [];
@@ -908,6 +953,33 @@ export class World {
         const b = cmd.silo;
         if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.kind[b] === EntityKind.MissileSilo && e.built[b])) return;
         this.launch(b, cmd.x, cmd.y, cmd.missile ?? 'nuke');
+        break;
+      }
+      case 'trade': {
+        const r = TRADE_RESOURCES.indexOf(cmd.resource);
+        const lots = Math.max(1, Math.min(10, cmd.lots | 0));
+        if (r < 0 || this.embargoed(c.player)) return;
+        if (cmd.resource === 'oil' && this.players[c.player].age < 5) return;
+        let market = false;
+        for (let i = 0; i < e.count && !market; i++) market = e.alive[i] === 1 && e.built[i] === 1 && e.owner[i] === c.player && e.kind[i] === EntityKind.Market;
+        if (!market) return;
+        const res = this.players[c.player].res as unknown as Record<string, number>;
+        let done = 0, wealth = 0;
+        for (let k = 0; k < lots; k++) {
+          const price = this.prices[r];
+          if (cmd.buy) {
+            if (res.wealth < price) break;
+            res.wealth -= price; res[cmd.resource] += TRADE_LOT; wealth += price;
+            this.prices[r] = Math.min(PRICE_MAX, price + PRICE_STEP);
+          } else {
+            if (res[cmd.resource] < TRADE_LOT) break;
+            const pay = sellPrice(price);
+            res[cmd.resource] -= TRADE_LOT; res.wealth += pay; wealth += pay;
+            this.prices[r] = Math.max(PRICE_MIN, price - PRICE_STEP);
+          }
+          done++;
+        }
+        if (done) this.events.push({ t: 'trade', owner: c.player, resource: cmd.resource, buy: cmd.buy, lots: done, wealth });
         break;
       }
       case 'surrender': {
@@ -1264,7 +1336,7 @@ export class World {
     const e = this.ents;
     e.taskRetries[id] = 0;
     e.working[id] = 0;
-    if (!e.built[b] || e.hp[b] < ENTITY_DEFS[e.kind[b]].hp) {
+    if (!e.built[b] || e.hp[b] < this.maxHp(b)) {
       // Construct, or repair a damaged building.
       e.task[id] = Task.Build;
       e.target[id] = b;
@@ -1364,7 +1436,7 @@ export class World {
       if (e.task[id] === Task.Hunt) { this.huntTask(id); continue; }
       const b = e.target[id];
       if (b < 0 || !e.alive[b] || e.owner[b] !== e.owner[id]) { this.clearTask(id); continue; }
-      if (e.task[id] === Task.Build && e.built[b] && e.hp[b] >= ENTITY_DEFS[e.kind[b]].hp) {
+      if (e.task[id] === Task.Build && e.built[b] && e.hp[b] >= this.maxHp(b)) {
         // Construction or repair finished.
         const g = ENTITY_DEFS[e.kind[b]].gather;
         if (g) this.assignTask(id, b);
@@ -1494,12 +1566,13 @@ export class World {
       else if (e.task[id] === Task.Build && e.built[b]) {
         // Repair: one builder restores the full building over its build time.
         const def = ENTITY_DEFS[e.kind[b]];
-        e.hp[b] = Math.min(def.hp, e.hp[b] + Math.max(1, Math.floor(def.hp / (def.time * TICK_HZ))));
+        const full = this.maxHp(b);
+        e.hp[b] = Math.min(full, e.hp[b] + Math.max(1, Math.floor(full / (def.time * TICK_HZ))));
       } else if (e.task[id] === Task.Build && !e.built[b]) {
-        const def = ENTITY_DEFS[e.kind[b]];
+        const full = this.maxHp(b);
         const need = this.buildNeed(e.kind[b]);
         e.progress[b] += 100 + this.players[e.owner[id]].levels.science * SCIENCE_BUILD_PCT;
-        const hp = Math.floor(def.hp / 10) + Math.floor(((def.hp - Math.floor(def.hp / 10)) * Math.min(need, e.progress[b])) / need);
+        const hp = Math.floor(full / 10) + Math.floor(((full - Math.floor(full / 10)) * Math.min(need, e.progress[b])) / need);
         if (hp > e.hp[b]) e.hp[b] = hp;
         if (e.progress[b] >= need && !completed.includes(b)) completed.push(b);
       }
@@ -1627,6 +1700,20 @@ export class World {
     });
   }
 
+  /** Captured cities count down to joining their new nation; then they project borders again. */
+  private assimilationSystem(): void {
+    if (!this.assimilating.size) return;
+    let joined = false;
+    for (const [id, left] of this.assimilating) {
+      if (left > 1) { this.assimilating.set(id, left - 1); continue; }
+      this.assimilating.delete(id);
+      joined = true;
+      const e = this.ents;
+      this.events.push({ t: 'assimilated', id, owner: e.owner[id], x: e.x[id], y: e.y[id] });
+    }
+    if (joined) this.recomputeTerritory();
+  }
+
   /** Rare resources pay whoever holds the land they lie on. */
   private rareIncome(): void {
     const c = this.rareCache;
@@ -1646,7 +1733,7 @@ export class World {
     const e = this.ents;
     const def = ENTITY_DEFS[e.kind[b]];
     e.built[b] = 1;
-    e.hp[b] = def.hp;
+    e.hp[b] = this.maxHp(b);
     if (def.wonder) {
       this.refreshMods(e.owner[b]);
       this.events.push({ t: 'wonder', owner: e.owner[b], kind: e.kind[b], x: e.x[b], y: e.y[b] });
@@ -2085,7 +2172,7 @@ export class World {
         let dmg: number;
         if (spec.nuclear) {
           // Units vanish; buildings lose a share of their structure (siege damage: cities are razed, not captured).
-          dmg = def.building ? Math.max(1, Math.floor((def.hp * spec.buildingPct) / 100)) : e.hp[i];
+          dmg = def.building ? Math.max(1, Math.floor((this.maxHp(i) * spec.buildingPct) / 100)) : e.hp[i];
         } else {
           // Conventional: full force at the centre, half at the rim.
           const d = Math.min(isqrt(d2), reach);
@@ -2233,7 +2320,12 @@ export class World {
     if (at < 0) pl.techs.push(tech);
     else pl.techs.splice(at, 0, tech);
     if (t.type === 'age') {
+      // Cities grow with the age, keeping their share of health.
+      const e = this.ents;
+      const cities: [number, number][] = [];
+      for (let i = 0; i < e.count; i++) if (e.alive[i] && e.owner[i] === player && e.kind[i] === EntityKind.City) cities.push([i, this.maxHp(i)]);
       pl.age = t.age + 1;
+      for (const [i, before] of cities) e.hp[i] = Math.max(1, Math.floor((e.hp[i] * this.maxHp(i)) / before));
       this.retireLines(player);
       this.upgradeAirDefense(player);
     } else if (t.type === 'line') {
@@ -2394,6 +2486,7 @@ export class World {
       const atk = def.attack;
       if (!atk) continue;
       if (def.building && !e.built[a]) continue;
+      if (this.assimilating.has(a)) continue;
       if (e.cooldown[a] > 0) e.cooldown[a]--;
       e.attacking[a] = 0;
       if (e.task[a] !== Task.None || e.carrier[a] >= 0 || e.landed[a] || e.returning[a]) continue;
@@ -2455,7 +2548,8 @@ export class World {
       e.attacking[a] = 1;
       if (e.cooldown[a] > 0) continue;
       e.cooldown[a] = Math.round(atk.cooldown * TICK_HZ);
-      const dmg = counterDamage(def, ENTITY_DEFS[e.kind[t]]);
+      let dmg = counterDamage(def, ENTITY_DEFS[e.kind[t]]);
+      if (e.kind[a] === EntityKind.City) dmg = Math.floor((dmg * cityGunPct(this.players[e.owner[a]].age, this.capitals[e.owner[a]] === a)) / 100);
       if (atk.projectile) {
         const dx = e.x[t] - e.x[a], dy = e.y[t] - e.y[a];
         const dist = isqrt(dx * dx + dy * dy);
@@ -2504,6 +2598,7 @@ export class World {
       e.guardY[t] = e.y[t];
     }
     if (e.hp[t] > 0) return;
+    if (e.kind[t] === EntityKind.City && !siege && this.assimilating.has(t)) { e.hp[t] = 1; return; }
     if (e.kind[t] === EntityKind.City && e.built[t] && !siege && attackerOwner >= 0) this.capture(t, attackerOwner);
     else this.kill(t, attackerOwner);
   }
@@ -2513,8 +2608,11 @@ export class World {
     const from = e.owner[city];
     this.players[to].stats.citiesCaptured++;
     this.players[from].stats.buildingsLost++;
+    // A lost capital is gone for good (no new capital).
+    if (this.capitals[from] === city) this.capitals[from] = -1;
     e.owner[city] = to;
-    e.hp[city] = Math.floor((ENTITY_DEFS[e.kind[city]].hp * CAPTURE_HP_PCT) / 100);
+    e.hp[city] = Math.floor((this.maxHp(city) * CAPTURE_HP_PCT) / 100);
+    this.assimilating.set(city, ASSIMILATE_TICKS);
     e.hasRally[city] = 0;
     const q = this.trainQueues.get(city);
     if (q) this.trainQueues.delete(city);
@@ -2567,6 +2665,8 @@ export class World {
       if (l) this.cargo.set(e.carrier[id], l.filter((u) => u !== id));
     }
     const owner = e.owner[id];
+    if (owner >= 0 && this.capitals[owner] === id) this.capitals[owner] = -1;
+    this.assimilating.delete(id);
     e.remove(id);
     this.cityNames.delete(id);
     this.nukes.delete(id);
@@ -2653,6 +2753,9 @@ export class World {
     for (const [b, n] of this.nukes) { mix(b); mix(n); }
     for (const [b, n] of this.rockets) { mix(b); mix(n); }
     for (const p of this.players) { mix(p.nukesFired); mix(p.embargoUntil); }
+    for (const c of this.capitals) mix(c);
+    for (const p of this.prices) mix(p);
+    for (const [id, left] of this.assimilating) { mix(id); mix(left); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
     this.wild.mixInto(mix);
     const e = this.ents;

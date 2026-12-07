@@ -306,6 +306,8 @@ export class MainMenu {
       ['Borders', 'Cities claim land. You can only build inside your borders. Enemy land wears down units that move or fight in it (attrition); a supply wagon from the Siege works keeps your units near it safe.'],
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
       ['Teams', 'Click your score at the top to see who is on your team, who you are fighting, and everyone\'s score.'],
+      ['Cities', 'Cities grow tougher with each age, and your capital has two and a half times a city\'s health and double the firepower. A captured city takes 2:13 to join its new nation: until then it has no borders, guns or training, but it cannot be taken back.'],
+      ['Market', 'Buy and sell food, timber, metal and oil for wealth, 100 at a time. Prices are shared: buying raises them for everyone, selling lowers them, and they drift back over time. No trading under a nuclear embargo.'],
       ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them. With a time limit, the highest score wins.'],
       ['Wonders', 'Each wonder can stand only once in the world. It gives a lasting bonus and 500 score.'],
       ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],

@@ -20,6 +20,7 @@ import { colorOf, setOwnerColors } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
 import { DepositKind, RARE_INCOME } from './data/terrain';
+import { BASE_PRICE, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from './data/market';
 import type { MapData } from './sim/mapgen';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
@@ -204,6 +205,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
     scene.entities.playerAges = m.players.map((p) => p.age);
+    hud.playerAges = scene.entities.playerAges;
     lastPlayers = m.players;
     queues = m.queues;
     const visible: ResourceId[] = ['food', 'timber', 'metal', 'wealth', 'knowledge'];
@@ -212,6 +214,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.setAge(me.age);
     scene.setOilVisible(me.age >= 5);
     scene.setRuinsTaken(m.ruins);
+    prices = m.prices;
     ruinsTaken = new Set(m.ruins);
     minimap!.setOilVisible(me.age >= 5);
     if (m.territory) {
@@ -306,8 +309,20 @@ function handleEvent(ev: SimEvent) {
       const x = ev.x / FP, z = ev.y / FP;
       s.effects.capture(x, z, colorOf(ev.to).tint);
       const city = cityNames.get(ev.id);
-      if (ev.to === LOCAL) hud!.feed(city ? `${city} captured` : 'City captured', 'info', () => s.camera.lookAt(x, z + 4));
+      if (ev.to === LOCAL) hud!.feed(`${city ?? 'City'} captured: it joins your nation in 2:13. Until then it has no borders or guns, but cannot be retaken`, 'info', () => s.camera.lookAt(x, z + 4));
       else if (ev.from === LOCAL) hud!.feed(city ? `${city} has fallen` : 'Your city has fallen', 'danger', () => s.camera.lookAt(x, z + 4));
+      break;
+    }
+    case 'trade': {
+      if (ev.owner !== LOCAL) break;
+      const what = `${ev.lots * TRADE_LOT} ${RESOURCE_LABEL[ev.resource].toLowerCase()}`;
+      hud!.feed(ev.buy ? `Bought ${what} for ${ev.wealth} wealth` : `Sold ${what} for ${ev.wealth} wealth`, 'info');
+      break;
+    }
+    case 'assimilated': {
+      if (ev.owner !== LOCAL) break;
+      const x = ev.x / FP, z = ev.y / FP;
+      hud!.feed(`${cityNames.get(ev.id) ?? 'A captured city'} has joined your nation`, 'info', () => s.camera.lookAt(x, z + 4));
       break;
     }
     case 'hit': {
@@ -527,6 +542,26 @@ function refreshCommands() {
     const b = sel[0];
     const def = ENTITY_DEFS[b.kind];
     const q = queues.find((x) => x.building === b.id);
+    // Market: buy (top row) and sell (second row) 100 at a time for wealth, at shared prices.
+    if (b.kind === EntityKind.Market && b.build >= 1000 && me) {
+      const embargo = me.embargo > 0;
+      TRADE_RESOURCES.forEach((r, i) => {
+        if (r === 'oil' && me!.age < 5) return;
+        const label = RESOURCE_LABEL[r].toLowerCase();
+        const price = prices[i], pay = sellPrice(price);
+        const note = embargo ? 'No trading while under a nuclear embargo. ' : '';
+        buttons.push({
+          id: `buy:${r}`, key: ['Q', 'W', 'E', 'R'][i], icon: r, title: `Buy ${TRADE_LOT} ${label}`,
+          desc: `${note}Costs ${price} wealth. Every purchase raises the price for everyone; prices drift back to ${BASE_PRICE}. Shift+click buys 500.`,
+          enabled: !embargo && me!.res.wealth >= price, cost: { wealth: price },
+        });
+        buttons.push({
+          id: `sell:${r}`, key: ['A', 'S', 'D', 'F'][i], icon: r, title: `Sell ${TRADE_LOT} ${label}`,
+          desc: `${note}Pays ${pay} wealth. Every sale lowers the price for everyone. Shift+click sells 500.`,
+          enabled: !embargo && (me!.res as unknown as Record<string, number>)[r] >= TRADE_LOT, cost: { [r]: TRADE_LOT },
+        });
+      });
+    }
     if (b.build >= 1000 && def.trains && me) {
       const keys = ['Q', 'W', 'E', 'R'];
       const upKeys = ['A', 'S', 'D', 'F'];
@@ -632,6 +667,10 @@ function runCommand(id: string, shift = false) {
     const cost = techCost(TECHS[tech], me.levels.science);
     if (!canAfford(me.res, cost)) { hud!.feed(`Not enough ${missing(cost)}`, 'warn'); return; }
     send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind: tech, count: 1 } });
+  } else if (id.startsWith('buy:') || id.startsWith('sell:')) {
+    const [kind, resource] = id.split(':');
+    send({ t: 'cmd', cmd: { type: 'trade', resource: resource as TradeResource, buy: kind === 'buy', lots: shift ? 5 : 1 } });
+    sound.play('order');
   } else if (id.startsWith('train:')) {
     const base = Number(id.slice(6));
     const b = selectedEnts()[0];
@@ -751,7 +790,7 @@ function updateCursor() {
   if (hit.owner === LOCAL) {
     const d = ENTITY_DEFS[hit.kind];
     if (d.capacity && units.some((u) => !ENTITY_DEFS[u.kind].naval && !ENTITY_DEFS[u.kind].air)) { setCursor('board'); return; }
-    if (d.building && units.some((u) => u.kind === EntityKind.Citizen) && (hit.build < 1000 || d.gather || hit.hp < d.hp)) { setCursor('work'); return; }
+    if (d.building && units.some((u) => u.kind === EntityKind.Citizen) && (hit.build < 1000 || d.gather || hit.hp < hit.maxHp)) { setCursor('work'); return; }
   }
   setCursor('none');
 }
@@ -929,7 +968,7 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     return;
   }
   // Citizens on one of your buildings: build it, repair it, or work there.
-  if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather || target.hp < ENTITY_DEFS[target.kind].hp)) {
+  if (target && citizens.length && (target.build < 1000 || ENTITY_DEFS[target.kind].gather || target.hp < target.maxHp)) {
     send({ t: 'cmd', cmd: { type: 'work', ids: citizens, target: target.id } });
     s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.work);
     const rest = sel.filter((e) => e.kind !== EntityKind.Citizen).map((e) => e.id);
@@ -1118,6 +1157,8 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
 
 let prevFrame = performance.now();
 let fpsAcc = 0, fpsFrames = 0, fps = 0;
+/** Market prices per lot of 100 (TRADE_RESOURCES order), from the last snapshot. */
+let prices: number[] = TRADE_RESOURCES.map(() => BASE_PRICE);
 /** Ruins (deposit indices) already collected. */
 let ruinsTaken = new Set<number>();
 /** Deposits by tile, for the map hover tip. */
