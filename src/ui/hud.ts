@@ -161,7 +161,13 @@ export class Hud {
     // The score opens the teams panel: who is with whom, and everyone's score.
     const score = el('button', 'stat stat-btn') as HTMLButtonElement;
     score.setAttribute('aria-label', 'Score and teams');
-    score.addEventListener('click', () => this.onTeams());
+    score.addEventListener('click', () => {
+      // The tooltip would cover the panel it opens.
+      clearTimeout(this.ttTimer);
+      this.ttTarget = null;
+      this.tooltip.classList.remove('show');
+      this.onTeams();
+    });
     score.innerHTML = ICONS.trophy;
     this.scoreEl = el('span', 'num', '0');
     score.appendChild(this.scoreEl);
