@@ -196,7 +196,6 @@ export function buildTerrain(map: MapData): THREE.Group {
 
   group.add(buildFords(map));
   group.add(buildForests(map));
-  group.add(buildDecor(map));
   group.add(buildDeposits(map));
   return group;
 }
@@ -654,56 +653,6 @@ function buildFords(map: MapData): THREE.Group {
   return group;
 }
 
-/** Instances of ground clutter per tile, so buildings can clear them. */
-const decorByTile = new Map<number, [THREE.InstancedMesh, number][]>();
-
-/**
- * Ground detail: occasional small clusters of rocks on open land (no grass tufts or
- * bushes). Kept off forests, deposits and start areas; buildings and roads clear
- * any they cover (see clearDecor).
- */
-function buildDecor(map: MapData): THREE.Group {
-  const s = map.size;
-  decorByTile.clear();
-  const group = new THREE.Group();
-  const spots: { x: number; z: number; tile: number; sc: number; v: number }[] = [];
-  for (let y = 2; y < s - 2; y++) for (let x = 2; x < s - 2; x++) {
-    const i = y * s + x;
-    const t = map.terrain[i];
-    if (map.forest[i] || (t !== Terrain.Grass && t !== Terrain.Steppe && t !== Terrain.Hill)) continue;
-    if (hash2(x, y, 401) > 0.0045) continue; // cluster centres are rare
-    if (map.deposits.some((d) => Math.abs(d.x - x) <= 3 && Math.abs(d.y - y) <= 3)) continue;
-    if (map.starts.some((st) => Math.abs(st.x - x) <= 7 && Math.abs(st.y - y) <= 7)) continue;
-    const n = 2 + Math.floor(hash2(x, y, 402) * 3);
-    for (let k = 0; k < n; k++) {
-      const px = x + 0.5 + (hash2(x + k, y, 403) - 0.5) * 1.4, pz = y + 0.5 + (hash2(x, y + k, 404) - 0.5) * 1.4;
-      const tx = Math.floor(px), tz = Math.floor(pz);
-      if (map.forest[tz * s + tx]) continue;
-      spots.push({ x: px, z: pz, tile: tz * s + tx, sc: k === 0 ? 0.28 : 0.13 + hash2(x, k, 405) * 0.12, v: Math.floor(hash2(k, y, 406) * 3) });
-    }
-  }
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), v3 = new THREE.Vector3(), sc = new THREE.Vector3();
-  for (let variant = 0; variant < 3; variant++) {
-    const list = spots.filter((p) => p.v === variant);
-    if (!list.length) continue;
-    const parts = texturedOf(`q/nature/Rock_Medium_${variant + 1}`);
-    const meshes = parts
-      ? parts.map((p) => new THREE.InstancedMesh(p.geometry, p.material, list.length))
-      : [new THREE.InstancedMesh(new THREE.DodecahedronGeometry(1, 0).scale(1.2, 0.6, 1), new THREE.MeshLambertMaterial({ color: '#8f8a80', flatShading: true }), list.length)];
-    list.forEach((p, j) => {
-      q.setFromAxisAngle(up, p.x * 13.7);
-      m.compose(v3.set(p.x, sampleHeight(map, p.x, p.z) - 0.02, p.z), q, sc.set(p.sc, p.sc, p.sc));
-      for (const mesh of meshes) {
-        mesh.setMatrixAt(j, m);
-        (decorByTile.get(p.tile) ?? decorByTile.set(p.tile, []).get(p.tile)!).push([mesh, j]);
-      }
-    });
-    for (const mesh of meshes) { mesh.castShadow = true; mesh.receiveShadow = true; group.add(mesh); }
-  }
-  return group;
-}
-
-/** Remove clutter from tiles covered by a building. */
 /** Tree instances by tile, with their canopy radius, so buildings can clear trees that overhang them. */
 const treesByTile = new Map<number, [THREE.InstancedMesh, number, number, number, number][]>();
 let treeMapSize = 0;
@@ -720,16 +669,6 @@ export function clearTrees(x0: number, y0: number, x1: number, y1: number) {
       const dx = Math.max(x0 - x, 0, x - (x1 + 1)), dz = Math.max(y0 - z, 0, z - (y1 + 1));
       if (dx * dx + dz * dz >= r * r) continue;
       mesh.setMatrixAt(i, zero);
-      mesh.instanceMatrix.needsUpdate = true;
-    }
-  }
-}
-
-export function clearDecor(map: MapData, x0: number, y0: number, x1: number, y1: number) {
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-    for (const [mesh, j] of decorByTile.get(y * map.size + x) ?? []) {
-      mesh.setMatrixAt(j, zero);
       mesh.instanceMatrix.needsUpdate = true;
     }
   }

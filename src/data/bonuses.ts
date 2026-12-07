@@ -17,21 +17,22 @@ export interface Mods {
   lineCostPct: Partial<Record<UnitLine, number>>;
   lineSpeedPct: Partial<Record<UnitLine, number>>;
   attritionTakenPct: number;
-  attritionDealtBonus: number;
+  /** Extra attrition dealt in your land, percent. */
+  attritionDealtPct: number;
   revealMap: boolean;
 }
 
 export const baseMods = (): Mods => ({
   capPct: 100, researchPct: 100, trainPct: 100, popBonus: 0, cityBonus: 0, borderBonus: 0, cityCostPct: 100,
-  lineCostPct: {}, lineSpeedPct: {}, attritionTakenPct: 100, attritionDealtBonus: 0, revealMap: false,
+  lineCostPct: {}, lineSpeedPct: {}, attritionTakenPct: 100, attritionDealtPct: 0, revealMap: false,
 });
 
 /** Nation bonuses (also shown in the lobby), one per national strength. */
 export const NATION_BONUS: Record<NationId, { text: string; apply: (m: Mods) => void }> = {
   // Defense: heavy infantry and a hostile homeland.
   tauria: {
-    text: 'Heavy infantry 15% cheaper; enemies take +3 attrition in your land; +1 border radius.',
-    apply: (m) => { m.lineCostPct.heavy = 85; m.attritionDealtBonus += 3; m.borderBonus += 1; },
+    text: 'Heavy infantry 15% cheaper; enemies take 50% more attrition in your land; +1 border radius.',
+    apply: (m) => { m.lineCostPct.heavy = 85; m.attritionDealtPct += 50; m.borderBonus += 1; },
   },
   // Versatility: logistics and expansion.
   ankyria: {
@@ -61,7 +62,7 @@ export const WONDER_BONUS: Partial<Record<EntityKind, (m: Mods) => void>> = {
   [EntityKind.Pyramids]: (m) => { m.popBonus += 40; },
   [EntityKind.Colossus]: (m) => { m.capPct += 20; },
   [EntityKind.GreatLibrary]: (m) => { m.researchPct -= 25; },
-  [EntityKind.GreatWall]: (m) => { m.attritionDealtBonus += 3; },
+  [EntityKind.GreatWall]: (m) => { m.attritionDealtPct += 50; },
   [EntityKind.ForbiddenCity]: (m) => { m.cityBonus += 2; },
   [EntityKind.RoyalPalace]: (m) => { m.trainPct -= 25; },
   [EntityKind.LibertyStatue]: (m) => { m.popBonus += 60; },

@@ -91,6 +91,7 @@ export const enum EntityKind {
   AirDefenseGun = 82,
   RadarAirDefense = 83,
   SamSite = 84,
+  SupplyWagon = 85,
 }
 
 /** Unit upgrade lines. Each line's units replace each other as you research upgrades. */
@@ -227,6 +228,9 @@ export const PLATFORM_RANGE = 24;
 export const FARMS_PER_CITY = 5;
 export const FOREST_RANGE = 4;
 
+/** Tiles around a supply wagon in which its owner's units take no attrition. */
+export const SUPPLY_RANGE = 8;
+
 export const ENTITY_DEFS: Record<number, EntityDef> = {
   [EntityKind.City]: {
     kind: EntityKind.City, name: 'City', building: true, footprint: 4, hp: 3000, speed: 0, sight: 12, radius: 0,
@@ -279,8 +283,14 @@ export const ENTITY_DEFS: Record<number, EntityDef> = {
   [EntityKind.SiegeWorks]: {
     kind: EntityKind.SiegeWorks, name: 'Siege works', building: true, footprint: 3, hp: 1000, speed: 0, sight: 5, radius: 0,
     cost: { timber: 150, metal: 50 }, time: 30, placement: 'territory', armor: 'building', minAge: 1,
-    trains: [EntityKind.Catapult],
-    desc: 'Builds siege engines that tear down buildings.',
+    trains: [EntityKind.Catapult, EntityKind.SupplyWagon],
+    desc: 'Builds siege engines that tear down buildings, and supply wagons.',
+  },
+  // ---------------------------------------------------------------- support
+  [EntityKind.SupplyWagon]: {
+    kind: EntityKind.SupplyWagon, name: 'Supply wagon', building: false, footprint: 0, hp: 200, speed: 2.6, sight: 7, radius: 0.42,
+    cost: { food: 60, timber: 60 }, time: 15, armor: 'siege', minAge: 1,
+    desc: `Your units within ${SUPPLY_RANGE} tiles take no attrition in enemy land. A supply truck from the Industrial Age.`,
   },
   // ---------------------------------------------------------------- military units
   [EntityKind.Spearman]: {
@@ -453,7 +463,7 @@ function wonders(): Record<number, EntityDef> {
     w(EntityKind.Pyramids, 'Pyramids', 0, { food: 600, timber: 400, metal: 300, wealth: 200 }, 90, '+40 population cap.'),
     w(EntityKind.Colossus, 'Colossus', 1, { timber: 600, metal: 500, wealth: 300 }, 100, 'All gather caps +20%.'),
     w(EntityKind.GreatLibrary, 'Great Library', 1, { timber: 700, wealth: 400, knowledge: 400 }, 100, 'Research 25% cheaper.'),
-    w(EntityKind.GreatWall, 'Great Wall', 2, { timber: 800, metal: 700 }, 110, 'Enemies in your land suffer +3% attrition.'),
+    w(EntityKind.GreatWall, 'Great Wall', 2, { timber: 800, metal: 700 }, 110, 'Enemies in your land suffer 50% more attrition.'),
     w(EntityKind.ForbiddenCity, 'Forbidden City', 3, { food: 900, timber: 900, wealth: 600 }, 120, '+2 city limit.'),
     w(EntityKind.RoyalPalace, 'Royal Palace', 4, { timber: 1000, metal: 800, wealth: 800 }, 130, 'Units train 25% faster.'),
     w(EntityKind.LibertyStatue, 'Liberty Statue', 5, { metal: 1200, wealth: 1000, oil: 400 }, 140, '+60 population cap.'),

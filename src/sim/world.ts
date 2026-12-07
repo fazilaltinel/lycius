@@ -1,4 +1,4 @@
-import { AIR_DEFENSES, airDefenseFor, canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FISH_FOOD, FOREST_RANGE, lineAt, UnitLine, WHALE_FOOD, WHALE_METAL } from '../data/entities';
+import { AIR_DEFENSES, airDefenseFor, canAfford, CITY_LIMIT_START, Cost, counterDamage, ENTITY_DEFS, EntityKind, FISH_FOOD, FOREST_RANGE, lineAt, SUPPLY_RANGE, UnitLine, WHALE_FOOD, WHALE_METAL } from '../data/entities';
 import {
   BASE_CAPS, CAP_STEP, isTech, LIBRARY_LINES, LibraryLine, MAX_LINE_LEVEL, POP_BASE, POP_PER_MILITARY,
   SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
@@ -145,9 +145,14 @@ export type SimEvent =
 
 interface Projectile { attacker: number; attackerOwner: number; target: number; damage: number; ticks: number; siege: boolean }
 
-/** Ticks between attrition hits, and the share of max HP lost each time (percent). */
-export const ATTRITION_EVERY = 20;
-export const ATTRITION_PCT = 3;
+/**
+ * Attrition, as in the genre's classic: a small fixed loss of health every few
+ * seconds in enemy land, doubling at Civic levels 2, 4 and 6 of the land's owner.
+ */
+export const ATTRITION_EVERY = 60;
+export const ATTRITION_HP = [2, 4, 8, 16];
+/** Extra attrition per age the land's owner is ahead of the unit's owner (percent). */
+const ATTRITION_AGE_PCT = 25;
 /** Idle units chase at most this far (tiles) from where they stood. */
 const LEASH = 9;
 /** A city drops to this share of HP (percent) when captured. */
@@ -2572,15 +2577,29 @@ export class World {
   }
 
   /** Units inside enemy borders slowly lose health. */
+  /**
+   * Units in enemy land lose a little health every few seconds, unless they
+   * stand completely still or are near one of their own supply wagons. Siege
+   * takes half. Doubles with the land owner's Civic research (levels 2, 4, 6).
+   */
   private attritionSystem(): void {
     const e = this.ents;
+    // Supply wagons by owner, for the range check below.
+    const wagons: number[] = [];
+    for (let id = 0; id < e.count; id++) if (e.alive[id] && !e.hidden[id] && e.kind[id] === EntityKind.SupplyWagon) wagons.push(id);
+    const r2 = SUPPLY_RANGE * FP * SUPPLY_RANGE * FP;
     for (let id = 0; id < e.count; id++) {
       if (!e.alive[id] || e.radius[id] === 0 || e.hidden[id] || ENTITY_DEFS[e.kind[id]].air) continue;
       const o = this.territory.ownerAt(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP));
       if (!this.isEnemy(e.owner[id], o)) continue;
-      const pct = ATTRITION_PCT + this.players[o].levels.civic + this.players[o].mods.attritionDealtBonus;
-      const taken = this.players[e.owner[id]].mods.attritionTakenPct;
-      const loss = Math.max(1, Math.floor((ENTITY_DEFS[e.kind[id]].hp * pct * taken) / 10000));
+      // Standing completely still: no loss.
+      if (!e.moving[id] && !e.attacking[id] && e.attackTarget[id] < 0 && e.task[id] === Task.None) continue;
+      if (wagons.some((w) => e.owner[w] === e.owner[id] && (e.x[w] - e.x[id]) ** 2 + (e.y[w] - e.y[id]) ** 2 <= r2)) continue;
+      const land = this.players[o], unit = this.players[e.owner[id]];
+      // Integer percentages multiplied together, one floor at the end.
+      const dealt = 100 + land.mods.attritionDealtPct + ATTRITION_AGE_PCT * Math.max(0, land.age - unit.age);
+      const siege = ENTITY_DEFS[e.kind[id]].armor === 'siege' ? 50 : 100;
+      const loss = Math.max(1, Math.floor((ATTRITION_HP[Math.min(3, land.levels.civic >> 1)] * dealt * unit.mods.attritionTakenPct * siege) / 1_000_000));
       e.hp[id] -= loss;
       this.events.push({ t: 'attrition', owner: e.owner[id], x: e.x[id], y: e.y[id] });
       if (e.hp[id] <= 0) this.kill(id, o);

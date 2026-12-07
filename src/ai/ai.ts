@@ -110,6 +110,7 @@ export class AiPlayer {
       scouts: [] as number[],
       fleet: [] as number[],
       transports: [] as number[],
+      wagons: [] as number[],
       enemyUnits: [] as number[],
       enemyBuildings: [] as number[],
     };
@@ -124,6 +125,7 @@ export class AiPlayer {
           v.buildings.push(i);
           if (e.kind[i] === EntityKind.City && e.built[i]) v.cities.push(i);
         } else if (def.builder) v.citizens.push(i);
+        else if (e.kind[i] === EntityKind.SupplyWagon) { if (!e.hidden[i]) v.wagons.push(i); }
         else if (def.capacity) v.transports.push(i);
         else if (def.naval) v.fleet.push(i);
         else if (def.attack) v.army.push(i);
@@ -666,6 +668,14 @@ export class AiPlayer {
         }
         continue;
       }
+      // Supply wagons go with every attack: one, and another for each 30 soldiers (at most three).
+      if (def.trains.includes(EntityKind.SupplyWagon) && (ENTITY_DEFS[EntityKind.SupplyWagon].minAge ?? 0) <= this.me.age) {
+        const queuedW = q ? q.filter((k) => k === EntityKind.SupplyWagon).length : 0;
+        if (v.wagons.length + queuedW < Math.min(3, 1 + Math.floor(v.army.length / 30)) && this.afford(ENTITY_DEFS[EntityKind.SupplyWagon].cost)) {
+          issue({ type: 'train', building: b, kind: EntityKind.SupplyWagon, count: 1 });
+          continue;
+        }
+      }
       // The line this building makes that is furthest below its share.
       let best: EntityKind | null = null, bestGap = -1e9;
       for (const base of def.trains) {
@@ -720,6 +730,7 @@ export class AiPlayer {
     const e = w.ents;
     // No attacks yet: keep building up.
     if (w.peaceTicksLeft()) { this.mode = 'build-up'; return; }
+    this.supply(v, issue);
     this.nuclear(v, tick, issue);
     if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
@@ -761,7 +772,7 @@ export class AiPlayer {
       if (!v.army.length) { this.mode = 'build-up'; return; }
     }
     // Attacking: retreat when the wave is spent (only possible at home).
-    if (tRegion === homeRegion && v.army.length * 100 < this.waveStrength * 35) {
+    if (tRegion === homeRegion && v.army.length * 100 < this.waveStrength * 20) {
       const home = this.rallyPoint(v);
       issue({ type: 'move', ids: v.army, x: home.x, y: home.y });
       this.mode = 'build-up';
@@ -782,7 +793,8 @@ export class AiPlayer {
       // At the city: infantry and cavalry go for the capture, the rest sweep the area.
       if (city && near.length) {
         const capturers = near.filter((u) => ENTITY_DEFS[e.kind[u]].armor !== 'siege' && ENTITY_DEFS[e.kind[u]].armor !== 'ranged');
-        const enemiesNear = v.enemyUnits.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP);
+        // Only soldiers stop a capture; citizens working nearby do not.
+        const enemiesNear = v.enemyUnits.some((u) => !!ENTITY_DEFS[e.kind[u]].attack && !ENTITY_DEFS[e.kind[u]].builder && this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP);
         if (capturers.length && !enemiesNear) issue({ type: 'attack', ids: capturers, target: this.target });
       }
       issue({ type: 'attackMove', ids: v.army.filter((u) => !near.includes(u) || !city), x: this.targetX, y: this.targetY });
@@ -963,15 +975,44 @@ export class AiPlayer {
       this.targetY = e.y[best];
       return true;
     }
+    // Nothing known: a rival's start we have not seen yet, else the nearest unexplored land (search).
+    const exp = this.w.vis.explored[this.player];
+    const S = this.w.map.size;
     const foes = this.w.map.starts
       .map((s, p) => ({ s, p }))
-      .filter(({ p, s }) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && this.regionAt(s.x * FP, s.y * FP) === home)
+      .filter(({ p, s }) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && !exp[s.y * S + s.x] && this.regionAt(s.x * FP, s.y * FP) === home)
       .sort((a, b) => this.dist2(c0, a.s.x * FP, a.s.y * FP) - this.dist2(c0, b.s.x * FP, b.s.y * FP));
-    if (!foes.length) return false;
-    const s = foes[0].s;
+    let spot: { x: number; y: number } | null = foes.length ? foes[0].s : null;
+    if (!spot) {
+      if (!this.w.players.some((p, i) => this.w.isEnemy(this.player, i) && !p.defeated)) return false;
+      const from = v.army.length ? v.army[0] : c0;
+      let bd2 = Infinity;
+      for (let y = 4; y < S; y += 8) for (let x = 4; x < S; x += 8) {
+        if (exp[y * S + x] || this.w.grid.blocked(x, y)) continue;
+        if (this.regionAt(x * FP, y * FP) !== home) continue;
+        const d = this.dist2(from, x * FP, y * FP);
+        if (d < bd2) { bd2 = d; spot = { x, y }; }
+      }
+    }
+    if (!spot) return false;
     this.target = -1;
-    this.targetX = s.x * FP;
-    this.targetY = s.y * FP;
+    this.targetX = spot.x * FP + FP / 2;
+    this.targetY = spot.y * FP + FP / 2;
     return true;
+  }
+
+  /** Supply wagons stay with the army (attrition) or wait at the muster point. */
+  private supply(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    if (!v.wagons.length) return;
+    const e = this.w.ents;
+    let x: number, y: number;
+    const field = v.army.filter((u) => !e.hidden[u]);
+    if (this.mode === 'attack' && field.length) {
+      x = 0; y = 0;
+      for (const u of field) { x += e.x[u]; y += e.y[u]; }
+      x = Math.trunc(x / field.length); y = Math.trunc(y / field.length);
+    } else ({ x, y } = this.rallyPoint(v));
+    const far = v.wagons.filter((wg) => this.dist2(wg, x, y) > 4 * 4 * FP * FP);
+    if (far.length) issue({ type: 'move', ids: far, x, y });
   }
 }

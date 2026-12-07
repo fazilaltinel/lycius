@@ -38,6 +38,7 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.City]: 'city',
   [EntityKind.Citizen]: 'citizen',
   [EntityKind.Scout]: 'scout',
+  [EntityKind.SupplyWagon]: 'wagon',
   [EntityKind.Farm]: 'farm',
   [EntityKind.WoodCamp]: 'woodcamp',
   [EntityKind.Mine]: 'mine',

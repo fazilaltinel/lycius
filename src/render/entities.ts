@@ -17,6 +17,8 @@ import { HealthLines, HealthRings } from './healthbars';
 type G = THREE.BufferGeometry;
 /** Model slot for the motorised scout (not an entity kind). */
 const MOTOR_SCOUT = 1001;
+/** Supply wagons become trucks in the Industrial age (drawn only). */
+const SUPPLY_TRUCK = 1002;
 
 /** A model from the Kenney kits when they are loaded, else the hand-built fallback. */
 function kitOr(parent: THREE.Object3D, build: (n: G[], t: G[]) => boolean, fallback: (p: THREE.Object3D) => InstancedModel, cap = CAP): InstancedModel {
@@ -822,6 +824,17 @@ export class EntityRenderer {
       }, (p) => artilleryModel(p, 6)),
       [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.66, -1, 1.0, Math.PI), (p) => armorModel(p, 0)),
       // Scouts trade their horse for a jeep in the Industrial age (drawn only; see motorScout).
+      // Supply wagon: a cart under a team-coloured canvas; from the Industrial age a truck with a covered bed.
+      [EntityKind.SupplyWagon]: kitOr(this.group, (n, t) => {
+        if (!fit(n, t, 'fantasy-town-kit/cart', 0, 0, 0.62, -1, 0.95, Math.PI / 2)) return false;
+        t.push(new THREE.CylinderGeometry(0.2, 0.2, 0.5, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.42, 0));
+        return true;
+      }, (p) => artilleryModel(p, 1)),
+      [SUPPLY_TRUCK]: kitOr(this.group, (n, t) => {
+        if (!fit(n, t, 'pp/truck', 0, 0, 0.5, -1, 1.02, -Math.PI / 2)) return false;
+        t.push(new THREE.BoxGeometry(0.34, 0.14, 0.44).translate(0, 0.52, 0.22));
+        return true;
+      }, (p) => armorModel(p, 0)),
       [MOTOR_SCOUT]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/jeep', 0, 0, 0.55, -1, 0.85, Math.PI), (p) => armorModel(p, 0)),
       [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.14, -1, 0.75, Math.PI / 2), (p) => armorModel(p, 1)),
       [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.22, -1, 0.8, Math.PI / 2), (p) => armorModel(p, 2)),
@@ -1198,7 +1211,8 @@ export class EntityRenderer {
           q.multiply(tilt.setFromAxisAngle(zAxis, Math.sin(ph) * 0.06));
         }
         mat.compose(v.set(e.rx + lx, y + bob + walk, e.rz + lz), q, unitScale);
-        this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
+        const drawn = e.kind === EntityKind.SupplyWagon && (this.playerAges[e.owner] ?? 0) >= 5 ? SUPPLY_TRUCK : e.kind;
+        this.models[drawn]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       }
       if (this.selected.has(e.id)) {
         // Rings keep a thin, constant stroke: scale the radius, not the band.

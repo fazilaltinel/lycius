@@ -91,18 +91,40 @@ describe('combat', () => {
     expect(raze.ents.alive[city] === 1 && raze.ents.kind[city] === EntityKind.City).toBe(false);
   });
 
-  it('attrition wears down units inside enemy borders', () => {
+  /** Health a unit of `kind` loses over `n` attrition rounds deep in the enemy's land, kept on the move unless `still`. */
+  function attrition(kind: EntityKind, n: number, opts: { still?: boolean; wagon?: boolean; civic?: number } = {}) {
     const w = new World(setup());
-    const enemyStart = w.map.starts[1];
-    const f = w.grid.nearestFree(enemyStart.x + 6, enemyStart.y + 6)!;
-    const u = w.spawnAt(EntityKind.Scout, 0, f[0] * FP + 128, f[1] * FP + 128);
+    if (opts.civic) w.players[1].levels.civic = opts.civic;
+    const s = w.map.starts[1];
+    const a = w.grid.nearestFree(s.x + 6, s.y + 6)!, b = w.grid.nearestFree(s.x + 6, s.y + 10)!;
+    const u = w.spawnAt(kind, 0, a[0] * FP + 128, a[1] * FP + 128);
+    if (opts.wagon) w.spawnAt(EntityKind.SupplyWagon, 0, a[0] * FP + 128, (a[1] + 2) * FP + 128);
     const hp0 = w.ents.hp[u];
-    run(w, ATTRITION_EVERY * 5 + 1);
-    expect(w.ents.hp[u]).toBeLessThan(hp0);
+    for (let t = 0; t < ATTRITION_EVERY * n; t++) {
+      const to = (t / 20) % 2 < 1 ? b : a;
+      w.step(!opts.still && t % 20 === 0 ? [{ tick: w.tick + 1, player: 0, cmd: { type: 'move', ids: [u], x: to[0] * FP + 128, y: to[1] * FP + 128 } }] : []);
+    }
+    return hp0 - w.ents.hp[u];
+  }
+
+  it('attrition wears down moving units inside enemy borders by a few HP at a time', () => {
+    const loss = attrition(EntityKind.Scout, 5);
+    expect(loss).toBeGreaterThanOrEqual(2 * 4);
+    expect(loss).toBeLessThanOrEqual(2 * 5);
     // At home, no attrition.
+    const w = new World(setup());
     const home = w.spawnAt(EntityKind.Scout, 0, w.map.starts[0].x * FP, (w.map.starts[0].y + 6) * FP);
-    run(w, ATTRITION_EVERY * 3);
+    run(w, ATTRITION_EVERY * 3, [{ type: 'move', ids: [home], x: w.map.starts[0].x * FP, y: (w.map.starts[0].y + 10) * FP }]);
     expect(w.ents.hp[home]).toBe(ENTITY_DEFS[EntityKind.Scout].hp);
+  });
+
+  it('units standing still or near their supply wagon take none; siege takes half; Civic doubles it', () => {
+    expect(attrition(EntityKind.Scout, 5, { still: true })).toBe(0);
+    expect(attrition(EntityKind.Scout, 5, { wagon: true })).toBe(0);
+    const base = attrition(EntityKind.Scout, 6);
+    expect(attrition(EntityKind.Catapult, 6)).toBe(base / 2);
+    expect(attrition(EntityKind.Scout, 6, { civic: 2 })).toBe(base * 2);
+    expect(attrition(EntityKind.Scout, 6, { civic: 6 })).toBe(base * 8);
   });
 
   it('citizens repair damaged buildings', () => {

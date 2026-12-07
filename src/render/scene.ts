@@ -12,7 +12,7 @@ import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
 import { RoadLayer } from './roads';
-import { buildTerrain, clearDecor, clearTrees, flattenUnder, hideRuins, sampleHeight, WATER_Y } from './terrain';
+import { buildTerrain, clearTrees, flattenUnder, hideRuins, sampleHeight, WATER_Y } from './terrain';
 import { footprintRect } from '../sim/placement';
 
 export class GameScene {
@@ -68,7 +68,6 @@ export class GameScene {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
       if (kind === EntityKind.OilPlatform) return; // stands in the sea: leave the sea floor alone
       flattenUnder(ground, map, x0, y0, x1, y1);
-      clearDecor(map, x0 - 1, y0 - 1, x1 + 1, y1 + 1);
       clearTrees(x0, y0, x1, y1);
     };
     this.scene.add(this.entities.group);

@@ -19,6 +19,8 @@ import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from '.
 import { colorOf, setOwnerColors } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
+import { DepositKind, RARE_INCOME } from './data/terrain';
+import type { MapData } from './sim/mapgen';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
 import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
@@ -210,6 +212,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.setAge(me.age);
     scene.setOilVisible(me.age >= 5);
     scene.setRuinsTaken(m.ruins);
+    ruinsTaken = new Set(m.ruins);
     minimap!.setOilVisible(me.age >= 5);
     if (m.territory) {
       territory = m.territory;
@@ -264,6 +267,13 @@ function handleEvent(ev: SimEvent) {
     case 'shot': {
       const x = ev.x / FP, z = ev.y / FP;
       const t = s.entities.ents.get(ev.target);
+      // Enemy aircraft on our units: say what can answer them (most ground units cannot).
+      if (t && t.owner === LOCAL && ev.owner !== LOCAL && ENTITY_DEFS[ev.kind]?.air) {
+        const heli = !!ENTITY_DEFS[ev.kind].heli;
+        alertOnce(heli ? 'air-heli' : 'air-plane', 90000, heli
+          ? 'Enemy helicopters: ranged units, anti-air and fighters can shoot them down'
+          : 'Enemy aircraft: only anti-air (flak, mobile SAMs, air defence) and fighters can shoot them down', 'warn', x, z);
+      }
       if (s.fog.visibleAt(x, z) || (t && t.seen)) {
         const weapon = weaponOf(ev.kind, ev.missile);
         s.effects.shot(ev.missile, weapon, ev.src, x, z, ev.target, ev.ticks, 1000 / TICK_HZ);
@@ -383,7 +393,7 @@ function handleEvent(ev: SimEvent) {
       }
       break;
     case 'attrition':
-      if (ev.owner === LOCAL) alertOnce('attrition', 20000, 'Attrition: your units are losing health in enemy territory', 'warn', ev.x / FP, ev.y / FP);
+      if (ev.owner === LOCAL) alertOnce('attrition', 30000, 'Attrition: units moving or fighting in enemy land lose health. A supply wagon nearby stops it', 'warn', ev.x / FP, ev.y / FP);
       break;
   }
 }
@@ -391,6 +401,8 @@ function handleEvent(ev: SimEvent) {
 function start(m: Extract<FromWorker, { t: 'ready' }>) {
   setOwnerColors(setup.players.map((p) => p.color));
   scene = new GameScene(canvas, m.map);
+  mapData = m.map;
+  depositAt = new Map(m.map.deposits.map((d, i) => [d.y * m.map.size + d.x, i]));
   scene.effects.onImpact = (w, x, z) => sound.play(w === 'bomb' || w === 'artillery' ? 'blastBig' : 'blast', { x, z });
   hud = new Hud(uiRoot);
   hud.cityInfo = cityInfo;
@@ -1106,6 +1118,65 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
 
 let prevFrame = performance.now();
 let fpsAcc = 0, fpsFrames = 0, fps = 0;
+/** Ruins (deposit indices) already collected. */
+let ruinsTaken = new Set<number>();
+/** Deposits by tile, for the map hover tip. */
+let depositAt = new Map<number, number>();
+let mapData: MapData | null = null;
+let mapTip: HTMLElement | null = null;
+let tipFor = -1, tipSince = 0;
+
+const DEPOSIT_NAME: Partial<Record<DepositKind, string>> = {
+  [DepositKind.Spices]: 'Spices', [DepositKind.Silk]: 'Silk', [DepositKind.Gems]: 'Gems', [DepositKind.Horses]: 'Horses',
+};
+
+/** What a map resource is and how to use it. */
+function depositTip(i: number): { title: string; desc: string } | null {
+  const d = mapData!.deposits[i];
+  switch (d.kind) {
+    case DepositKind.Ore: return { title: 'Ore', desc: 'Build a mine on it for endless metal: select a citizen and press E.' };
+    case DepositKind.Oil: return { title: 'Oil', desc: 'From the Industrial Age, build an oil well on it (an oil platform at sea).' };
+    case DepositKind.Fish: return { title: 'Fish', desc: 'Fishing boats from a dock gather food here.' };
+    case DepositKind.Whale: return { title: 'Whales', desc: 'Fishing boats from a dock gather food and metal here.' };
+    case DepositKind.Ruins: return ruinsTaken.has(i) ? null : { title: 'Ancient ruins', desc: 'The first land unit to reach them collects a bonus of your scarcest resource.' };
+  }
+  const income = RARE_INCOME[d.kind];
+  if (!income) return null;
+  const pays = Object.entries(income).map(([r, n]) => `${n} ${RESOURCE_LABEL[r as ResourceId].toLowerCase()}`).join(' and ');
+  return { title: `${DEPOSIT_NAME[d.kind]} (rare resource)`, desc: `Pays ${pays} a minute while it lies inside your borders. Units cannot pick it up: build a city nearby or widen your borders.` };
+}
+
+/** Hovering a map resource for a moment shows what it is (not while placing or dragging). */
+let tipChecked = 0;
+function updateMapTip(now: number) {
+  if (!mapData || !scene || now - tipChecked < 80) return;
+  tipChecked = now;
+  if (!mapTip) {
+    mapTip = document.createElement('div');
+    mapTip.className = 'tooltip map-tip';
+    mapTip.innerHTML = '<div class="tt-head"><span class="tt-title"></span></div><div class="tt-desc"></div>';
+    uiRoot.appendChild(mapTip);
+  }
+  const overCanvas = document.elementFromPoint(mouse.x, mouse.y) === scene.renderer.domElement;
+  const p = overCanvas && placing === null ? scene.pickGround(mouse.x, mouse.y) : null;
+  let found = -1;
+  if (p && scene.fog.exploredAt(p.x, p.z)) {
+    const S = mapData.size;
+    for (let dy = -1; dy <= 1 && found < 0; dy++) for (let dx = -1; dx <= 1 && found < 0; dx++) {
+      const tx = Math.floor(p.x) + dx, ty = Math.floor(p.z) + dy;
+      if (tx >= 0 && ty >= 0 && tx < S && ty < S) found = depositAt.get(ty * S + tx) ?? -1;
+    }
+  }
+  if (found !== tipFor) { tipFor = found; tipSince = now; mapTip.classList.remove('show'); return; }
+  const tip = found >= 0 && now - tipSince > 400 ? depositTip(found) : null;
+  if (!tip) { mapTip.classList.remove('show'); return; }
+  mapTip.querySelector('.tt-title')!.textContent = tip.title;
+  mapTip.querySelector('.tt-desc')!.textContent = tip.desc;
+  mapTip.style.left = `${Math.min(window.innerWidth - 290, mouse.x + 16)}px`;
+  mapTip.style.top = `${Math.max(40, mouse.y - 70)}px`;
+  mapTip.classList.add('show');
+}
+
 function frame(now: number) {
   const dt = Math.min(0.1, (now - prevFrame) / 1000);
   prevFrame = now;
@@ -1133,6 +1204,7 @@ function frame(now: number) {
   const view = corners.every(Boolean) ? corners.map((p) => ({ x: p!.x, y: p!.z })) : null;
   minimap!.draw(s.entities.ents.values(), view);
 
+  updateMapTip(now);
   fpsAcc += dt; fpsFrames++;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
   hud!.debug.textContent = settings.get().showFps ? `${fps} fps · sim ${simMs.toFixed(1)} ms/tick · ${s.entities.ents.size} entities · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}` : '';

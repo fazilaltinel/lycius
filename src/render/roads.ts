@@ -3,7 +3,7 @@ import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
-import { clearDecor, sampleHeight } from './terrain';
+import { sampleHeight } from './terrain';
 import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
 
@@ -119,14 +119,6 @@ export class RoadLayer {
         if (t.length > 1) add(t);
       }
       // Rocks and other ground clutter under a road are cleared.
-      for (const l of lines) for (let i = 0; i < l.length - 1; i++) {
-        const [x0, z0] = l[i], [x1, z1] = l[i + 1];
-        const n = Math.max(1, Math.ceil(Math.hypot(x1 - x0, z1 - z0) / 0.5));
-        for (let k = 0; k <= n; k++) {
-          const x = Math.floor(x0 + ((x1 - x0) * k) / n), z = Math.floor(z0 + ((z1 - z0) * k) / n);
-          clearDecor(this.map, x - 1, z - 1, x + 1, z + 1);
-        }
-      }
       owners.push({ style, lines });
     }
     for (const { style, lines } of owners) {

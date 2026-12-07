@@ -42,7 +42,7 @@ const LINE_INFO: Record<LibraryLine, { names: string[]; effect: (lvl: number) =>
   },
   civic: {
     names: ['Chiefdom', 'City-state', 'Kingdom', 'Nation', 'Republic', 'Federation', 'Union'],
-    effect: () => `+1 city limit, +1 border radius for every city, attrition you deal +1%.`,
+    effect: (lvl) => `+1 city limit, +1 border radius for every city.${lvl % 2 === 0 ? ' Attrition in your land doubles.' : ''}`,
   },
   commerce: {
     names: ['Barter', 'Coinage', 'Guilds', 'Banking', 'Trade companies', 'Free market', 'Global markets'],

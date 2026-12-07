@@ -178,8 +178,7 @@ export const texturedOf = (key: string) => textured.get(key);
 
 /** Models kept with their textures (foliage needs alpha-tested leaf cards). */
 export const TEXTURED: Record<string, string[]> = {
-  'q/nature': ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_4', 'Pine_5',
-    'Rock_Medium_1', 'Rock_Medium_2', 'Rock_Medium_3'],
+  'q/nature': ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_4', 'Pine_5'],
 };
 
 /**
