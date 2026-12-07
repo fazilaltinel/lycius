@@ -75,4 +75,14 @@ describe('AI', () => {
     for (let t = 0; t < 8 * 600 && colonies() === 0; t++) w.step([]);
     expect(colonies()).toBeGreaterThanOrEqual(1);
   }, 120000);
+  it('invades across the sea and takes the rival capital', () => {
+    // Two continents, no land route: only a seaborne wave can capture anything.
+    const w = new World({
+      seed: 1, mapSize: 'medium', mapType: 'two-continents', startResources: 'normal', startAge: 5,
+      players: [0, 1].map((i) => ({ nation: i ? 'tauria' : 'aurelia', color: i, team: i, ai: true, difficulty: 'hard' as Difficulty })),
+    });
+    for (let t = 0; t < 30 * 600 && w.winnerTeam < 0; t++) { w.step([]); w.events = []; }
+    expect(w.players[0].stats.citiesCaptured + w.players[1].stats.citiesCaptured).toBeGreaterThanOrEqual(1);
+    expect(w.winnerTeam).toBeGreaterThanOrEqual(0);
+  }, 120000);
 });
