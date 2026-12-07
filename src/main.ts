@@ -28,12 +28,13 @@ import { MainMenu } from './ui/menu';
 import { CURSORS, CursorKind } from './ui/cursors';
 import { sound } from './audio/sound';
 import { openSettings, settings } from './ui/settings';
-import { listSaves, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
+import { listSaves, markGameEnded, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
 import { nationOf } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
+import { TeamsPanel } from './ui/teams';
 import { CITY_NAMES } from './data/cities';
 import { mapStyle, RANDOM_MAP } from './data/maps';
 import type { Command, Formation } from './sim/commands';
@@ -88,6 +89,7 @@ let setup: GameSetup = {
   devAge: Number(params.get('age') ?? 0),
   devTown: params.has('town'),
   devBrawl: params.has('brawl'),
+  peaceMinutes: Number(params.get('peace') ?? 0) || undefined,
   players: [
     { nation: 'tauria', color: 0, team: 1, ai: false },
     ...(['kutaria', 'lydora', 'hattora'] as const).slice(0, devPlayers - 1).map((nation, i) => ({
@@ -146,6 +148,10 @@ const lastBuild = new Map<number, number>();
 
 let pauseMenu: PauseMenu | null = null;
 let gameOver = false;
+/** Who is on which team, with scores (opened from the top bar's score). */
+let teamsPanel: TeamsPanel | null = null;
+/** The no-attack period was running at the last snapshot (to announce its end once). */
+let peaceWas = false;
 let lastPlayers: PlayerSnap[] = [];
 
 let saveIsAuto = false;
@@ -192,7 +198,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     lastTick = m.tick;
     simMs = m.stepMs;
     // Autosave every five minutes of game time.
-    if (m.tick > 0 && m.tick % 3000 === 0 && !gameOver) { saveIsAuto = true; send({ t: 'save' }); }
+    if (m.tick > 0 && m.tick % 3000 === 0 && !gameOver && !spectating) { saveIsAuto = true; send({ t: 'save' }); }
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
     scene.entities.playerAges = m.players.map((p) => p.age);
@@ -226,6 +232,11 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     }
     refreshCommands();
     hud.setClock(m.tick / TICK_HZ, setup.timeLimit ?? 0);
+    const peaceLeft = peaceSecondsLeft(m.tick);
+    hud.setPeace(peaceLeft);
+    if (peaceWas && peaceLeft <= 0) { hud.feed('The peace is over: attacks are allowed now', 'warn'); sound.play('alert'); }
+    peaceWas = peaceLeft > 0;
+    teamsPanel?.update(m.players);
     hud.setScore(me.score);
     doomsday = m.doomsday;
     doomsdayLimit = m.doomsdayLimit;
@@ -310,6 +321,7 @@ function handleEvent(ev: SimEvent) {
     case 'defeat': {
       if (ev.owner === LOCAL && !gameOver) {
         sound.play('defeat');
+        void markGameEnded();
         // Out of the game: the whole map opens up so you can watch the rest.
         spectate();
         showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {}, undefined, LOCAL);
@@ -326,6 +338,7 @@ function handleEvent(ev: SimEvent) {
       // Final summary for everyone, even a player knocked out earlier.
       const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : setup.players[i].name ?? `Computer ${i}`));
       sound.play(won ? 'victory' : 'defeat');
+      void markGameEnded();
       spectate();
       clearSeat();
       showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL);
@@ -365,6 +378,7 @@ function handleEvent(ev: SimEvent) {
       if (!gameOver) {
         gameOver = true;
         clearSeat();
+        void markGameEnded();
         showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL);
       }
       break;
@@ -401,10 +415,15 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
     save: () => send({ t: 'save' }),
   });
   hud.onMenu = () => pauseMenu!.toggle();
+  // Show who is with whom when the game starts; the score in the top bar opens it again.
+  teamsPanel = new TeamsPanel(uiRoot, setup, LOCAL);
+  hud.onTeams = () => teamsPanel!.toggle();
+  teamsPanel.show(15000);
   setupInput();
   refreshCommands();
   hud.feed(`${mapStyle(m.map.type).name} · ${m.map.climate} · seed ${m.map.seed}`);
   hud.feed('Deathmatch: race through the ages and destroy every rival city.', 'warn');
+  if (setup.peaceMinutes) hud.feed(`No attacks for the first ${setup.peaceMinutes} minute${setup.peaceMinutes === 1 ? '' : 's'}.`, 'info');
   requestAnimationFrame(frame);
 }
 
@@ -821,8 +840,22 @@ function isEnemy(owner: number): boolean {
   return owner !== LOCAL && setup.players[owner]?.team !== setup.players[LOCAL].team;
 }
 
+/** Seconds left of the no-attack period at `tick` (0 or less when it is over). */
+function peaceSecondsLeft(tick = lastTick): number {
+  return (setup.peaceMinutes ?? 0) * 60 - tick / TICK_HZ;
+}
+
 function orderAttack(target: RenderEnt) {
   const s = scene!;
+  const peace = peaceSecondsLeft();
+  if (peace > 0) {
+    // No fighting yet: the order becomes a move, and the player hears why.
+    const left = Math.ceil(peace);
+    alertOnce('peace', 5000, `No attacks for another ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, 'warn', target.rx, target.rz);
+    send({ t: 'cmd', cmd: { type: 'move', ids: selectedUnits().map((u) => u.id), x: Math.round(target.rx * FP), y: Math.round(target.rz * FP) } });
+    sound.play('order');
+    return;
+  }
   const sel = selectedUnits();
   const fighters = sel.filter((u) => ENTITY_DEFS[u.kind].attack).map((u) => u.id);
   const others = sel.filter((u) => !ENTITY_DEFS[u.kind].attack).map((u) => u.id);
@@ -936,7 +969,9 @@ function setupInput() {
         const missile = armed === 'launch-rocket' ? 'rocket' : 'nuke';
         const rspec = missileSpec(EntityKind.Rocket, me?.age ?? 6, me?.levels.military ?? 7);
         const range = missile === 'rocket' ? rspec.range : 0;
-        if (p && silo && range && Math.hypot(p.x - silo.rx, p.z - silo.rz) > range) {
+        if (peaceSecondsLeft() > 0) {
+          hud!.feed('No attacks yet: missiles can be launched when the peace is over', 'warn');
+        } else if (p && silo && range && Math.hypot(p.x - silo.rx, p.z - silo.rz) > range) {
           hud!.feed(`Out of range: a ${rspec.name.toLowerCase()} reaches ${range} tiles from its silo`, 'warn');
         } else if (p && silo) {
           send({ t: 'cmd', cmd: { type: 'launch', silo: silo.id, x: Math.round(p.x * FP), y: Math.round(p.z * FP), missile } });

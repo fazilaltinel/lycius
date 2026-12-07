@@ -246,6 +246,36 @@ html, body {
 .feed-item.out { opacity: 0; transition: opacity 400ms var(--ease); }
 @keyframes slide-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 
+/* ---------- teams panel ---------- */
+.teams-panel {
+  position: fixed; top: calc(var(--topbar-h) + 10px); right: 10px; z-index: 12;
+  width: 280px; padding: 10px 12px 12px;
+  background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius);
+  display: none; flex-direction: column; gap: 10px;
+}
+.teams-panel.show { display: flex; animation: fade-in var(--t-med) var(--ease); }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+.teams-title {
+  font-family: var(--font-ui); font-size: var(--fs-xs); font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; color: var(--danger); margin-bottom: 4px;
+}
+.teams-group.mine .teams-title { color: var(--accent); }
+.teams-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: var(--hair); }
+.teams-row:first-of-type { border-top: 0; }
+.teams-swatch { width: 10px; height: 10px; border-radius: 2px; flex: none; }
+.teams-flag { width: 15px; height: 20px; flex: none; }
+.teams-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.teams-name { color: var(--text); font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.teams-nation { color: var(--text-2); font-size: 11px; }
+.teams-state { font-family: var(--font-ui); font-size: var(--fs-xs); color: var(--dim); }
+.teams-row.out .teams-score { display: none; }
+.teams-row.out .teams-text, .teams-row.out .teams-flag, .teams-row.out .teams-swatch { opacity: 0.45; }
+.teams-note { color: var(--text-2); font-size: 11px; }
+.stat.peace svg { color: var(--accent); }
+.stat-btn { appearance: none; background: transparent; border-top: 0; border-right: 0; border-bottom: 0; font: inherit; cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.stat-btn:hover { background: var(--raised); }
+.teams-score { font-family: var(--font-ui); font-variant-numeric: tabular-nums; font-weight: 600; font-size: 13px; color: var(--text); }
+
 /* ---------- selection box ---------- */
 .selbox {
   position: fixed; z-index: 8; pointer-events: none; display: none;

@@ -4,7 +4,7 @@ import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
 import { openSettings } from './settings';
 import { openCredits } from './credits';
-import { deleteSave, SaveMeta } from '../net/saves';
+import { continueSave, deleteSave, SaveMeta } from '../net/saves';
 import { PLAYER_COLORS } from '../data/players';
 import { MapPreview } from './mappreview';
 import { StartResources } from '../data/resources';
@@ -13,7 +13,7 @@ import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
 import { ICONS } from './icons';
 import { el, segmented, select } from './controls';
-import { MultiplayerScreen } from './mplobby';
+import { MultiplayerScreen, PEACE_OPTIONS } from './mplobby';
 import { loadSeat } from '../net/seat';
 
 
@@ -42,6 +42,8 @@ export class MainMenu {
     startAge: 0,
     /** Nuclear weapons allowed from this minute (-1 never, 0 from the start). */
     nukesAfter: 20,
+    /** No attacks for this many minutes from the start (0 = none). */
+    peaceMinutes: 0,
     mapVisibility: 'normal' as 'normal' | 'explored' | 'revealed',
     seed: newSeed(),
   };
@@ -84,8 +86,8 @@ export class MainMenu {
     cont.style.display = 'none';
     nav.appendChild(cont);
     void this.saves().then((list) => {
-      if (!list.length) return;
-      const latest = list[0];
+      const latest = continueSave(list);
+      if (!latest) return;
       cont.style.display = '';
       cont.querySelector('.mi-sub')!.textContent = latest.summary;
       cont.addEventListener('click', () => this.onLoad(latest.id));
@@ -207,6 +209,7 @@ export class MainMenu {
     const ageSel = select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(this.settings.startAge), (v) => { this.settings.startAge = Number(v); });
     row('Start age', ageSel);
     row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], this.settings.mapVisibility, (v) => { this.settings.mapVisibility = v as 'normal' | 'explored' | 'revealed'; }));
+    row('No attacks', segmented(PEACE_OPTIONS, String(this.settings.peaceMinutes), (v) => { this.settings.peaceMinutes = Number(v); }));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(this.settings.nukesAfter), (v) => { this.settings.nukesAfter = Number(v); }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const body = el('div', 'game-body');
@@ -233,6 +236,7 @@ export class MainMenu {
         startResources: this.settings.startResources,
         timeLimit: this.settings.timeLimit || undefined,
         nukesAfter: this.settings.nukesAfter,
+        peaceMinutes: this.settings.peaceMinutes || undefined,
         startAge: this.settings.startAge || undefined,
         mapVisibility: this.settings.mapVisibility,
         players,
@@ -301,6 +305,7 @@ export class MainMenu {
       ['Economy', 'Farms, camps and mines never run out, but each resource has a gather cap. Commerce research raises it.'],
       ['Borders', 'Cities claim land. You can only build inside your borders; enemy land wears your army down.'],
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
+      ['Teams', 'Click your score at the top to see who is on your team, who you are fighting, and everyone\'s score.'],
       ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them. With a time limit, the highest score wins.'],
       ['Wonders', 'Each wonder can stand only once in the world. It gives a lasting bonus and 500 score.'],
       ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],

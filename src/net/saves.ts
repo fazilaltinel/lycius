@@ -68,3 +68,24 @@ export async function pruneSaves(keep = 8): Promise<void> {
   const manual = (await listSaves()).filter((m) => !m.auto);
   for (const m of manual.slice(keep)) await deleteSave(m.id);
 }
+
+const ENDED_KEY = 'lycius-game-ended';
+
+/**
+ * The game in progress is over for this player (lost, won or ended): its
+ * autosave goes, and saves made before now stop being offered as "Continue".
+ * Manual saves stay in "Load game".
+ */
+export async function markGameEnded(): Promise<void> {
+  try { localStorage.setItem(ENDED_KEY, String(Date.now())); } catch { /* storage full or blocked: Continue just stays */ }
+  await deleteSave('auto').catch(() => {});
+}
+
+/** The save "Continue" should resume: the newest one, unless its game has ended since. */
+export function continueSave(list: SaveMeta[]): SaveMeta | null {
+  const latest = list[0];
+  if (!latest) return null;
+  let ended = 0;
+  try { ended = Number(localStorage.getItem(ENDED_KEY)) || 0; } catch { /* no storage: nothing has ended */ }
+  return latest.savedAt > ended ? latest : null;
+}

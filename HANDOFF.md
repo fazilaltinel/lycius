@@ -47,6 +47,7 @@ npm run build        # typecheck + production build into dist/ (about 19 MB, all
 | `ai=0` | Computer players stay idle |
 | `reveal=1` | No fog of war |
 | `brawl=1` | Every army marches to the map centre (stress test) |
+| `peace=10` | No attacks for the first 10 minutes |
 
 Example: `http://localhost:5174/?age=6&army=2&reveal=1&size=small`.
 
@@ -117,6 +118,9 @@ models-src/   raw model sources (gitignored, not shipped)
   - Each nuclear launch puts the launcher's team under a 2-minute market embargo per launch. The Space Program wonder exempts you.
   - The Missile Shield blocks enemy missiles over your land.
   - The lobby's "Nuclear weapons" rule (`GameSetup.nukesAfter`) holds nukes back for 20 minutes by default, or 40 minutes, or anytime, or off.
+- **No attacks** (`GameSetup.peaceMinutes`, lobby: off, 5, 10 or 20 minutes): until it runs out, units don't pick enemy targets, attack orders on enemies are refused and missiles can't be launched (`World.peaceTicksLeft`). Attrition in enemy land still applies. The computer builds up and doesn't attack. The top bar counts it down.
+- **Teams panel** (`src/ui/teams.ts`): opened by clicking the score in the top bar, and shown for 15 seconds when a game starts. It lists your team first, then each rival team, with colours, nations and scores.
+- **Continue** offers the newest save only if no game has ended since (`markGameEnded` in `src/net/saves.ts`, called on defeat, victory and the end of the world). Ending a game also deletes its autosave; manual saves stay in "Load game".
 - **Menu film** (`render/backdrop.ts`): 8 shots, one per age, filmed in 4 places of different map styles. It's drawn by the real renderer from scripted snapshots on one shared WebGL renderer. `public/intro-poster.webp` is its first frame, shown while assets load. Recapture it whenever shot 0 changes.
 - **Lobby map preview** (`ui/mappreview.ts`): generates the real map in a worker and draws terrain only. The owner asked for no start positions or resource markers on it.
 

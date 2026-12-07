@@ -74,6 +74,8 @@ export interface GameSetup {
   startAge?: number;
   /** Nuclear weapons: allowed from this minute of the game (-1 = never; 0 or missing = from the start). */
   nukesAfter?: number;
+  /** No attacks between enemies for this many minutes from the start (0 or missing = none). */
+  peaceMinutes?: number;
 }
 
 export interface PlayerState {
@@ -750,6 +752,7 @@ export class World {
       case 'attack': {
         let t = cmd.target;
         if (!(t >= 0 && t < e.count && e.alive[t] && this.isEnemy(c.player, e.owner[t]))) return;
+        if (this.peaceTicksLeft()) return;
         // Planes parked on their airfield cannot be hit themselves: the strike goes in on the airbase (which takes them with it).
         if (e.landed[t]) {
           const base = this.parkedAt(t);
@@ -2026,7 +2029,7 @@ export class World {
     const kind = missile === 'rocket' ? EntityKind.Rocket : EntityKind.Nuke;
     const store = kind === EntityKind.Nuke ? this.nukes : this.rockets;
     const n = store.get(silo) ?? 0;
-    if (!n) return;
+    if (!n || this.peaceTicksLeft()) return;
     const spec = missileSpec(kind, this.players[owner].age, this.players[owner].levels.military);
     if (spec.nuclear && missileBlock(kind, this.players[owner].levels.military, this.tick, this.setup.nukesAfter)) return;
     const dx = x - e.x[silo], dy = y - e.y[silo];
@@ -2257,6 +2260,11 @@ export class World {
 
   // ------------------------------------------------------------------ combat
 
+  /** Ticks of the no-attack period still to run (0 once it is over, or with none set). */
+  peaceTicksLeft(): number {
+    return Math.max(0, (this.setup.peaceMinutes ?? 0) * 60 * TICK_HZ - this.tick);
+  }
+
   isEnemy(a: number, b: number): boolean {
     if (a < 0 || b < 0 || a === b) return false;
     return this.players[a].setup.team !== this.players[b].setup.team;
@@ -2301,7 +2309,7 @@ export class World {
 
   private validTarget(a: number, t: number): boolean {
     const e = this.ents;
-    return t >= 0 && t < e.count && e.alive[t] === 1 && !e.hidden[t] && this.isEnemy(e.owner[a], e.owner[t]) && this.canHit(a, t);
+    return t >= 0 && t < e.count && e.alive[t] === 1 && !e.hidden[t] && this.isEnemy(e.owner[a], e.owner[t]) && this.canHit(a, t) && !this.peaceTicksLeft();
   }
 
   /**
@@ -2327,6 +2335,7 @@ export class World {
    * ties broken by id so every client picks the same one.
    */
   private acquire(a: number, radius: number): number {
+    if (this.peaceTicksLeft()) return -1;
     const e = this.ents;
     const def = ENTITY_DEFS[e.kind[a]];
     const S = this.map.size;

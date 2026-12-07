@@ -43,6 +43,9 @@ describe('online play', () => {
     expect(s.mapSize).toBe('medium');
     expect(s.seed).toBe(1);
     expect(s.nukesAfter).toBe(40);
+    expect(s.peaceMinutes).toBeUndefined();
+    expect(setupFromRoom(slots, { peaceMinutes: 10 }).peaceMinutes).toBe(10);
+    expect(setupFromRoom(slots, { peaceMinutes: 999 }).peaceMinutes).toBeUndefined();
     expect(s.players[0]).toMatchObject({ name: 'Ada', nation: 'lydora', color: 3, team: 1, ai: false });
     expect(s.players[1]).toMatchObject({ ai: true, difficulty: 'moderate', team: 4, color: 4 });
     expect(setupFromRoom(slots, { mapType: 'cyclades', seed: 77 })).toEqual(setupFromRoom(slots, { mapType: 'cyclades', seed: 77 }));

@@ -104,6 +104,7 @@ export class Hud {
   private clock: HTMLElement;
   private popEl: HTMLElement;
   private scoreEl: HTMLElement;
+  private peaceEl: HTMLElement;
   private doomEl: HTMLElement;
   private portrait: HTMLElement;
   private selBody: HTMLElement;
@@ -126,6 +127,8 @@ export class Hud {
   onCommand: (id: string) => void = () => {};
   onCancelTrain: (building: number, index: number) => void = () => {};
   onMenu: () => void = () => {};
+  /** The top bar's score: opens the teams panel. */
+  onTeams: () => void = () => {};
 
   constructor(root: HTMLElement) {
     // --- top bar
@@ -154,11 +157,14 @@ export class Hud {
     this.popEl = el('span', 'num', '0');
     pop.appendChild(this.popEl);
     this.attachTooltip(pop, () => ({ title: 'Population', key: '', desc: 'Units you control. The cap rises with Military research.' }));
-    const score = el('div', 'stat');
+    // The score opens the teams panel: who is with whom, and everyone's score.
+    const score = el('button', 'stat stat-btn') as HTMLButtonElement;
+    score.setAttribute('aria-label', 'Score and teams');
+    score.addEventListener('click', () => this.onTeams());
     score.innerHTML = ICONS.trophy;
     this.scoreEl = el('span', 'num', '0');
     score.appendChild(this.scoreEl);
-    this.attachTooltip(score, () => ({ title: 'Score', key: '', desc: 'Units, buildings, cities, wonders, ages, research and victories in battle. Decides the game when a time limit runs out.' }));
+    this.attachTooltip(score, () => ({ title: 'Score', key: '', desc: 'Units, buildings, cities, wonders, ages, research and victories in battle. Decides the game when a time limit runs out. Click to see the teams and every player\'s score.' }));
     this.doomEl = el('div', 'stat doom');
     this.doomEl.innerHTML = `${ICONS.nuke}<span class="num"></span>`;
     this.doomEl.style.display = 'none';
@@ -167,11 +173,15 @@ export class Hud {
     clk.innerHTML = ICONS.clock;
     this.clock = el('span', 'num', '00:00');
     clk.appendChild(this.clock);
+    this.peaceEl = el('div', 'stat peace');
+    this.peaceEl.innerHTML = `${ICONS.shield}<span class="num"></span>`;
+    this.peaceEl.style.display = 'none';
+    this.attachTooltip(this.peaceEl, () => ({ title: 'No attacks', key: '', desc: 'Time left before anyone can attack. Until then units cannot fight enemies and missiles cannot be launched. Attrition in enemy land still applies.' }));
     const menu = el('button', 'tb-btn tb-icon', ICONS.menu);
     menu.title = 'Menu (F10)';
     menu.setAttribute('aria-label', 'Menu');
     menu.addEventListener('click', () => this.onMenu());
-    top.append(this.doomEl, score, pop, clk, menu);
+    top.append(this.peaceEl, this.doomEl, score, pop, clk, menu);
     root.appendChild(top);
 
     // --- bottom HUD
@@ -240,6 +250,16 @@ export class Hud {
   setScore(n: number) {
     const t = n.toLocaleString('en-US');
     if (this.scoreEl.textContent !== t) this.scoreEl.textContent = t;
+  }
+
+  /** Seconds left of the no-attack period (0 hides it). */
+  setPeace(secondsLeft: number) {
+    this.peaceEl.style.display = secondsLeft > 0 ? '' : 'none';
+    if (secondsLeft <= 0) return;
+    const s = Math.ceil(secondsLeft);
+    const t = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+    const num = this.peaceEl.querySelector('.num')!;
+    if (num.textContent !== t) num.textContent = t;
   }
 
   setDoomsday(count: number, limit: number, show: boolean) {

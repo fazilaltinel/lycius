@@ -718,6 +718,8 @@ export class AiPlayer {
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     const w = this.w;
     const e = w.ents;
+    // No attacks yet: keep building up.
+    if (w.peaceTicksLeft()) { this.mode = 'build-up'; return; }
     this.nuclear(v, tick, issue);
     if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
