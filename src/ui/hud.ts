@@ -107,6 +107,7 @@ export class Hud {
   private popEl: HTMLElement;
   private scoreEl: HTMLElement;
   private peaceEl: HTMLElement;
+  private capitalEl: HTMLElement;
   private doomEl: HTMLElement;
   private portrait: HTMLElement;
   private selBody: HTMLElement;
@@ -184,6 +185,10 @@ export class Hud {
     clk.innerHTML = ICONS.clock;
     this.clock = el('span', 'num', '00:00');
     clk.appendChild(this.clock);
+    this.capitalEl = el('div', 'stat capital-lost');
+    this.capitalEl.innerHTML = `${ICONS.city}<span class="num"></span>`;
+    this.capitalEl.style.display = 'none';
+    this.attachTooltip(this.capitalEl, () => ({ title: 'Capital lost', key: '', desc: 'Retake your capital before time runs out, or your nation falls and your cities pass to its captor.' }));
     this.peaceEl = el('div', 'stat peace');
     this.peaceEl.innerHTML = `${ICONS.shield}<span class="num"></span>`;
     this.peaceEl.style.display = 'none';
@@ -192,7 +197,7 @@ export class Hud {
     menu.title = 'Menu (F10)';
     menu.setAttribute('aria-label', 'Menu');
     menu.addEventListener('click', () => this.onMenu());
-    top.append(this.peaceEl, this.doomEl, score, pop, clk, menu);
+    top.append(this.capitalEl, this.peaceEl, this.doomEl, score, pop, clk, menu);
     root.appendChild(top);
 
     // --- bottom HUD
@@ -261,6 +266,15 @@ export class Hud {
   setScore(n: number) {
     const t = n.toLocaleString('en-US');
     if (this.scoreEl.textContent !== t) this.scoreEl.textContent = t;
+  }
+
+  /** Seconds left to retake the captured capital (0 hides it). */
+  setCapitalLost(secondsLeft: number) {
+    this.capitalEl.style.display = secondsLeft > 0 ? '' : 'none';
+    if (secondsLeft <= 0) return;
+    const t = `${Math.floor(secondsLeft / 60)}:${String(secondsLeft % 60).padStart(2, '0')}`;
+    const num = this.capitalEl.querySelector('.num')!;
+    if (num.textContent !== t) num.textContent = t;
   }
 
   /** Seconds left of the no-attack period (0 hides it). */

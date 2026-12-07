@@ -816,6 +816,24 @@ export class AiPlayer {
     // No attacks yet: keep building up.
     if (w.peaceTicksLeft()) { this.mode = 'build-up'; return; }
     this.supply(v, issue);
+    // Our capital has fallen: everything goes into retaking it before the countdown ends.
+    const lost = w.capitalLost[this.player];
+    if (lost && e.alive[lost.city] && v.army.length && this.regionAt(e.x[lost.city], e.y[lost.city]) === this.regionAt(e.x[v.army[0]], e.y[v.army[0]])) {
+      if (this.target !== lost.city || tick - this.lastOrder > 100) {
+        this.mode = 'attack';
+        this.wave = null;
+        this.target = lost.city;
+        this.targetX = e.x[lost.city];
+        this.targetY = e.y[lost.city];
+        this.waveStrength = v.army.length;
+        const near = v.army.filter((u) => this.dist2(u, this.targetX, this.targetY) < 14 * 14 * FP * FP);
+        const capturers = near.filter((u) => ENTITY_DEFS[e.kind[u]].armor !== 'siege' && ENTITY_DEFS[e.kind[u]].armor !== 'ranged');
+        if (capturers.length) issue({ type: 'attack', ids: capturers, target: lost.city });
+        issue({ type: 'attackMove', ids: v.army.filter((u) => !capturers.includes(u)), x: this.targetX, y: this.targetY });
+        this.lastOrder = tick;
+      }
+      return;
+    }
     this.nuclear(v, tick, issue);
     if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
@@ -1189,7 +1207,16 @@ export class AiPlayer {
     const home = from ?? this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
     const ox = near ? near.x : e.x[c0], oy = near ? near.y : e.y[c0];
     let best = -1, bd = Infinity;
+    // A known enemy capital decides the game (unless every city must fall): it comes first.
+    if ((this.w.setup.elimination ?? 'cities') !== 'cities') {
+      for (const b of this.w.capitals) {
+        if (b < 0 || !v.enemyBuildings.includes(b) || this.regionAt(e.x[b], e.y[b]) !== home) continue;
+        const d = this.dist2(c0, e.x[b], e.y[b]);
+        if (d < bd) { bd = d; best = b; }
+      }
+    }
     for (const pass of [true, false]) {
+      if (best >= 0) break;
       for (const b of v.enemyBuildings) {
         if (pass && e.kind[b] !== EntityKind.City) continue;
         if (this.regionAt(e.x[b], e.y[b]) !== home) continue;

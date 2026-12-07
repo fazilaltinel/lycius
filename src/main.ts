@@ -240,6 +240,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.setClock(m.tick / TICK_HZ, setup.timeLimit ?? 0);
     const peaceLeft = peaceSecondsLeft(m.tick);
     hud.setPeace(peaceLeft);
+    hud.setCapitalLost(me.capitalLost);
     if (peaceWas && peaceLeft <= 0) { hud.feed('The peace is over: attacks are allowed now', 'warn'); sound.play('alert'); }
     peaceWas = peaceLeft > 0;
     teamsPanel?.update(m.players);
@@ -317,6 +318,19 @@ function handleEvent(ev: SimEvent) {
       if (ev.owner !== LOCAL) break;
       const what = `${ev.lots * TRADE_LOT} ${RESOURCE_LABEL[ev.resource].toLowerCase()}`;
       hud!.feed(ev.buy ? `Bought ${what} for ${ev.wealth} wealth` : `Sold ${what} for ${ev.wealth} wealth`, 'info');
+      break;
+    }
+    case 'capitalLost': {
+      const x = ev.x / FP, z = ev.y / FP;
+      const who = (p: number) => (p === LOCAL ? 'you' : setup.players[p]?.name ?? nationOf(setup.players[p]?.nation ?? 'tauria').name);
+      if (ev.owner === LOCAL) { hud!.feed('Your capital has fallen. Retake it within 3:00 or your nation falls', 'danger', () => s.camera.lookAt(x, z + 4)); sound.play('alert'); }
+      else if (ev.by === LOCAL) hud!.feed(`Capital captured. Hold it for 3:00 and ${who(ev.owner)} falls`, 'info', () => s.camera.lookAt(x, z + 4));
+      else hud!.feed(`${who(ev.owner)} has lost its capital`, 'info', () => s.camera.lookAt(x, z + 4));
+      break;
+    }
+    case 'capitalRetaken': {
+      const x = ev.x / FP, z = ev.y / FP;
+      hud!.feed(ev.owner === LOCAL ? 'You have retaken your capital' : 'An enemy has retaken its capital', ev.owner === LOCAL ? 'info' : 'warn', () => s.camera.lookAt(x, z + 4));
       break;
     }
     case 'assimilated': {
@@ -448,7 +462,11 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   setupInput();
   refreshCommands();
   hud.feed(`${mapStyle(m.map.type).name} · ${m.map.climate} · seed ${m.map.seed}`);
-  hud.feed('Deathmatch: race through the ages and destroy every rival city.', 'warn');
+  hud.feed('Race through the ages and defeat every rival nation.', 'warn');
+  const rule = setup.elimination ?? 'cities';
+  hud.feed(rule === 'standard' ? 'Capital rule: a nation whose capital is captured has 3:00 to retake it, or it falls'
+    : rule === 'sudden' ? 'Sudden death: a nation falls the moment its capital is captured'
+    : 'All cities: a nation falls when it has no city left', 'info');
   if (setup.peaceMinutes) hud.feed(`No attacks for the first ${setup.peaceMinutes} minute${setup.peaceMinutes === 1 ? '' : 's'}.`, 'info');
   requestAnimationFrame(frame);
 }

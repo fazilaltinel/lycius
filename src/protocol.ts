@@ -57,6 +57,8 @@ export interface PlayerSnap {
   missileCost: { rocket: Cost; nuke: Cost };
   /** Seconds of nuclear embargo left (markets earn nothing). */
   embargo: number;
+  /** Seconds left to retake the captured capital (standard elimination), 0 if none. */
+  capitalLost: number;
 }
 
 export type FromWorker =

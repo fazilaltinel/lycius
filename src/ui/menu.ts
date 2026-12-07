@@ -13,7 +13,7 @@ import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
 import { ICONS } from './icons';
 import { el, segmented, select } from './controls';
-import { MultiplayerScreen, PEACE_OPTIONS } from './mplobby';
+import { eliminationPick, MultiplayerScreen, PEACE_OPTIONS } from './mplobby';
 import { loadSeat } from '../net/seat';
 
 
@@ -42,6 +42,8 @@ export class MainMenu {
     startAge: 0,
     /** Nuclear weapons allowed from this minute (-1 never, 0 from the start). */
     nukesAfter: 20,
+    /** How a nation falls: its capital (standard, sudden death) or its last city. */
+    elimination: 'standard' as 'standard' | 'sudden' | 'cities',
     /** No attacks for this many minutes from the start (0 = none). */
     peaceMinutes: 0,
     mapVisibility: 'normal' as 'normal' | 'explored' | 'revealed',
@@ -210,6 +212,7 @@ export class MainMenu {
     row('Start age', ageSel);
     row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], this.settings.mapVisibility, (v) => { this.settings.mapVisibility = v as 'normal' | 'explored' | 'revealed'; }));
     row('No attacks', segmented(PEACE_OPTIONS, String(this.settings.peaceMinutes), (v) => { this.settings.peaceMinutes = Number(v); }));
+    row('Elimination', eliminationPick(this.settings.elimination, (v) => { this.settings.elimination = v as 'standard' | 'sudden' | 'cities'; }));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(this.settings.nukesAfter), (v) => { this.settings.nukesAfter = Number(v); }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     const body = el('div', 'game-body');
@@ -236,6 +239,7 @@ export class MainMenu {
         startResources: this.settings.startResources,
         timeLimit: this.settings.timeLimit || undefined,
         nukesAfter: this.settings.nukesAfter,
+        elimination: this.settings.elimination,
         peaceMinutes: this.settings.peaceMinutes || undefined,
         startAge: this.settings.startAge || undefined,
         mapVisibility: this.settings.mapVisibility,
@@ -308,7 +312,7 @@ export class MainMenu {
       ['Teams', 'Click your score at the top to see who is on your team, who you are fighting, and everyone\'s score.'],
       ['Cities', 'Cities grow tougher with each age, and your capital has two and a half times a city\'s health and double the firepower. A captured city takes 2:13 to join its new nation: until then it has no borders, guns or training, but it cannot be taken back.'],
       ['Market', 'Buy and sell food, timber, metal and oil for wealth, 100 at a time. Prices are shared: buying raises them for everyone, selling lowers them, and they drift back over time. No trading under a nuclear embargo.'],
-      ['Win', 'Capture or raze every enemy city. Infantry and cavalry capture cities; siege razes them. With a time limit, the highest score wins.'],
+      ['Win', 'Take enemy capitals. With the Capital rule (the default), a nation whose capital is captured has 3:00 to retake it or it falls, and its cities pass to the captor; with Sudden death it falls at once; with All cities, every city must be taken or razed. Infantry and cavalry capture cities; siege razes them, but never a capital. With a time limit, the highest score wins.'],
       ['Wonders', 'Each wonder can stand only once in the world. It gives a lasting bonus and 500 score.'],
       ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],
       ['Online', 'Multiplayer: create a game and share its code, or join a friend\'s. The host picks the settings; the game starts when everyone is ready.'],

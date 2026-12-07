@@ -116,6 +116,7 @@ function snapshot() {
         popCap: w.popCap(p.id),
         missileCost: { rocket: w.itemCost(p.id, EntityKind.Rocket), nuke: w.itemCost(p.id, EntityKind.Nuke) },
         embargo: w.embargoed(p.id) ? Math.ceil((p.embargoUntil - w.tick) / TICK_HZ) : 0,
+        capitalLost: w.capitalLost[p.id] ? Math.max(0, Math.ceil((w.capitalLost[p.id]!.until - w.tick) / TICK_HZ)) : 0,
       })),
     },
     transfer,

@@ -75,6 +75,12 @@ export interface GameSetup {
   startAge?: number;
   /** Nuclear weapons: allowed from this minute of the game (-1 = never; 0 or missing = from the start). */
   nukesAfter?: number;
+  /**
+   * How a nation falls: 'standard' when its captured capital is not retaken within three minutes,
+   * 'sudden' the moment its capital is captured, 'cities' (and missing, as in older saves) once it
+   * has no city left. Either way a nation with no city left is out.
+   */
+  elimination?: 'standard' | 'sudden' | 'cities';
   /** No attacks between enemies for this many minutes from the start (0 or missing = none). */
   peaceMinutes?: number;
 }
@@ -136,6 +142,8 @@ export type SimEvent =
   | { t: 'attrition'; owner: number; x: number; y: number }
   | { t: 'tech'; owner: number; tech: number }
   | { t: 'defeat'; owner: number }
+  | { t: 'capitalLost'; owner: number; by: number; city: number; ticks: number; x: number; y: number }
+  | { t: 'capitalRetaken'; owner: number; city: number; x: number; y: number }
   | { t: 'victory'; team: number; reason: 'conquest' | 'score' }
   | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number; missile: 'rocket' | 'cruise' | 'nuke' }
   | { t: 'nuke'; owner: number; x: number; y: number; radius: number }
@@ -160,6 +168,8 @@ const ATTRITION_AGE_PCT = 25;
 const LEASH = 9;
 /** A city drops to this share of HP (percent) when captured. */
 const CAPTURE_HP_PCT = 30;
+/** Standard elimination: ticks a nation has to retake its captured capital. */
+export const CAPITAL_RETAKE_TICKS = 1800;
 /** Ticks a captured city takes to join its new nation (2:13, as in the genre's classic). */
 export const ASSIMILATE_TICKS = 1330;
 
@@ -338,6 +348,8 @@ export class World {
   readonly prices: number[] = TRADE_RESOURCES.map(() => BASE_PRICE);
   /** Each player's capital (their starting city), or -1 once it is lost. */
   readonly capitals: number[] = [];
+  /** Standard elimination: a player's captured capital and the tick by which it must be retaken (null: none). */
+  readonly capitalLost: ({ city: number; until: number } | null)[] = [];
   /** Captured cities still assimilating: ticks left. No borders, guns or training, and no recapture, until done. */
   readonly assimilating = new Map<number, number>();
   /** Rare resources inside each player's borders, refreshed when borders change. */
@@ -1700,8 +1712,14 @@ export class World {
     });
   }
 
-  /** Captured cities count down to joining their new nation; then they project borders again. */
+  /** Captured cities count down to joining their new nation; lost capitals count down to their nation's fall. */
   private assimilationSystem(): void {
+    for (let p = 0; p < this.capitalLost.length; p++) {
+      const c = this.capitalLost[p];
+      if (!c || this.tick < c.until) continue;
+      const holder = this.ents.alive[c.city] ? this.ents.owner[c.city] : -1;
+      this.fallNation(p, holder !== p ? holder : -1);
+    }
     if (!this.assimilating.size) return;
     let joined = false;
     for (const [id, left] of this.assimilating) {
@@ -2598,7 +2616,11 @@ export class World {
       e.guardY[t] = e.y[t];
     }
     if (e.hp[t] > 0) return;
-    if (e.kind[t] === EntityKind.City && !siege && this.assimilating.has(t)) { e.hp[t] = 1; return; }
+    if (e.kind[t] === EntityKind.City && (this.setup.elimination ?? 'cities') !== 'cities') {
+      // Capitals (standing or lost) are captured, never razed.
+      if (siege && (this.capitals.includes(t) || this.lostCapitalOf(t) >= 0)) { e.hp[t] = 1; return; }
+    }
+    if (e.kind[t] === EntityKind.City && !siege && this.assimilating.has(t) && this.capitalLost[attackerOwner]?.city !== t) { e.hp[t] = 1; return; }
     if (e.kind[t] === EntityKind.City && e.built[t] && !siege && attackerOwner >= 0) this.capture(t, attackerOwner);
     else this.kill(t, attackerOwner);
   }
@@ -2608,11 +2630,21 @@ export class World {
     const from = e.owner[city];
     this.players[to].stats.citiesCaptured++;
     this.players[from].stats.buildingsLost++;
-    // A lost capital is gone for good (no new capital).
-    if (this.capitals[from] === city) this.capitals[from] = -1;
+    const wasCapital = this.capitals[from] === city;
+    if (wasCapital) this.capitals[from] = -1;
     e.owner[city] = to;
-    e.hp[city] = Math.floor((this.maxHp(city) * CAPTURE_HP_PCT) / 100);
-    this.assimilating.set(city, ASSIMILATE_TICKS);
+    const retaken = this.capitalLost[to]?.city === city;
+    if (retaken) {
+      // Your own capital back in time: it is your capital again, at once.
+      this.capitals[to] = city;
+      this.capitalLost[to] = null;
+      e.hp[city] = Math.floor((this.maxHp(city) * CAPTURE_HP_PCT) / 100);
+      this.assimilating.delete(city);
+      this.events.push({ t: 'capitalRetaken', owner: to, city, x: e.x[city], y: e.y[city] });
+    } else {
+      e.hp[city] = Math.floor((this.maxHp(city) * CAPTURE_HP_PCT) / 100);
+      this.assimilating.set(city, ASSIMILATE_TICKS);
+    }
     e.hasRally[city] = 0;
     const q = this.trainQueues.get(city);
     if (q) this.trainQueues.delete(city);
@@ -2624,6 +2656,47 @@ export class World {
     }
     this.recomputeTerritory();
     this.events.push({ t: 'capture', id: city, from, to, x: e.x[city], y: e.y[city] });
+    if (wasCapital) {
+      const rule = this.setup.elimination ?? 'cities';
+      if (rule === 'sudden') this.fallNation(from, to);
+      else if (rule === 'standard') {
+        this.capitalLost[from] = { city, until: this.tick + CAPITAL_RETAKE_TICKS };
+        this.events.push({ t: 'capitalLost', owner: from, by: to, city, ticks: CAPITAL_RETAKE_TICKS, x: e.x[city], y: e.y[city] });
+      }
+    }
+  }
+
+  /** A capital whose countdown is running (it may be retaken, and it cannot be razed). */
+  private lostCapitalOf(city: number): number {
+    for (let p = 0; p < this.capitalLost.length; p++) if (this.capitalLost[p]?.city === city) return p;
+    return -1;
+  }
+
+  /**
+   * A nation falls (its capital lost for good): its cities pass to `to`, assimilating; everything
+   * else it had is gone.
+   */
+  private fallNation(p: number, to: number): void {
+    const pl = this.players[p];
+    if (pl.defeated) return;
+    pl.defeated = true;
+    this.capitalLost[p] = null;
+    this.capitals[p] = -1;
+    const e = this.ents;
+    for (let i = 0; i < e.count; i++) {
+      if (!e.alive[i] || e.owner[i] !== p) continue;
+      if (e.kind[i] === EntityKind.City && e.built[i] && to >= 0 && !this.players[to].defeated) {
+        e.owner[i] = to;
+        e.hp[i] = Math.min(e.hp[i], this.maxHp(i));
+        e.hasRally[i] = 0;
+        this.trainQueues.delete(i);
+        e.trainProgress[i] = 0;
+        this.assimilating.set(i, ASSIMILATE_TICKS);
+        for (let j = 0; j < e.count; j++) if (e.alive[j] && e.attackTarget[j] === i && !this.isEnemy(e.owner[j], to)) e.attackTarget[j] = -1;
+      } else this.kill(i, -1);
+    }
+    this.recomputeTerritory();
+    this.events.push({ t: 'defeat', owner: p });
   }
 
   private kill(id: number, killer: number): void {
@@ -2754,6 +2827,7 @@ export class World {
     for (const [b, n] of this.rockets) { mix(b); mix(n); }
     for (const p of this.players) { mix(p.nukesFired); mix(p.embargoUntil); }
     for (const c of this.capitals) mix(c);
+    for (const c of this.capitalLost) { mix(c ? c.city : -1); mix(c ? c.until : -1); }
     for (const p of this.prices) mix(p);
     for (const [id, left] of this.assimilating) { mix(id); mix(left); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }

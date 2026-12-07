@@ -27,7 +27,25 @@ interface RoomSettings {
   timeLimit: number;
   nukesAfter: number;
   peaceMinutes: number;
+  elimination: 'standard' | 'sudden' | 'cities';
   seed: number;
+}
+
+/** How a nation falls (lobby "Elimination"). */
+export const ELIMINATION_OPTIONS: [string, string][] = [['standard', 'Capital'], ['sudden', 'Sudden death'], ['cities', 'All cities']];
+
+/** What each elimination rule means (the options' tooltips). */
+const ELIMINATION_HELP: Record<string, string> = {
+  standard: 'Capture a nation\'s capital and it has 3:00 to win it back. If it cannot, the nation falls and its other cities become yours. Capitals can be captured but never razed.',
+  sudden: 'A nation falls the moment its capital is captured, and its other cities become the captor\'s. Capitals can be captured but never razed.',
+  cities: 'A nation falls only when every one of its cities has been captured or razed.',
+};
+
+/** The Elimination choice; hovering an option says what it means. */
+export function eliminationPick(value: string, onChange: (v: string) => void): HTMLElement {
+  const seg = segmented(ELIMINATION_OPTIONS, value, onChange);
+  seg.querySelectorAll('button').forEach((b, i) => ((b as HTMLButtonElement).title = ELIMINATION_HELP[ELIMINATION_OPTIONS[i][0]] ?? ''));
+  return seg;
 }
 
 /** The "No attacks" choices: minutes of peace from the start. */
@@ -35,7 +53,7 @@ export const PEACE_OPTIONS: [string, string][] = [['0', 'Off'], ['5', 'First 5 m
 
 const DEFAULTS: RoomSettings = {
   mapType: 'anatolian-plateau', mapSize: 'medium', startResources: 'deathmatch', startAge: 0,
-  mapVisibility: 'normal', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, seed: 1,
+  mapVisibility: 'normal', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, elimination: 'standard', seed: 1,
 };
 
 const pick = <T extends string | number>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
@@ -53,6 +71,7 @@ export function roomSettings(raw: Record<string, unknown>): RoomSettings {
     mapVisibility: pick(raw.mapVisibility, ['normal', 'explored', 'revealed'] as const, 'normal'),
     timeLimit: pick(raw.timeLimit, [0, 30, 45, 60, 90], 0),
     nukesAfter: pick(raw.nukesAfter, [20, 40, 0, -1], 20),
+    elimination: pick(raw.elimination, ['standard', 'sudden', 'cities'] as const, 'standard'),
     peaceMinutes: pick(raw.peaceMinutes, [0, 5, 10, 20], 0),
     seed: typeof raw.seed === 'number' && Number.isInteger(raw.seed) && raw.seed > 0 && raw.seed < 1e9 ? raw.seed : 1,
   };
@@ -70,6 +89,7 @@ export function setupFromRoom(slots: SlotInfo[], raw: Record<string, unknown>): 
     startAge: st.startAge || undefined,
     mapVisibility: st.mapVisibility,
     nukesAfter: st.nukesAfter,
+    elimination: st.elimination,
     peaceMinutes: st.peaceMinutes || undefined,
     players: slots.map((s, i) => ({
       name: s.name,
@@ -478,6 +498,7 @@ export class MultiplayerScreen {
     row('Start age', select(AGES.map((a, i) => [String(i), `${a.short} · ${a.name}`]), String(st.startAge), (v) => change({ startAge: Number(v) })));
     row('Map view', segmented([['normal', 'Fog of war'], ['explored', 'Explored'], ['revealed', 'Revealed']], st.mapVisibility, (v) => change({ mapVisibility: v as RoomSettings['mapVisibility'] })));
     row('No attacks', segmented(PEACE_OPTIONS, String(st.peaceMinutes), (v) => change({ peaceMinutes: Number(v) })));
+    row('Elimination', eliminationPick(st.elimination, (v) => change({ elimination: v as RoomSettings['elimination'] })));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(st.nukesAfter), (v) => change({ nukesAfter: Number(v) })));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(st.timeLimit), (v) => change({ timeLimit: Number(v) })));
     if (!isHost) grid.querySelectorAll('select, button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
