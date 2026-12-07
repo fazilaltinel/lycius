@@ -297,7 +297,7 @@ export class MainMenu {
       ['Select', 'Left-click, or drag a box. Double-click selects all of a kind on screen.'],
       ['Order', 'Right-click the ground to move, an enemy to attack, your building to work or repair.'],
       ['Commands', 'The grid at the bottom right mirrors Q W E R T / A S D F G / Z X C V B.'],
-      ['Build', 'Select citizens, press B, pick a building, click to place. Shift places several.'],
+      ['Build', 'Select a citizen: the grid shows what it can build. Press Q for a farm (W wood camp, E mine), then click inside your border to place it. Shift places several.'],
       ['Economy', 'Farms, camps and mines never run out, but each resource has a gather cap. Commerce research raises it.'],
       ['Borders', 'Cities claim land. You can only build inside your borders; enemy land wears your army down.'],
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
