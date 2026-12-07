@@ -415,10 +415,9 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
     save: () => send({ t: 'save' }),
   });
   hud.onMenu = () => pauseMenu!.toggle();
-  // Show who is with whom when the game starts; the score in the top bar opens it again.
+  // Who is with whom: opened by clicking the score in the top bar.
   teamsPanel = new TeamsPanel(uiRoot, setup, LOCAL);
   hud.onTeams = () => teamsPanel!.toggle();
-  teamsPanel.show(15000);
   setupInput();
   refreshCommands();
   hud.feed(`${mapStyle(m.map.type).name} · ${m.map.climate} · seed ${m.map.seed}`);

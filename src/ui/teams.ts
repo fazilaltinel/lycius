@@ -9,13 +9,12 @@ const DIFFICULTY: Record<string, string> = { easy: 'Easy', moderate: 'Moderate',
 
 /**
  * Who plays with whom: your team first, then each rival team, with every
- * player's colour, nation, flag and current score. Opened from the score in
- * the top bar, and shown by itself for a while when the game starts.
+ * player's colour, nation, flag and current score. Opened by clicking the
+ * score in the top bar.
  */
 export class TeamsPanel {
   readonly el: HTMLElement;
   private rows = new Map<number, HTMLElement>();
-  private hideTimer = 0;
 
   constructor(parent: HTMLElement, setup: GameSetup, local: number) {
     this.el = el('div', 'teams-panel');
@@ -56,15 +55,11 @@ export class TeamsPanel {
 
   get open(): boolean { return this.el.classList.contains('show'); }
 
-  /** Show the panel; with `ms`, hide it again after that long (unless opened by hand meanwhile). */
-  show(ms = 0) {
-    clearTimeout(this.hideTimer);
+  show() {
     this.el.classList.add('show');
-    if (ms) this.hideTimer = window.setTimeout(() => this.hide(), ms);
   }
 
   hide() {
-    clearTimeout(this.hideTimer);
     this.el.classList.remove('show');
   }
 
