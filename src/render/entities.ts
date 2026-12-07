@@ -58,6 +58,8 @@ export interface RenderEnt {
   maxHp: number;
   /** Captured city still joining its new nation: ticks left (0 otherwise). */
   assim: number;
+  /** Generation of the id (it changes when a dead entity's id is reused). */
+  gen: number;
   /** Raw fixed-point position. */
   fx: number;
   fy: number;
@@ -990,19 +992,17 @@ export class EntityRenderer {
       const z = buf[o + 4] / FP;
       seen.add(id);
       let e = this.ents.get(id);
-      // The simulation reuses the ids of the dead: a different kind under a known id is a new
-      // entity (say a soldier where a razed market stood), unless it is the same unit line
-      // upgrading in place. Without this the old model would follow the new unit around.
-      if (e && e.kind !== buf[o + 1]) {
-        const was = ENTITY_DEFS[e.kind], now = ENTITY_DEFS[buf[o + 1]];
-        if (was?.line && was.line === now?.line) e.kind = buf[o + 1];
-        else { this.ents.delete(id); this.selected.delete(id); this.onReplaced(id); e = undefined; }
-      }
+      // The simulation reuses the ids of the dead: a new generation under a known id is a new
+      // entity (say a soldier where a razed market stood). Without this the old model would follow
+      // the new unit around, or a new soldier would inherit the dead one's place and selection.
+      if (e && e.gen !== buf[o + 11]) { this.ents.delete(id); this.selected.delete(id); this.onReplaced(id); e = undefined; }
+      // Same entity, new kind: a unit upgraded in place.
+      else if (e && e.kind !== buf[o + 1]) e.kind = buf[o + 1];
       if (!e) {
         if (ENTITY_DEFS[buf[o + 1]]?.building) this.onNewBuilding(buf[o + 1], buf[o + 3], buf[o + 4]);
         e = {
           id, kind: buf[o + 1], owner: buf[o + 2], hp: buf[o + 5], px: x, pz: z, x, z, rx: x, rz: z, heading: 0, seen: false,
-          build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0, maxHp: buf[o + 9], assim: 0,
+          build: 0, task: 0, working: false, attacking: false, landed: false, aux: 0, fx: 0, fy: 0, maxHp: buf[o + 9], assim: 0, gen: buf[o + 11],
         };
         this.ents.set(id, e);
       } else {

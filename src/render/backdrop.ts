@@ -371,12 +371,12 @@ export class Backdrop {
     const rows: number[][] = [];
     let id = 1;
     const push = (kind: EntityKind, x: number, z: number, flags = 0, aux = 0, owner = 0) => {
-      rows.push([id++, kind, owner, Math.round(x * FP), Math.round(z * FP), ENTITY_DEFS[kind].hp, 1000, flags, aux, ENTITY_DEFS[kind].hp, 0]);
+      rows.push([id++, kind, owner, Math.round(x * FP), Math.round(z * FP), ENTITY_DEFS[kind].hp, 1000, flags, aux, ENTITY_DEFS[kind].hp, 0, 1]);
     };
     // Buildings standing in this age (ids by slot so they persist across ages).
     P.buildings.forEach((b, i) => {
       if (age < b.minAge) return;
-      rows.push([1000 + i, b.kind, 0, Math.round(b.x * FP), Math.round(b.z * FP), ENTITY_DEFS[b.kind].hp, 1000, 0, 2, ENTITY_DEFS[b.kind].hp, 0]);
+      rows.push([1000 + i, b.kind, 0, Math.round(b.x * FP), Math.round(b.z * FP), ENTITY_DEFS[b.kind].hp, 1000, 0, 2, ENTITY_DEFS[b.kind].hp, 0, 1]);
     });
     // Citizens: walk to a farm, work it, walk back.
     const city = P.buildings[0];

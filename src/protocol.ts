@@ -11,8 +11,8 @@ import { ResourceBag } from './data/resources';
  * [id, kind, owner, x, y, hp, build‰ (1000 = finished), task | working << 2 | attacking << 3, aux]
  * aux = working gatherers for buildings; attack target (when attacking) or task target for units.
  */
-/** Per entity: id, kind, owner, x, y, hp, build or fuel, flags, aux, max hp, assimilation ticks left. */
-export const SNAP_STRIDE = 11;
+/** Per entity: id, kind, owner, x, y, hp, build or fuel, flags, aux, max hp, assimilation ticks left, id generation. */
+export const SNAP_STRIDE = 12;
 
 export interface QueueSnap {
   building: number;

@@ -258,6 +258,11 @@ export class Entities {
   landed = new Uint8Array(MAX_ENTITIES);
   /** 1 while flying home to refuel. */
   returning = new Uint8Array(MAX_ENTITIES);
+  /**
+   * How many times each id has been handed out. Ids of the dead are reused, so the screen tells a
+   * new entity from an old one by this (it is not game state: it decides nothing).
+   */
+  gen = new Uint32Array(MAX_ENTITIES);
   /** Current steering waypoint (progress is measured against it, not the final goal). */
   wpx = new Int32Array(MAX_ENTITIES);
   wpy = new Int32Array(MAX_ENTITIES);
@@ -272,6 +277,7 @@ export class Entities {
       id = this.free.pop()!;
     } else id = this.count++;
     if (id >= MAX_ENTITIES) throw new Error('entity limit');
+    this.gen[id]++;
     const def = ENTITY_DEFS[kind];
     this.alive[id] = 1;
     this.kind[id] = kind;

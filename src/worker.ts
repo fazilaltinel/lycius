@@ -51,6 +51,7 @@ function snapshot() {
     buf[o + 7] = e.task[i] | (e.working[i] << 2) | (e.attacking[i] << 3) | (e.landed[i] << 4);
     buf[o + 9] = w.maxHp(i);
     buf[o + 10] = w.assimilating.get(i) ?? 0;
+    buf[o + 11] = e.gen[i];
     buf[o + 8] = e.kind[i] === EntityKind.MissileSilo ? (w.nukes.get(i) ?? 0) | ((w.rockets.get(i) ?? 0) << 8) : def.building ? e.workers[i] : def.capacity ? (w.cargo.get(i)?.length ?? 0) : e.attacking[i] ? e.attackTarget[i] : e.target[i];
     n++;
   }
