@@ -11,18 +11,20 @@ import { sampleHeight } from './terrain';
 import { weaponOf } from './weapons';
 
 /**
- * The main-menu film, drawn with the real game renderer: eight shots, one per
- * age, filmed in four places of different map styles (a temperate coast, a
- * snowy range, the desert, an island sea), two ages in each. The camera stays
+ * The main-menu film, drawn with the real game renderer: seven shots, one per
+ * age except the Modern age, filmed in four places of different map styles (a
+ * temperate coast, a snowy range, the desert, an island sea). The camera stays
  * up in the air, where the game looks best: a crane down, a pass from the sea,
  * a push in on a castle, an aerial orbit of a battle in the snow, a caravan
- * march, an orbit of the works and their smoke, an air raid seen over the
- * bombers' shoulders, and a high sunset sweep. A painted sky, haze, cloud
- * shadows, birds, smoke, dust in the sun and a slight tilt-shift give it life.
+ * march, an orbit of the works and their smoke, and a high sunset sweep. A
+ * painted sky, haze, cloud shadows, birds, smoke, dust in the sun and a slight
+ * tilt-shift give it life.
  * Nothing is simulated: positions are scripted and fed to the renderer as
  * snapshots. Each place is built at the black of the cut before its first shot.
  */
 const AGE_SECONDS = 9;
+/** The ages filmed, in order. The Modern age air raid (shot 6) is left out. */
+const SHOTS = [0, 1, 2, 3, 4, 5, 7];
 const FADE = 0.75;
 const TICK_MS = 100;
 
@@ -268,7 +270,7 @@ export class Backdrop {
     if (this.disposed || !this.renderer) return;
     let now = performance.now();
     let t = (now - this.t0) / 1000;
-    const age = Math.floor(t / AGE_SECONDS) % 8;
+    const age = SHOTS[Math.floor(t / AGE_SECONDS) % SHOTS.length];
     if (age !== this.age) {
       // At the black of the cut: move to this shot's place (building it the first time) and resume the clock.
       const before = performance.now();
