@@ -4,7 +4,7 @@ A free, open-source real-time strategy game for the browser. Build cities, claim
 
 **Play it at [lycius.io](https://lycius.io).** No download or account needed.
 
-![Lycius: a castle town by the sea with farms and cavalry. Free real-time strategy in your browser, 8 ages, play online](public/brand/lycius-social.jpg)
+![Lycius in four ages: a Classical town on the coast, a Gunpowder battle in the snow, an Industrial town in the desert and an Information age city by the sea](docs/ages.jpg)
 
 ## What's in the game
 
