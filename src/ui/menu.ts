@@ -101,7 +101,12 @@ export class MainMenu {
     item('How to play', 'Controls and the basics', () => this.showHelp());
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
-    this.panel.append(logo, tag, nav);
+    // The source, one click away (the game is open source).
+    const source = el('a', 'menu-source', `${ICONS.github}<span>Open source on GitHub</span>`) as HTMLAnchorElement;
+    source.href = 'https://github.com/fazilaltinel/lycius';
+    source.target = '_blank';
+    source.rel = 'noopener';
+    this.panel.append(logo, tag, nav, source);
   }
 
   // ------------------------------------------------------------ skirmish lobby
