@@ -102,7 +102,7 @@ export class MainMenu {
     item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
     // The source, one click away (the game is open source).
-    const source = el('a', 'menu-source', `${ICONS.github}<span>Open source on GitHub</span>`) as HTMLAnchorElement;
+    const source = el('a', 'menu-source', `${ICONS.github}<span>Contribute on GitHub</span>`) as HTMLAnchorElement;
     source.href = 'https://github.com/fazilaltinel/lycius';
     source.target = '_blank';
     source.rel = 'noopener';
