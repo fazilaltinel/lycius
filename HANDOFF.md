@@ -166,15 +166,22 @@ models-src/   raw model sources (gitignored, not shipped)
 - `src/render/ships.ts` builds nine hulls and `aircraft.ts` builds eight airframes. `craft.ts` shares geometry between scenes and creates one instanced batch per type on first use. The colour and shadow passes animate sails, flags, oars, propellers and rotors together. Finishes reuse the landscape detail texture.
 - `entities.ts` eases heading, banking and altitude. `arrangeAprons` keeps parked aircraft in stable rows in front of the hangar and reuses empty spots. Selection follows the displayed aircraft. Simulation coordinates, commands and fuel rules are unchanged.
 
+### Battlefield effects
+
+- Open `/battle.html` on the development server to replay a coastal skirmish. The scripted snapshots exercise the match renderer, with pause and quarter-speed controls. This viewer stays out of the production build.
+- `src/render/particles.ts` reuses the landscape texture on instanced quads for smoke, fire, sparks, spray and ground marks. `effects.ts` recycles projectiles and fragments. A land explosion needs at most five draws for its effects, shared across simultaneous impacts. Particle limits bound the workload during large battles.
+- `entities.ts` keeps the last visible model for the current snapshot's death events. Up to 48 collapsing buildings and sinking hulls can finish their animation in the original batches after leaving selection and the minimap. Aircraft effects follow the displayed position. These animations have no simulation state.
+
 ### Performance
 
 These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 238–245 draw calls and 0.70–0.76 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units including 48 aircraft, plus 64 buildings, 60 fps, 377–384 calls, 1.06–1.11 million triangles and 2.00–3.00 ms simulation time.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 239–244 draw calls and 0.70–0.76 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units, 60 fps, 378–385 calls, 1.05–1.11 million triangles and 1.97–3.00 ms simulation time.
+- **Active engagement** with the same town setup and the camera over the map centre at distance 30 reported 60 fps, 351–356 calls and 205–684 active effect instances across the map. The five samples covered 974–990 units during seconds 16–26.
 - **Island benchmark** at 1600×900 with `map=cyclades&seed=5&army=6&town=1&age=7&ai=0&reveal=1` and the camera focused on the first local ship at distance 12 reported 60 fps, 188 calls and 418,674 triangles. The match had 36 aircraft and 12 ships among 120 units.
-- Both benchmarks use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals after five seconds of warmup. The battle uses the starting camera. Counts include off-camera units, and frame rates vary by machine and view.
+- Measurements use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals. The starting camera and island runs use five seconds of warmup. The centre run allows 13.5 seconds for the armies to approach. Counts include off-camera units, and frame rates vary by machine and view.
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.

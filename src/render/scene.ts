@@ -185,7 +185,7 @@ export class GameScene {
     this.animals.update(dt, now, tickMs);
     this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.markers.update(dt);
-    this.effects.update(dt, this.camera.cam);
+    this.effects.update(dt);
     this.renderer.render(this.scene, this.camera.cam);
   }
 
@@ -226,7 +226,7 @@ export class GameScene {
     this.entities.update(now, tickMs, cam);
     this.animals.update(dt, now, tickMs);
     this.roads.update(this.entities.ents.values(), this.entities.playerAges);
-    this.effects.update(dt, cam);
+    this.effects.update(dt);
     this.renderer.render(this.scene, cam);
   }
 

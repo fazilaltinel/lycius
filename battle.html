@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lycius · Battlefield</title>
+  <link rel="icon" href="/brand/lycius-favicon.svg">
+  <link rel="stylesheet" href="/src/ui/theme.css">
+  <style>
+    canvas { display: block; width: 100vw; height: 100vh; }
+    header { position: absolute; inset: 0 0 auto; padding: 12px 18px; display: flex;
+      align-items: center; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--line-strong); background: var(--panel); }
+    h1 { margin: 0 auto 0 0; font: 600 22px var(--font-display); color: var(--bronze); }
+    label, button, select, a { font: 600 17px var(--font-ui); color: var(--text); }
+    label { color: var(--text-2); }
+    button, select { background: var(--panel); border: 1px solid var(--line-strong); padding: 5px 9px; cursor: pointer; }
+    button:hover, a:hover { color: var(--bronze); }
+    a { text-underline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <canvas></canvas>
+  <header>
+    <img width="32" src="/brand/lycius-mark.svg" alt="Lycius">
+    <h1>Battlefield</h1>
+    <label>Speed <select><option value="1">Normal</option><option value=".25">Quarter speed</option></select></label>
+    <button id="pause">Pause</button>
+    <button id="replay">Replay</button>
+    <a href="/?players=4&army=6&age=5&brawl=1&ai=0&reveal=1&seed=42">Open battle</a>
+  </header>
+  <script type="module">
+    import '@fontsource/barlow-condensed/600.css';
+    import '@fontsource/cinzel/600.css';
+    import { GameScene } from './src/render/scene';
+    import { loadAssets } from './src/render/assets';
+    import { EntityKind as K, ENTITY_DEFS } from './src/data/entities';
+    import { Terrain } from './src/data/terrain';
+    import { SNAP_STRIDE } from './src/protocol';
+
+    // Scripted snapshots on a short stretch of coast, using the same renderer as a match.
+    const size = 48, count = size * size;
+    const height = new Uint8Array(count), terrain = new Uint8Array(count), forest = new Uint8Array(count);
+    for (let i = 0; i < count; i++) {
+      const x = i % size, z = Math.floor(i / size);
+      const inland = 25 + Math.sin(z * .75) * .65 + Math.cos(z * .4) * .45 - x;
+      height[i] = Math.min(76, Math.max(45, 64 + inland * 6));
+      terrain[i] = inland < -2 ? Terrain.DeepWater : inland < 0 ? Terrain.Shallows : inland < 1 ? Terrain.Beach : Terrain.Grass;
+      if (inland > 2 && (z < 19 || z > 30 || x < 14)) forest[i] = 1;
+    }
+    await loadAssets();
+    const game = new GameScene(document.querySelector('canvas'), { size, climate: 'temperate', height, terrain, forest, deposits: [], starts: [] });
+    game.fog.enabled = game.camera.edgeScroll = false;
+    game.entities.playerAges = [4, 4];
+    function fit() { game.camera.dist = Math.max(17, Math.min(32, 19 * innerHeight / innerWidth)); }
+    fit();
+    window.addEventListener('resize', fit);
+    game.camera.target.set(24, 4.2, 24);
+    const fx = game.effects;
+    const actors = [
+      [K.Market, 21.5, 23], [K.Frigate, 27.6, 24], [K.Galleon, 30.5, 20.3],
+      [K.WoodCamp, 17.5, 21.5], [K.Farm, 18, 26], [K.FishingBoat, 27, 18.7],
+      [K.Musketeer, 22.4, 26], [K.Musketeer, 21.6, 26.3], [K.Musketeer, 20.8, 26.4],
+    ];
+    const buffer = new Int32Array(actors.length * SNAP_STRIDE);
+    function snapshot(gone, now) {
+      let n = 0;
+      for (let i = gone; i < actors.length; i++) {
+        const [kind, x, z] = actors[i];
+        const hp = ENTITY_DEFS[kind].hp;
+        buffer.set([i + 1, kind, i === 2 ? 1 : 0, x * 256, z * 256, hp, 1000, 0, 0, hp, 0, 1], n++ * SNAP_STRIDE);
+      }
+      game.entities.applySnapshot(buffer, n, now);
+      if (gone) fx.death(...actors[gone - 1], gone);
+    }
+    const cues = [
+      [0, now => snapshot(0, now)],
+      [.7, () => fx.explosion(25.9, 26.1, .94)],
+      [1.6, () => fx.explosion(23.6, 24.8, .87)],
+      [2.5, () => fx.shot('shell', 'cannon', 3, 30.5, 20.3, 1, 7, 100)],
+      [3.3, now => snapshot(1, now)],
+      [5.4, () => fx.explosion(27.1, 25, .62)],
+      [6.1, now => snapshot(2, now)],
+    ];
+    let time = 0, next = 0, prev = performance.now(), clock = prev, paused = false;
+    const speed = document.querySelector('select');
+    const pause = document.querySelector('#pause');
+    pause.onclick = () => { paused = !paused; pause.textContent = paused ? 'Resume' : 'Pause'; };
+    document.querySelector('#replay').onclick = () => location.reload();
+    function draw(now) {
+      const dt = Math.min(.06, (now - prev) / 1000) * Number(speed.value);
+      prev = now;
+      if (!paused) {
+        time += dt;
+        if (time >= 13) { time = 0; next = 0; }
+        clock += dt * 1000;
+        while (next < cues.length && time >= cues[next][0]) cues[next++][1](clock);
+        game.render(dt, clock, 100);
+      }
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>

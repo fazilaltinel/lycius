@@ -48,6 +48,8 @@ export interface RenderEnt {
   facing?: number;
   travel?: number;
   trail?: number;
+  collapse?: number;
+  plot?: number;
   flight?: number;
   orbit?: number;
   bank?: number;
@@ -394,6 +396,9 @@ export class EntityRenderer {
   private architecture: Architecture;
   private trails: TravelTrails;
   private craft: CraftBank;
+  // Retain the last rendered pose only until this snapshot's death events arrive.
+  private removed = new Map<number, RenderEnt>();
+  private wrecks: RenderEnt[] = [];
   private airfields: RenderEnt[] = [];
   private parked: RenderEnt[] = [];
   private view = new THREE.Frustum();
@@ -590,8 +595,41 @@ export class EntityRenderer {
     this.bars.end((id) => this.ents.has(id));
   }
 
+  private removeModel(id: number) {
+    const e = this.ents.get(id)!;
+    const def = ENTITY_DEFS[e.kind];
+    if (e.seen && (def.air || def.naval || def.building)) this.removed.set(id, e);
+    this.ents.delete(id);
+    this.selected.delete(id);
+  }
+
+  /** Keep a destroyed model in its original draw batch without selection or a map presence. */
+  destroyed(id: number, kind: number) {
+    const e = this.removed.get(id);
+    if (!e || e.kind !== kind) return;
+    this.removed.delete(id);
+    const def = ENTITY_DEFS[kind];
+    if (def.air) return e;
+    if (def.naval && !def.building) {
+      const offset = this.shipOffsets.get(id);
+      e.rx += offset?.[0] ?? 0;
+      e.rz += offset?.[1] ?? 0;
+    } else {
+      e.facing = kind === EntityKind.Dock ? this.dockFacing(e) : 0;
+      e.plot = this.plot(e);
+    }
+    e.collapse = 0;
+    if (this.wrecks.length < 48) this.wrecks.push(e);
+    return e;
+  }
+
+  private plot(e: RenderEnt) {
+    return this.capitals.has(e.id) ? 2 : ((e.fx >> 8) * 31 + (e.fy >> 8) * 17 + e.id) & 1;
+  }
+
   applySnapshot(buf: Int32Array, count: number, now: number) {
     const seen = new Set<number>();
+    this.removed.clear();
     this.airfields.length = this.parked.length = 0;
     for (let n = 0; n < count; n++) {
       const o = n * SNAP_STRIDE;
@@ -603,7 +641,7 @@ export class EntityRenderer {
       // The simulation reuses the ids of the dead: a new generation under a known id is a new
       // entity (say a soldier where a razed market stood). Without this the old model would follow
       // the new unit around, or a new soldier would inherit the dead one's place and selection.
-      if (e && e.gen !== buf[o + 11]) { this.ents.delete(id); this.selected.delete(id); this.onReplaced(id); e = undefined; }
+      if (e && e.gen !== buf[o + 11]) { this.removeModel(id); this.onReplaced(id); e = undefined; }
       // Same entity, new kind: a unit upgraded in place.
       else if (e && e.kind !== buf[o + 1]) e.kind = buf[o + 1];
       if (!e) {
@@ -636,7 +674,7 @@ export class EntityRenderer {
       e.maxHp = buf[o + 9] || ENTITY_DEFS[e.kind].hp;
       e.assim = buf[o + 10];
     }
-    for (const id of this.ents.keys()) if (!seen.has(id)) { this.ents.delete(id); this.selected.delete(id); }
+    for (const id of this.ents.keys()) if (!seen.has(id)) this.removeModel(id);
     arrangeAprons(this.airfields, this.parked);
     this.lastSnapTime = now;
   }
@@ -778,7 +816,7 @@ export class EntityRenderer {
         mat.compose(v.set(e.rx, y, e.rz), q, one);
         const distant = camera.position.distanceToSquared(v) > 65 * 65;
         const tint = e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold;
-        const variant = this.capitals.has(e.id) ? 2 : ((e.fx >> 8) * 31 + (e.fy >> 8) * 17 + e.id) & 1;
+        const variant = this.plot(e);
         const damage = e.maxHp > 0 && e.hp < e.maxHp * 0.43;
         if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, variant, distant, e.build, damage)) {
           this.models[e.kind]?.push(mat, tint);
@@ -906,6 +944,34 @@ export class EntityRenderer {
         r++;
       }
     }
+    // Buildings buckle into their foundations. Hulls list and slip below the waves.
+    let remaining = 0;
+    for (const e of this.wrecks) {
+      const building = ENTITY_DEFS[e.kind].building;
+      const k = e.collapse = e.collapse! + dt / (building ? 840 : 1720);
+      if (k >= 1 || !this.fog.visibleAt(e.rx, e.rz)) continue;
+      this.wrecks[remaining++] = e;
+      const y = building ? Math.max(WATER_Y + .1, sampleHeight(this.map, e.rx, e.rz)) : WATER_Y;
+      this.bounds.center.set(e.rx, y, e.rz);
+      this.bounds.radius = building ? 9 : 4;
+      if (!this.view.intersectsSphere(this.bounds)) continue;
+      const tint = this.colors[e.owner] ?? this.colors[0];
+      const dir = e.id % 2 ? -1 : 1;
+      q.setFromAxisAngle(up, e.facing ?? e.heading);
+      q.multiply(tilt.setFromAxisAngle(zAxis, dir * k * (building ? .2 : .96)));
+      if (building) {
+        mat.compose(v.set(e.rx, y - k * k * .88, e.rz), q, scl.set(1, 1 - k * k, 1));
+        const distant = camera.position.distanceToSquared(v) > 65 * 65;
+        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, e.plot, distant, e.build, e.hp < e.maxHp * .43)) {
+          this.models[e.kind]?.push(mat, tint);
+        }
+      } else {
+        q.multiply(tilt.setFromAxisAngle(xAxis, -.45 * k));
+        mat.compose(v.set(e.rx, y - k * k * 2.25, e.rz), q, one);
+        this.craft.push(e.kind, mat, tint, now * .001 + e.id * 1.79, 0);
+      }
+    }
+    this.wrecks.length = remaining;
     for (const m of Object.values(this.models)) m.end();
     this.architecture.end();
     this.trails.end();

@@ -292,7 +292,7 @@ function handleEvent(ev: SimEvent) {
     case 'death': {
       const x = ev.x / FP, z = ev.y / FP;
       if (ev.owner === LOCAL || s.fog.visibleAt(x, z)) {
-        s.effects.death(ev.kind, x, z);
+        s.effects.death(ev.kind, x, z, ev.id);
         sound.play(ENTITY_DEFS[ev.kind].building ? 'explosion' : 'death', { x, z });
       }
       const def = ENTITY_DEFS[ev.kind];
