@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lycius · Architecture</title>
+  <link rel="icon" href="/brand/lycius-favicon.svg">
+  <link rel="stylesheet" href="/src/ui/theme.css">
+  <style>
+    html, body { height: auto; overflow: auto; }
+    body { max-width: 1580px; margin: auto; padding: 2vw; }
+    header, label, figcaption { display: flex; align-items: center; gap: 12px; }
+    header { flex-wrap: wrap; padding-bottom: 18px; border-bottom: 1px solid var(--line-strong); }
+    h1 { margin: 0 auto 0 0; font: 600 24px var(--font-display); color: var(--bronze); }
+    select { background: var(--panel); color: var(--text); border: 1px solid var(--line-strong); padding: 6px; }
+    label, select, figcaption { font: 600 17px var(--font-ui); }
+    label, a { color: var(--text-2); }
+    a { font: 13px var(--font-body); margin-left: auto; text-underline-offset: 3px; }
+    a:hover { color: var(--bronze); }
+    main { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); margin-top: 16px; }
+    figure { margin: 0; background: var(--panel); }
+    canvas { width: 100%; display: block; }
+    figcaption { padding: 10px 14px; }
+    b { color: var(--bronze); }
+    @media (max-width: 1000px) { main { grid-template-columns: repeat(2, 1fr); } }
+    @media (max-width: 510px) { main { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header>
+    <img width="34" src="/brand/lycius-mark.svg" alt="Lycius">
+    <h1>Architecture</h1>
+    <label>Building <select id="building"></select></label>
+    <label>View <select id="view"><option value="23">Three-quarter</option><option value="0">Front</option><option value="145">Rear</option></select></label>
+    <label>Team <select id="team"></select></label>
+  </header>
+  <main></main>
+  <script type="module">
+    import '@fontsource/barlow-condensed/600.css';
+    import '@fontsource/cinzel/600.css';
+    import '@fontsource/inter/400.css';
+    import * as THREE from 'three';
+    import { Architecture, architecturalKinds } from './src/render/architecture';
+    import { FogLayer } from './src/render/fog';
+    import { ENTITY_DEFS } from './src/data/entities';
+    import { AGES } from './src/data/ages';
+    import { PLAYER_COLORS } from './src/data/players';
+
+    const building = document.querySelector('#building');
+    const view = document.querySelector('#view');
+    const team = document.querySelector('#team');
+    for (const k of architecturalKinds) building.add(new Option(ENTITY_DEFS[k].name, k));
+    for (const player of PLAYER_COLORS) team.add(new Option(player.name, player.tint));
+
+    // Render on demand. Copy each view into a flat canvas to keep one WebGL context for the whole sheet.
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setSize(660, 550);
+    renderer.shadowMap.enabled = true;
+    const scene = new THREE.Scene();
+    const sun = new THREE.DirectionalLight('#ffedcf', 2.84);
+    sun.position.set(-39, 54, 25);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.normalBias = 0.015;
+    scene.add(sun, new THREE.HemisphereLight('#d1e3ff', '#95836e', 1.48));
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.ShadowMaterial({ opacity: 0.58 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -0.02;
+    floor.receiveShadow = true;
+    scene.add(floor);
+    const camera = new THREE.OrthographicCamera(-3.6, 3.6, 3, -3, 1, 100);
+    camera.position.set(0, 32, 32);
+    camera.lookAt(0, 0.85, 0);
+    const fog = new FogLayer(1);
+    fog.uniforms.fogOn.value = 0;
+    const models = new Architecture(scene, fog);
+
+    function draw() {
+      const kind = Number(building.value);
+      const main = document.querySelector('main');
+      main.replaceChildren();
+      const matrix = new THREE.Matrix4().makeRotationY(Number(view.value) * Math.PI / 180);
+      const tint = new THREE.Color(team.value);
+      camera.zoom = 4 / ENTITY_DEFS[kind].footprint;
+      camera.updateProjectionMatrix();
+      for (const age of AGES.slice(ENTITY_DEFS[kind].minAge ?? 0)) {
+        models.begin();
+        models.push(kind, age.id, matrix, tint);
+        models.end();
+        renderer.render(scene, camera);
+        const figure = document.createElement('figure');
+        const canvas = document.createElement('canvas');
+        canvas.width = 660;
+        canvas.height = 550;
+        canvas.getContext('2d').drawImage(renderer.domElement, 0, 0);
+        const caption = document.createElement('figcaption');
+        const numeral = document.createElement('b');
+        numeral.textContent = age.short;
+        const link = document.createElement('a');
+        link.href = '/?map=pontic-forests&seed=5&town=1&ai=0&reveal=1&age=' + age.id;
+        link.textContent = 'View town';
+        caption.append(numeral, age.name, link);
+        figure.append(canvas, caption);
+        main.append(figure);
+      }
+    }
+    document.querySelector('header').addEventListener('change', draw);
+    draw();
+  </script>
+</body>
+</html>

@@ -5,7 +5,6 @@ import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
 import { detailTile } from './surfaces';
 import { sampleHeight } from './terrain';
-import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
 
 /**
@@ -17,6 +16,8 @@ import { RenderEnt } from './entities';
  * drawn as soft-edged ribbons with capped joints. The surface follows the age:
  * dirt path, dirt track, cobbles, paved, asphalt with lane marks. Purely visual.
  */
+const eraOf = (age: number) => Math.min(3, Math.floor(age / 2));
+
 /** Per era: road width (tiles) and paint: optional shoulder, optional edge lines, surface, optional centre dashes. */
 interface Style { width: number; shoulder?: string; surface: string; edge?: string; dash?: string }
 
@@ -27,8 +28,8 @@ const STYLES: Style[] = [
   { width: 0.7, shoulder: '#6a6c6a', surface: '#4a4d50', edge: '#d6d0c2', dash: '#e4d3b2' },
 ];
 
-/** Keep roads outside the city walls. */
-const CITY_CLEAR = 2.7;
+// End the half-tile road segments just under the square plinth, including on diagonals.
+const CITY_CLEAR = ENTITY_DEFS[EntityKind.City].footprint / 2 - 0.3;
 
 export class RoadLayer {
   readonly group = new THREE.Group();
@@ -163,7 +164,7 @@ export class RoadLayer {
     const pos: number[] = [];
     const h = (x: number, z: number) => sampleHeight(this.map, x, z) + lift;
     const out = (x: number, z: number) => {
-      if (cities.some((c) => Math.hypot(x - c.x, z - c.z) < CITY_CLEAR)) return true;
+      if (cities.some((c) => Math.max(Math.abs(x - c.x), Math.abs(z - c.z)) < CITY_CLEAR)) return true;
       const tx = Math.floor(x), tz = Math.floor(z);
       if (tx < 0 || tz < 0 || tx >= S || tz >= S) return true;
       const t = this.map.terrain[tz * S + tx];

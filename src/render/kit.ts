@@ -23,9 +23,13 @@ export class InstancedModel {
   neutral: THREE.InstancedMesh;
   team: THREE.InstancedMesh;
   count = 0;
+  private matrices = { start: 0, count: 0 };
+  private colors = { start: 0, count: 0 };
   constructor(neutralGeo: THREE.BufferGeometry, teamGeo: THREE.BufferGeometry, parent: THREE.Object3D, cap = CAP) {
     this.neutral = new THREE.InstancedMesh(neutralGeo, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), cap);
     this.team = new THREE.InstancedMesh(teamGeo, new THREE.MeshLambertMaterial({ color: '#ffffff', flatShading: true }), cap);
+    // Both parts always move together, so they can share a single GPU transform buffer.
+    this.team.instanceMatrix = this.neutral.instanceMatrix;
     // Allocate per-instance colors up front so the shader includes them.
     this.team.setColorAt(0, new THREE.Color('#ffffff'));
     for (const m of [this.neutral, this.team]) {
@@ -41,14 +45,21 @@ export class InstancedModel {
     if (this.count >= this.neutral.instanceMatrix.count) return;
     const i = this.count++;
     this.neutral.setMatrixAt(i, mat);
-    this.team.setMatrixAt(i, mat);
     this.team.setColorAt(i, color);
   }
   end() {
     this.neutral.count = this.team.count = this.count;
-    this.neutral.instanceMatrix.needsUpdate = true;
-    this.team.instanceMatrix.needsUpdate = true;
-    if (this.team.instanceColor) this.team.instanceColor.needsUpdate = true;
+    this.neutral.visible = this.team.visible = this.count > 0;
+    if (!this.count) return;
+    this.upload(this.neutral.instanceMatrix, this.matrices);
+    if (this.team.instanceColor) this.upload(this.team.instanceColor, this.colors);
+  }
+
+  private upload(buffer: THREE.InstancedBufferAttribute, range: { start: number; count: number }) {
+    // A batch can hold thousands of models but most frames use only the first few slots.
+    range.count = this.count * buffer.itemSize;
+    if (!buffer.updateRanges.length) buffer.updateRanges.push(range);
+    buffer.needsUpdate = true;
   }
 }
 

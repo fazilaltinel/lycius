@@ -139,12 +139,20 @@ models-src/   raw model sources (gitignored, not shipped)
 - `src/render/surfaces.ts` shares one generated 256-square detail texture between terrain, roads and animated water. The water stays below fishing and ford markers. Its depth texture follows ground vertex heights, including changes when construction levels a footprint.
 - The ground and forest palettes adapt to climate. Grass at forest edges clears with buildings. Contact shading is instanced, and curved borders follow territory snapshots. Placement and movement still use the simulation grid.
 
+### Building architecture
+
+- Open `/architecture.html` on the development server to compare a building across its playable ages. The viewer uses the game models and links to the same town at each age. Like the brand sheet, it stays out of the production build.
+- `src/render/architecture.ts` batches each building kind by the owner's age. Scenes share the geometry and a generated 128×128 texture. A vertex mask gives flags and trim their player colour in the same draw. Static buildings only upload changed instance buffers.
+- `city.ts` defines eight city centres. `districts.ts` defines the outlying buildings. Both use `halls.ts` and `masonry.ts` with finishes from `src/data/architecture.ts`. Wonders, oil facilities, air defences and silos retain their dedicated models in `entities.ts`. Roads use four surface styles and stop under the square city plinth.
+- The renderer skips ground models outside the camera with a margin for shadows and selection rings. Interpolation and visibility still run for every entity so the minimap stays current.
+
 ### Performance
 
 These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
+- **Local architecture benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` sampled 60 fps. Adding `units=200&reveal=1` brought the starting count to 1,000 entities and sampled 54–58 fps at 90% resolution. Adding `town=1` as well started with 1,056 entities and sampled 50–56 fps at full resolution. Each run used five samples three seconds apart after a six-second warmup. These include buildings and off-camera units. The 60 fps target remains open for heavy scenes.
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.

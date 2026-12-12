@@ -9,8 +9,7 @@ import MANIFEST from './models.json';
  * Kenney CC0 model library. Each glTF is baked once at load time into flat,
  * non-indexed geometry with vertex colours (sampled from the pack's palette
  * texture), so models merge into our instanced meshes like hand-built parts.
- * Accent-coloured triangles (castle-kit blue roofs and flags, fantasy banners)
- * are split off as the team-colour part.
+ * Accent-coloured triangles such as sails are split off as the team-colour part.
  */
 export interface Baked {
   neutral: THREE.BufferGeometry | null;
@@ -33,20 +32,14 @@ function isAccent(pack: string, name: string, c: THREE.Color): boolean {
   return false;
 }
 
-const SLATE = new THREE.Color('#5d6670');
-/** Per-pack palette fixes (e.g. suburban green roofs become slate). */
-function recolor(pack: string, name: string, c: THREE.Color): THREE.Color {
+/** Match the tree colours to the terrain. */
+function recolor(pack: string, c: THREE.Color): THREE.Color {
+  if (pack !== 'nature-kit') return c;
   const hsl = { h: 0, s: 0, l: 0 };
   c.getHSL(hsl);
   const hue = hsl.h * 360;
-  if (pack === 'nature-kit') {
-    // The nature kit's flat colours are bright teal and salmon; pull them toward RoN greens and bark browns.
-    if (hue > 80 && hue < 200) return new THREE.Color().setHSL((92 + (hue - 140) * 0.25) / 360, Math.max(0.45, Math.min(0.62, hsl.s)), hsl.l * 0.5);
-    if (hue < 40 && hsl.s > 0.3) return new THREE.Color().setHSL(hsl.h, hsl.s * 0.6, hsl.l * 0.45);
-    return c;
-  }
-  if (pack !== 'city-kit-suburban' || !name.startsWith('building')) return c;
-  if (hue > 80 && hue < 180 && hsl.s > 0.2) return SLATE.clone().multiplyScalar(0.8 + hsl.l * 0.6);
+  if (hue > 80 && hue < 200) return new THREE.Color().setHSL((92 + (hue - 140) * 0.25) / 360, Math.max(0.45, Math.min(0.62, hsl.s)), hsl.l * 0.5);
+  if (hue < 40 && hsl.s > 0.3) return new THREE.Color().setHSL(hsl.h, hsl.s * 0.6, hsl.l * 0.45);
   return c;
 }
 
@@ -80,9 +73,6 @@ function ppTeam(name: string, mat: string, c: THREE.Color): boolean {
   return (name === 'biplane' || name === 'fighter' || name === 'destroyer' || name === 'cruiser' || name === 'drakkar' || name === 'bomber') && red;
 }
 
-/** Fantasy town banners are team cloth whatever their colour. */
-const TEAM_WHOLE = new Set(['fantasy-town-kit/banner-red', 'fantasy-town-kit/banner-green']);
-
 function sampler(tex: THREE.Texture | null): ((u: number, v: number) => THREE.Color) | null {
   const img = tex?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
   if (!img || !img.width) return null;
@@ -106,7 +96,6 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
   root.updateMatrixWorld(true);
   const neutral = { p: [] as number[], n: [] as number[], c: [] as number[] };
   const team = { p: [] as number[], n: [] as number[] };
-  const whole = TEAM_WHOLE.has(`${pack}/${name}`);
   const samplers = new Map<THREE.Texture, ReturnType<typeof sampler>>();
   root.traverse((o) => {
     const mesh = o as THREE.Mesh;
@@ -129,17 +118,16 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
       }
       for (let t = g.start; t < g.start + g.count; t += 3) {
         // One colour per triangle (the palette textures are flat swatches).
-        let col = recolor(pack, name, base.clone());
+        let col = recolor(pack, base.clone());
         if (sample && uv) {
           const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3;
           const v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
-          col = recolor(pack, name, sample(u, v).multiply(base));
+          col = recolor(pack, sample(u, v).multiply(base));
         }
-        // Quaternius RTS models paint roofs and banners with a material named "Main": the team colour.
         if (pack === 'pp' && name === 'fieldgun') col = fieldGunPaint(col);
         if (pack === 'pp' && name === 'bomber') { const hsl = { h: 0, s: 0, l: 0 }; col.getHSL(hsl); if (hsl.s < 0.15 && hsl.l > 0.5) col = new THREE.Color('#5d6648'); }
         if (pack === 'pp' && name === 'howitzer') { const l = col.r * 0.3 + col.g * 0.59 + col.b * 0.11; if (l > 0.25) col = new THREE.Color('#5d6648').multiplyScalar(0.8 + l * 0.4); }
-        const toTeam = whole || isAccent(pack, name, col) || (pack === 'q/rts' && mat.name === 'Main') || (pack === 'q/tanks' && mat.name === 'Main_Light')
+        const toTeam = isAccent(pack, name, col) || (pack === 'q/tanks' && mat.name === 'Main_Light')
           || (pack === 'zsky' && /^(Orange|Red|DarkRed|DarkBlue|Yellow_SuperTank|Yellow_LightTank)/.test(mat.name))
           || (pack === 'pp' && ppTeam(name, mat.name, col));
         for (let k = 0; k < 3; k++) {

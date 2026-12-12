@@ -238,10 +238,7 @@ export class CharacterBank {
 
   begin() { for (const m of this.all) m.begin(); }
   end() {
-    for (const m of this.all) {
-      m.end();
-      m.neutral.visible = m.team.visible = m.count > 0;
-    }
+    for (const m of this.all) m.end();
   }
 
   /** Draw a unit: pose chosen by the caller, phase is per unit so crowds don't march in lockstep. */

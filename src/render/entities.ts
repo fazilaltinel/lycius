@@ -9,7 +9,7 @@ import { FP } from '../sim/fixed';
 import { SNAP_STRIDE } from '../protocol';
 import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
-import { eraBuildings, eraOf } from './architecture';
+import { Architecture } from './architecture';
 import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
 import { HealthLines, HealthRings } from './healthbars';
@@ -81,83 +81,6 @@ function scoutModel(parent: THREE.Object3D) {
   const rider = new THREE.CylinderGeometry(0.09, 0.12, 0.34, 6).translate(0, 0.72, 0.04);
   return new InstancedModel(mergeGeometries([horse, neck, legs, head])!, rider, parent);
 }
-
-/** City: keep + surrounding houses. Team color on the roofs and banner. */
-function cityModel(parent: THREE.Object3D) {
-  const stone = '#b9b2a3';
-  const wood = '#9b7a58';
-  const neutral: THREE.BufferGeometry[] = [];
-  const team: THREE.BufferGeometry[] = [];
-  neutral.push(part(new THREE.BoxGeometry(1.6, 1.4, 1.6).translate(0, 0.7, 0), stone));
-  neutral.push(part(new THREE.CylinderGeometry(0.32, 0.36, 2.0, 8).translate(0.85, 1.0, 0.85), stone));
-  neutral.push(part(new THREE.CylinderGeometry(0.32, 0.36, 2.0, 8).translate(-0.85, 1.0, -0.85), stone));
-  neutral.push(part(new THREE.CylinderGeometry(0.02, 0.02, 1.0, 4).translate(0, 2.3, 0), '#5d4330'));
-  team.push(new THREE.ConeGeometry(1.25, 0.8, 4).rotateY(Math.PI / 4).translate(0, 1.8, 0));
-  team.push(new THREE.ConeGeometry(0.42, 0.6, 8).translate(0.85, 2.3, 0.85));
-  team.push(new THREE.ConeGeometry(0.42, 0.6, 8).translate(-0.85, 2.3, -0.85));
-  team.push(new THREE.BoxGeometry(0.4, 0.24, 0.02).translate(0.2, 2.65, 0));
-  const houses: [number, number, number][] = [[2.1, -0.6, 0.2], [-2.0, 0.9, 1.1], [1.0, 2.1, 0.5], [-1.2, -2.0, -0.3], [2.0, 1.6, 0.8], [-2.2, -1.0, 0.9]];
-  for (const [hx, hz, rot] of houses) {
-    neutral.push(part(new THREE.BoxGeometry(0.7, 0.5, 0.55).rotateY(rot).translate(hx, 0.25, hz), wood));
-    team.push(new THREE.ConeGeometry(0.55, 0.4, 4).rotateY(rot + Math.PI / 4).translate(hx, 0.7, hz));
-  }
-  // low stone ring wall segments
-  for (let a = 0; a < 12; a++) {
-    if (a === 3) continue; // gate
-    const ang = (a / 12) * Math.PI * 2;
-    neutral.push(
-      part(new THREE.BoxGeometry(1.25, 0.35, 0.18).rotateY(-ang + Math.PI / 2).translate(Math.cos(ang) * 3.1, 0.17, Math.sin(ang) * 3.1), stone),
-    );
-  }
-  const teamGeo = mergeGeometries(team.map((g) => (g.index ? g.toNonIndexed() : g)))!;
-  return new InstancedModel(mergeGeometries(neutral)!, teamGeo, parent);
-}
-
-/** Farm: tilled 3×3 field with crop rows and a small hut (team roof). */
-function farmModel(parent: THREE.Object3D) {
-  const neutral: THREE.BufferGeometry[] = [];
-  const team: THREE.BufferGeometry[] = [];
-  neutral.push(part(new THREE.BoxGeometry(2.9, 0.08, 2.9).translate(0, 0.04, 0), '#7a5c3e'));
-  for (let i = 0; i < 6; i++) {
-    const z = -1.15 + i * 0.4;
-    neutral.push(part(new THREE.BoxGeometry(2.0, 0.16, 0.16).translate(-0.3, 0.12, z), i % 2 ? '#c9b458' : '#a7b84f'));
-  }
-  neutral.push(part(new THREE.BoxGeometry(0.5, 0.4, 0.5).translate(1.1, 0.2, -1.05), '#9b7a58'));
-  team.push(new THREE.ConeGeometry(0.42, 0.34, 4).rotateY(Math.PI / 4).translate(1.1, 0.57, -1.05));
-  // fence posts on the corners
-  for (const [fx, fz] of [[-1.42, -1.42], [1.42, 1.42], [-1.42, 1.42]]) {
-    neutral.push(part(new THREE.BoxGeometry(0.07, 0.3, 0.07).translate(fx, 0.15, fz), '#6b4f3a'));
-  }
-  const teamGeo = mergeGeometries(team.map((g) => (g.index ? g.toNonIndexed() : g)))!;
-  return new InstancedModel(mergeGeometries(neutral)!, teamGeo, parent);
-}
-
-/** Woodcutter's camp: hut, log pile and chopping block. */
-function woodCampModel(parent: THREE.Object3D) {
-  const neutral: THREE.BufferGeometry[] = [];
-  neutral.push(part(new THREE.BoxGeometry(0.9, 0.6, 0.8).translate(-0.3, 0.3, -0.2), '#8a6a4a'));
-  for (let i = 0; i < 3; i++) {
-    neutral.push(part(new THREE.CylinderGeometry(0.11, 0.11, 1.0, 6).rotateZ(Math.PI / 2).translate(0.35, 0.11 + (i === 2 ? 0.19 : 0), 0.45 + (i === 2 ? 0 : i * 0.22 - 0.11)), '#a07a52'));
-  }
-  neutral.push(part(new THREE.CylinderGeometry(0.16, 0.18, 0.22, 7).translate(0.55, 0.11, -0.45), '#7a5a3f'));
-  const roof = new THREE.ConeGeometry(0.72, 0.45, 4).rotateY(Math.PI / 4).translate(-0.3, 0.82, -0.2);
-  return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
-}
-
-/** Mine: rocky mound with a timbered entrance and a shed (team roof). */
-function mineModel(parent: THREE.Object3D) {
-  const neutral: THREE.BufferGeometry[] = [];
-  neutral.push(part(new THREE.DodecahedronGeometry(0.85, 0).scale(1, 0.6, 1).translate(-0.15, 0.25, -0.2), '#7d7a78'));
-  neutral.push(part(new THREE.BoxGeometry(0.42, 0.42, 0.1).translate(-0.15, 0.25, 0.42), '#2a2520'));
-  neutral.push(part(new THREE.BoxGeometry(0.07, 0.5, 0.07).translate(-0.4, 0.25, 0.48), '#6b4f3a'));
-  neutral.push(part(new THREE.BoxGeometry(0.07, 0.5, 0.07).translate(0.1, 0.25, 0.48), '#6b4f3a'));
-  neutral.push(part(new THREE.BoxGeometry(0.6, 0.08, 0.1).translate(-0.15, 0.52, 0.48), '#6b4f3a'));
-  neutral.push(part(new THREE.BoxGeometry(0.5, 0.4, 0.45).translate(0.62, 0.2, 0.35), '#9b7a58'));
-  neutral.push(part(new THREE.BoxGeometry(0.3, 0.16, 0.2).translate(0.15, 0.1, 0.8), '#5d4330'));
-  const roof = new THREE.ConeGeometry(0.42, 0.3, 4).rotateY(Math.PI / 4).translate(0.62, 0.55, 0.35);
-  return new InstancedModel(mergeGeometries(neutral)!, roof, parent);
-}
-
 
 function footSoldier(parent: THREE.Object3D, weapon: 'spear' | 'bow', look = 0) {
   const n: THREE.BufferGeometry[] = [];
@@ -325,17 +248,6 @@ function armorModel(parent: THREE.Object3D, look: number) {
   return model(n, team, parent);
 }
 
-function factoryModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(2.6, 0.9, 1.8).translate(0, 0.45, -0.3), '#8b5a45'));
-  for (let i = 0; i < 3; i++) {
-    n.push(part(new THREE.BoxGeometry(0.85, 0.35, 1.8).translate(-0.85 + i * 0.85, 1.07, -0.3), '#6d6a64'));
-  }
-  for (const x of [-0.9, -0.4]) n.push(part(new THREE.CylinderGeometry(0.12, 0.15, 1.4, 10).translate(x, 1.2, -0.95), '#7a4c3a'));
-  n.push(part(new THREE.BoxGeometry(0.9, 0.6, 0.06).translate(0.6, 0.3, 0.61), '#3c4044'));
-  return model(n, [roof(0.9, 0.2, 1.85, 0.85, 1.25, -0.3)], parent);
-}
-
 /** Oil well: pumpjack beside a storage tank. */
 function oilWellModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -413,7 +325,6 @@ function steelShip(parent: THREE.Object3D, look: 'ironclad' | 'destroyer' | 'cru
   return model(n, team, parent);
 }
 
-/** Dock: shore building with a pier; the pier side is rotated toward the water per instance. */
 /** A small fishing boat: open hull, a stub mast with a sail in team colours, a net boom. */
 function fishingBoatModel(parent: THREE.Object3D) {
   const n: THREE.BufferGeometry[] = [];
@@ -454,16 +365,6 @@ function platformModel(parent: THREE.Object3D) {
   n.push(part(new THREE.CylinderGeometry(0.04, 0.05, 0.8, 6).rotateZ(-0.5).translate(-0.8, 0.85, 0.6), STEEL)); // flare boom
   n.push(part(new THREE.ConeGeometry(0.06, 0.18, 6).translate(-1.0, 1.3, 0.6), '#f0a040'));
   return model(n, team, parent);
-}
-
-function dockModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(1.4, 0.7, 1.2).translate(-0.6, 0.35, 0.4), '#8f6c4a'));
-  n.push(part(new THREE.BoxGeometry(1.0, 0.08, 3.0).translate(0.7, 0.12, -0.9), '#a7865f')); // pier, reaching toward -z
-  for (let i = 0; i < 5; i++) for (const x of [0.25, 1.15]) n.push(part(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 5).translate(x, -0.15, 0.4 - i * 0.65), DARK_WOOD));
-  n.push(part(new THREE.BoxGeometry(0.08, 1.4, 0.08).translate(-1.1, 0.7, -0.6), WOOD)); // crane
-  n.push(part(new THREE.BoxGeometry(0.08, 0.08, 0.9).translate(-1.1, 1.35, -0.95), WOOD));
-  return model(n, [roof(1.55, 0.45, 1.35, -0.6, 0.7, 0.4)], parent);
 }
 
 // ---------------------------------------------------------------- aircraft
@@ -577,26 +478,6 @@ function airDefenseModel(parent: THREE.Object3D, stage: 0 | 1 | 2) {
   return model(n, team, parent);
 }
 
-/** Airbase: runway, hangar (team roof) and a control tower. */
-/** Airfield inside its 3×3 footprint: concrete apron with parking marks, a hangar and a control tower. */
-function airbaseModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  const t: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(2.9, 0.04, 2.9).translate(0, 0.02, 0), '#8f8d86')); // apron
-  n.push(part(new THREE.BoxGeometry(2.7, 0.045, 0.05).translate(0, 0.025, 0.2), '#b9b5aa')); // taxi line
-  for (const x of [-0.8, 0, 0.8]) n.push(part(new THREE.BoxGeometry(0.6, 0.045, 0.04).translate(x, 0.025, 0.75), '#d8d2c2')); // parking bays
-  for (const x of [-1.1, -0.5, 0.1, 0.7, 1.3]) n.push(part(new THREE.BoxGeometry(0.04, 0.045, 0.55).translate(x - 0.3, 0.025, 1.02), '#d8d2c2'));
-  // Hangar: arched roof over a back wall.
-  n.push(part(new THREE.CylinderGeometry(0.62, 0.62, 1.7, 14, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).rotateY(Math.PI / 2).translate(-0.35, 0, -0.75), '#7d848b'));
-  n.push(part(new THREE.BoxGeometry(1.7, 0.6, 0.04).translate(-0.35, 0.3, -1.25), '#5d6369'));
-  t.push(new THREE.BoxGeometry(1.72, 0.07, 0.2).rotateX(0).translate(-0.35, 0.6, -0.75)); // team roof band
-  // Control tower.
-  n.push(part(new THREE.BoxGeometry(0.28, 0.85, 0.28).translate(1.05, 0.43, -0.95), '#cfc4ad'));
-  n.push(part(new THREE.BoxGeometry(0.44, 0.22, 0.44).translate(1.05, 0.95, -0.95), '#3c4044'));
-  t.push(new THREE.BoxGeometry(0.46, 0.04, 0.46).translate(1.05, 1.08, -0.95));
-  return model(n, t, parent);
-}
-
 // ---------------------------------------------------------------- wonders & silo
 
 const SANDSTONE = '#d8c08a', MARBLE = '#ece3cf', LACQUER = '#9c3a2c', GOLD = '#c8a36a', COPPER = '#6fa89a';
@@ -687,74 +568,14 @@ function siloModel(parent: THREE.Object3D) {
   return model(n, [new THREE.BoxGeometry(0.92, 0.06, 0.72).translate(-0.85, 0.69, -0.85)], parent);
 }
 
-/** Library: a small colonnaded temple of learning. */
-function libraryModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(2.4, 0.18, 1.8).translate(0, 0.09, 0), '#cfc4ad'));
-  n.push(part(new THREE.BoxGeometry(1.7, 0.85, 1.1).translate(0, 0.6, -0.15), '#e4d3b2'));
-  for (let i = 0; i < 6; i++) n.push(part(new THREE.CylinderGeometry(0.07, 0.08, 0.85, 8).translate(-1.0 + i * 0.4, 0.6, 0.6), '#efe3c8'));
-  n.push(part(new THREE.BoxGeometry(2.3, 0.1, 1.7).translate(0, 1.07, 0), '#cfc4ad'));
-  return model(n, [roof(2.3, 0.45, 1.7, 0, 1.12, 0)], parent);
-}
-
-/** Market: open stalls under team-colored awnings. */
-function marketModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  const team: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(2.6, 0.06, 2.6).translate(0, 0.03, 0), '#bfae8c'));
-  for (const [x, z] of [[-0.7, -0.7], [0.7, -0.7], [-0.7, 0.7], [0.7, 0.7]]) {
-    for (const [px, pz] of [[-0.3, -0.25], [0.3, -0.25], [-0.3, 0.25], [0.3, 0.25]]) n.push(part(new THREE.BoxGeometry(0.04, 0.55, 0.04).translate(x + px, 0.3, z + pz), WOOD));
-    n.push(part(new THREE.BoxGeometry(0.6, 0.2, 0.4).translate(x, 0.2, z), '#9b7a58'));
-    n.push(part(new THREE.SphereGeometry(0.07, 6, 4).translate(x - 0.1, 0.35, z), ['#c98b55', '#9cba6a', '#e0b866', '#b4a6d2'][(x > 0 ? 1 : 0) + (z > 0 ? 2 : 0)]));
-    team.push(new THREE.BoxGeometry(0.72, 0.04, 0.62).rotateX(0.2).translate(x, 0.6, z));
-  }
-  return model(n, team, parent);
-}
-
-function barracksModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(2.4, 0.75, 1.2).translate(0, 0.375, -0.45), STONE));
-  n.push(part(new THREE.BoxGeometry(0.35, 0.5, 0.06).translate(0, 0.25, 0.16), DARK_WOOD));
-  // training yard posts and a weapon rack
-  for (const x of [-1.0, -0.3, 0.4, 1.1]) n.push(part(new THREE.CylinderGeometry(0.04, 0.04, 0.35, 5).translate(x, 0.17, 1.15), WOOD));
-  n.push(part(new THREE.BoxGeometry(2.1, 0.04, 0.05).translate(0.05, 0.32, 1.15), WOOD));
-  n.push(part(new THREE.CylinderGeometry(0.08, 0.1, 0.5, 6).translate(0.9, 0.25, 0.55), '#a88a5e'));
-  for (const x of [-0.95, -0.85, -0.75]) n.push(part(new THREE.CylinderGeometry(0.012, 0.012, 0.8, 4).translate(x, 0.4, 0.5), WOOD));
-  const team = [roof(2.6, 0.55, 1.4, 0, 0.75, -0.45), new THREE.BoxGeometry(0.32, 0.22, 0.02).translate(0.5, 1.25, 0.25)];
-  n.push(part(new THREE.CylinderGeometry(0.015, 0.015, 0.9, 4).translate(0.3, 0.95, 0.25), DARK_WOOD));
-  return model(n, team, parent);
-}
-
-function stableModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  n.push(part(new THREE.BoxGeometry(1.8, 0.7, 1.1).translate(-0.25, 0.35, -0.55), '#8f6c4a'));
-  n.push(part(new THREE.BoxGeometry(0.5, 0.45, 0.05).translate(-0.25, 0.23, 0.01), DARK_WOOD));
-  // paddock fence
-  for (let i = 0; i < 6; i++) n.push(part(new THREE.CylinderGeometry(0.035, 0.035, 0.3, 5).translate(-1.2 + i * 0.5, 0.15, 1.2), WOOD));
-  n.push(part(new THREE.BoxGeometry(2.6, 0.04, 0.04).translate(0.05, 0.25, 1.2), WOOD));
-  n.push(part(new THREE.BoxGeometry(0.04, 0.04, 1.0).translate(1.25, 0.25, 0.7), WOOD));
-  n.push(part(new THREE.CylinderGeometry(0.22, 0.24, 0.3, 8).rotateZ(Math.PI / 2).translate(1.0, 0.24, -0.6), '#d0b36a'));
-  return model(n, [roof(2.0, 0.5, 1.3, -0.25, 0.7, -0.55)], parent);
-}
-
-function siegeWorksModel(parent: THREE.Object3D) {
-  const n: THREE.BufferGeometry[] = [];
-  for (const [x, z] of [[-1.1, -0.9], [1.1, -0.9], [-1.1, 0.3], [1.1, 0.3]]) n.push(part(new THREE.BoxGeometry(0.12, 0.9, 0.12).translate(x, 0.45, z), DARK_WOOD));
-  n.push(part(new THREE.BoxGeometry(2.4, 0.5, 0.1).translate(0, 0.25, -0.95), STONE));
-  // crane
-  n.push(part(new THREE.BoxGeometry(0.1, 1.5, 0.1).translate(0.9, 0.75, 0.95), WOOD));
-  n.push(part(new THREE.BoxGeometry(0.08, 0.08, 1.0).rotateX(0.35).translate(0.9, 1.4, 0.6), WOOD));
-  // logs and a half-built frame
-  for (let i = 0; i < 3; i++) n.push(part(new THREE.CylinderGeometry(0.08, 0.08, 1.0, 6).rotateZ(Math.PI / 2).translate(-0.5, 0.08 + (i === 2 ? 0.14 : 0), 0.9 + (i === 2 ? 0.08 : i * 0.16)), '#a07a52'));
-  n.push(part(new THREE.BoxGeometry(0.7, 0.08, 0.08).translate(-0.3, 0.3, -0.3), WOOD));
-  return model(n, [roof(2.6, 0.4, 1.6, 0, 0.9, -0.3)], parent);
-}
-
 export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
   private models: Record<number, InstancedModel>;
-  private eraModels: Partial<Record<number, InstancedModel[]>>;
+  private architecture: Architecture;
+  private view = new THREE.Frustum();
+  private viewProjection = new THREE.Matrix4();
+  private bounds = new THREE.Sphere();
   /** Animated people (baked poses); kinds without a look keep their hand-built model. */
   private chars: CharacterBank;
   /** Each player's current age (drives building architecture). */
@@ -779,18 +600,11 @@ export class EntityRenderer {
   localPlayer = 0;
 
   constructor(private map: MapData, private fog: FogLayer) {
-    this.eraModels = eraBuildings(this.group);
+    this.architecture = new Architecture(this.group, fog);
     this.chars = new CharacterBank(this.group);
     this.models = {
-      [EntityKind.City]: cityModel(this.group),
       [EntityKind.Citizen]: citizenModel(this.group),
       [EntityKind.Scout]: scoutModel(this.group),
-      [EntityKind.Farm]: farmModel(this.group),
-      [EntityKind.WoodCamp]: woodCampModel(this.group),
-      [EntityKind.Mine]: mineModel(this.group),
-      [EntityKind.Barracks]: barracksModel(this.group),
-      [EntityKind.Stable]: stableModel(this.group),
-      [EntityKind.SiegeWorks]: siegeWorksModel(this.group),
       [EntityKind.Spearman]: footSoldier(this.group, 'spear'),
       [EntityKind.Hoplite]: footSoldier(this.group, 'spear', 1),
       [EntityKind.Pikeman]: footSoldier(this.group, 'spear', 2),
@@ -808,7 +622,6 @@ export class EntityRenderer {
       [EntityKind.Trebuchet]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-trebuchet', 0, 0, 1.02, 0, 0.7, Math.PI / 2)
         && !!t.push(new THREE.BoxGeometry(0.6, 0.16, 0.02).translate(0, 0.3, 0.46)), trebuchetModel),
       [EntityKind.Bombard]: kitOr(this.group, (n, t) => fit(n, t, 'pp/bombard', 0, 0, 0.5, -1, 0.8, Math.PI), bombardModel),
-      [EntityKind.Library]: libraryModel(this.group),
       [EntityKind.Fusilier]: modernSoldier(this.group, 'line', 4),
       [EntityKind.Rifleman]: modernSoldier(this.group, 'line', 5),
       [EntityKind.Infantry]: modernSoldier(this.group, 'line', 6),
@@ -849,15 +662,9 @@ export class EntityRenderer {
       [MOTOR_SCOUT]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/jeep', 0, 0, 0.55, -1, 0.85, Math.PI), (p) => armorModel(p, 0)),
       [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.14, -1, 0.75, Math.PI / 2), (p) => armorModel(p, 1)),
       [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.22, -1, 0.8, Math.PI / 2), (p) => armorModel(p, 2)),
-      [EntityKind.Factory]: kitOr(this.group, (n, t) => fit(n, t, 'city-kit-industrial/building-a', -0.15, -0.3, 2.5, 1.3, 1.6)
-        && fit(n, t, 'city-kit-industrial/chimney-large', 1.0, -0.8, 0.6, 1.9, 0.6)
-        && fit(n, t, 'city-kit-industrial/detail-tank', 0.9, 0.85, 0.8, 0.4, 0.5)
-        && !!t.push(new THREE.BoxGeometry(2.52, 0.1, 0.02).translate(-0.15, 1.0, 0.51)), factoryModel),
       [EntityKind.OilWell]: oilWellModel(this.group),
-      [EntityKind.Dock]: dockModel(this.group),
       [EntityKind.FishingBoat]: fishingBoatModel(this.group),
       [EntityKind.OilPlatform]: platformModel(this.group),
-      [EntityKind.Airbase]: airbaseModel(this.group),
       [EntityKind.MissileSilo]: siloModel(this.group),
       [EntityKind.AirDefenseGun]: airDefenseModel(this.group, 0),
       [EntityKind.RadarAirDefense]: airDefenseModel(this.group, 1),
@@ -888,7 +695,6 @@ export class EntityRenderer {
       [EntityKind.Ironclad]: steelShip(this.group, 'ironclad'),
       [EntityKind.Destroyer]: kitOr(this.group, (n, t) => fit(n, t, 'pp/destroyer', 0, 0, 2.3, -1, 0.7, Math.PI / 2, -0.15), (p) => steelShip(p, 'destroyer')),
       [EntityKind.Cruiser]: kitOr(this.group, (n, t) => fit(n, t, 'pp/cruiser', 0, 0, 0.85, -1, 2.45, 0, -0.15), (p) => steelShip(p, 'cruiser')),
-      [EntityKind.Market]: marketModel(this.group),
     };
     // Soft contact at feet and foundations, even when the sun is behind them.
     const disk = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
@@ -1125,8 +931,10 @@ export class EntityRenderer {
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     this.placeShips(a);
+    camera.updateMatrixWorld();
+    this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const m of Object.values(this.models)) m.begin();
-    for (const set of Object.values(this.eraModels)) for (const m of set!) m.begin();
+    this.architecture.begin();
     this.chars.begin();
     const mat = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -1149,21 +957,25 @@ export class EntityRenderer {
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
       if (!e.seen) { this.selected.delete(e.id); continue; }
       const def = ENTITY_DEFS[e.kind];
-      let y: number;
+      let y = def.naval && !def.building ? WATER_Y : sampleHeight(this.map, e.rx, e.rz);
+      // Cull before filling the instance buffers, after interpolation and visibility for the minimap.
+      // Allow for shadows, tall spires and selection rings. Ships and planes have separate visual offsets.
+      if (!def.air && !def.naval) {
+        this.bounds.center.set(e.rx, y + 1, e.rz);
+        this.bounds.radius = def.building ? 9 : 5;
+        if (!this.view.intersectsSphere(this.bounds)) continue;
+      }
       if (def.building) {
         // The ground under every building is levelled (see flattenUnder), so the center is the floor.
-        y = sampleHeight(this.map, e.rx, e.rz);
         // Shore buildings (docks) stand on their land side, never below the waterline.
-        if (y < WATER_Y + 0.1) y = Math.max(WATER_Y + 0.1, sampleHeight(this.map, e.rx, e.rz));
+        y = Math.max(WATER_Y + 0.1, y);
         if (e.kind === EntityKind.Dock) q.setFromAxisAngle(up, this.dockFacing(e));
         else q.identity();
         const k = e.build >= 1000 ? 1 : 0.12 + 0.88 * (e.build / 1000);
         mat.compose(v.set(e.rx, y, e.rz), q, scl.set(1, k, 1));
-        const variants = this.eraModels[e.kind];
-        const mdl = variants ? variants[eraOf(this.playerAges[e.owner] ?? 0)] : this.models[e.kind];
-        mdl?.push(mat, e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold);
+        const tint = e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold;
+        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint)) this.models[e.kind]?.push(mat, tint);
       } else if (def.air) {
-        const ground = sampleHeight(this.map, e.rx, e.rz);
         let ax = e.rx, az = e.rz, heading = e.heading, bank = 0;
         let alt = def.heli ? ALT_HELI : ALT_PLANE;
         const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
@@ -1180,7 +992,7 @@ export class EntityRenderer {
         } else if (def.heli) {
           alt += Math.sin(now / 500 + e.id) * 0.08;
         }
-        y = Math.max(ground, WATER_Y) + alt;
+        y = Math.max(y, WATER_Y) + alt;
         q.setFromAxisAngle(up, heading);
         if (bank) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bank));
         // Parked planes are drawn smaller so a full airfield fits on its apron without overlaps.
@@ -1201,12 +1013,10 @@ export class EntityRenderer {
         mat.compose(v.set(e.rx + dx, y, e.rz + dz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       } else if (e.kind === EntityKind.Scout && (this.playerAges[e.owner] ?? 0) >= 5) {
-        y = sampleHeight(this.map, e.rx, e.rz);
         q.setFromAxisAngle(up, e.heading);
         mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
         this.models[MOTOR_SCOUT]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       } else if (this.chars.has(e.kind)) {
-        y = sampleHeight(this.map, e.rx, e.rz);
         if (e.attacking) {
           const t = this.ents.get(e.aux);
           if (t) e.heading = Math.atan2(-(t.rx - e.rx), -(t.rz - e.rz));
@@ -1217,7 +1027,6 @@ export class EntityRenderer {
         mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
         this.chars.push(e.kind, e.id, pose, now, mat, this.colors[e.owner] ?? this.colors[0]);
       } else {
-        y = sampleHeight(this.map, e.rx, e.rz);
         // Working citizens bob gently so the economy looks alive.
         const bob = e.working ? Math.abs(Math.sin(now / 180 + e.id)) * 0.06 : 0;
         let lx = 0, lz = 0;
@@ -1265,7 +1074,7 @@ export class EntityRenderer {
       }
     }
     for (const m of Object.values(this.models)) m.end();
-    for (const set of Object.values(this.eraModels)) for (const m of set!) m.end();
+    this.architecture.end();
     this.chars.end();
     this.updateBars(camera, now);
     this.updateIdle(now);
