@@ -62,11 +62,14 @@ class BuildingBatch extends THREE.InstancedMesh {
 /** Each scene owns its fog material and instance buffers. Only the immutable geometry is shared. */
 export class Architecture {
   private clock = { value: 0 };
-  private material = masonryMaterial(this.clock);
+  /** Keep climate changes in the development viewer independent of the shared geometry. */
+  readonly snowCover = { value: 0 };
+  private material = masonryMaterial(this.clock, this.snowCover);
   private smoke?: Chimneys;
   private meshes = new Map<number, BuildingBatch>();
 
-  constructor(private parent: THREE.Object3D, private fog: FogLayer) {
+  constructor(private parent: THREE.Object3D, private fog: FogLayer, snow = false) {
+    this.snowCover.value = +snow;
     fog.apply(this.material);
   }
 

@@ -33,6 +33,7 @@
     <label>Building <select id="building"></select></label>
     <label>State <select id="condition"><option>Completed</option><option>Alternate</option><option>Capital</option><option>Construction</option><option>Damaged</option></select></label>
     <label>View <select id="view"><option value="23">Three-quarter</option><option value="0">Front</option><option value="145">Rear</option></select></label>
+    <label>Climate <select id="climate"></select></label>
     <label>Team <select id="team"></select></label>
   </header>
   <main></main>
@@ -44,12 +45,15 @@
     import { Architecture, architecturalKinds } from './src/render/architecture';
     import { FogLayer } from './src/render/fog';
     import { ENTITY_DEFS } from './src/data/entities';
+    import { DAYLIGHT } from './src/render/daylight';
     import { AGES } from './src/data/ages';
     import { PLAYER_COLORS } from './src/data/players';
 
     const building = document.querySelector('#building');
     const view = document.querySelector('#view');
     const team = document.querySelector('#team');
+    const climate = document.querySelector('#climate');
+    for (const id of Object.keys(DAYLIGHT)) climate.add(new Option(id[0].toUpperCase() + id.slice(1), id));
     for (const k of architecturalKinds) if (!ENTITY_DEFS[k].wonder) building.add(new Option(ENTITY_DEFS[k].name, k));
     building.add(new Option('Wonders', '-1'));
     for (const player of PLAYER_COLORS) team.add(new Option(player.name, player.tint));
@@ -59,12 +63,12 @@
     renderer.setSize(660, 550);
     renderer.shadowMap.enabled = true;
     const scene = new THREE.Scene();
-    const sun = new THREE.DirectionalLight('#ffedcf', 2.84);
-    sun.position.set(-39, 54, 25);
+    const sun = new THREE.DirectionalLight();
+    const hemi = new THREE.HemisphereLight();
     sun.castShadow = true;
     sun.shadow.mapSize.set(1024, 1024);
     sun.shadow.normalBias = 0.015;
-    scene.add(sun, new THREE.HemisphereLight('#d1e3ff', '#95836e', 1.48));
+    scene.add(sun, hemi);
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(20, 20), new THREE.ShadowMaterial({ opacity: 0.58 }));
     floor.rotation.x = -Math.PI / 2;
     floor.position.y = -0.02;
@@ -78,6 +82,14 @@
     const models = new Architecture(scene, fog);
 
     function draw() {
+      const light = DAYLIGHT[climate.value];
+      sun.position.set(-43, light.elevation, 28);
+      sun.color.set(light.sun);
+      sun.intensity = light.power;
+      hemi.color.set(light.sky);
+      hemi.groundColor.set(light.ground);
+      hemi.intensity = light.fill;
+      models.snowCover.value = +(climate.value === 'snow');
       const kind = Number(building.value);
       const main = document.querySelector('main');
       main.replaceChildren();
@@ -106,7 +118,10 @@
         const numeral = document.createElement('b');
         numeral.textContent = age.short;
         const link = document.createElement('a');
-        link.href = '/?map=pontic-forests&seed=5&town=1&ai=0&reveal=1&age=' + age.id;
+        const maps = { forest: 'pontic-forests', arid: 'syrian-desert', snow: 'taurus-range',
+          steppe: 'anatolian-plateau', temperate: 'aegean-shores' };
+        const seed = climate.value === 'steppe' ? 42 : 5;
+        link.href = '/?map=' + maps[climate.value] + '&seed=' + seed + '&town=1&ai=0&reveal=1&age=' + age.id;
         link.textContent = 'View town';
         caption.append(numeral, wonders ? def.name : age.name);
         if (!wonders) caption.append(link);

@@ -12,6 +12,7 @@ import { FogLayer } from './fog';
 import { Architecture } from './architecture';
 import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
+import { TravelTrails } from './trails';
 import { tracked, transport } from './vehicles';
 import { HealthLines, HealthRings } from './healthbars';
 
@@ -43,6 +44,7 @@ export interface RenderEnt {
   /** Visual steering and wheel travel never feed back into the snapshots. */
   facing?: number;
   travel?: number;
+  trail?: number;
   /** Visible to the local player this frame. */
   seen: boolean;
   /** Construction progress ‰ (1000 = finished). */
@@ -501,6 +503,7 @@ export class EntityRenderer {
   /** Capitals use the same city name list as the HUD. */
   readonly capitals = new Set<number>();
   private architecture: Architecture;
+  private trails: TravelTrails;
   private view = new THREE.Frustum();
   private viewProjection = new THREE.Matrix4();
   private bounds = new THREE.Sphere();
@@ -528,7 +531,8 @@ export class EntityRenderer {
   localPlayer = 0;
 
   constructor(private map: MapData, private fog: FogLayer) {
-    this.architecture = new Architecture(this.group, fog);
+    this.architecture = new Architecture(this.group, fog, map.climate === 'snow');
+    this.trails = new TravelTrails(this.group, map.climate);
     this.chars = new CharacterBank(this.group);
     this.road = {
       [EntityKind.SupplyWagon]: transport(this.group, 'wagon'),
@@ -849,6 +853,7 @@ export class EntityRenderer {
     this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const m of Object.values(this.models)) m.begin();
     this.architecture.begin(now);
+    this.trails.begin(now);
     this.chars.begin();
     const mat = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -871,7 +876,7 @@ export class EntityRenderer {
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
-      if (!e.seen) { this.selected.delete(e.id); continue; }
+      if (!e.seen) { e.trail = 0; this.selected.delete(e.id); continue; }
       const def = ENTITY_DEFS[e.kind];
       let y = def.naval && !def.building ? WATER_Y : sampleHeight(this.map, e.rx, e.rz);
       // Cull before filling the instance buffers, after interpolation and visibility for the minimap.
@@ -974,6 +979,19 @@ export class EntityRenderer {
           this.models[drawn]?.push(mat, color);
         }
       }
+      // Sample visibility before adding effects. Use the corrected hull position for the wake.
+      if (!def.building && (def.naval || def.armor === 'armor' || def.armor === 'cavalry' || def.armor === 'siege')) {
+        const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 0.001;
+        const strength = e.trail ?? 0;
+        e.trail = Math.max(0, Math.min(1, strength + dt * (moving ? 0.005 : -0.0025)));
+        if (e.trail && (def.naval || y > WATER_Y) && this.fog.visibleAt(e.rx, e.rz)) {
+          const off = def.naval ? this.shipOffsets.get(e.id) : undefined;
+          const x = e.rx + (off?.[0] ?? 0), z = e.rz + (off?.[1] ?? 0);
+          const fade = Math.min(1, (64 - camera.position.distanceTo(v.set(x, y, z))) / 20);
+          if (fade > 0) this.trails.push(x, def.naval ? WATER_Y : y, z, e.facing ?? e.heading,
+            def.radius, !!def.naval, e.trail * fade, e.id);
+        }
+      }
       if (!def.air && !def.naval && y > WATER_Y && this.contacts.count < CAP) {
         const width = def.building ? def.footprint * 1.65 : Math.max(0.88, def.radius * 3.1);
         mat.makeScale(width, 1, width).setPosition(e.rx, y + 0.036, e.rz);
@@ -997,6 +1015,7 @@ export class EntityRenderer {
     }
     for (const m of Object.values(this.models)) m.end();
     this.architecture.end();
+    this.trails.end();
     this.chars.end();
     this.updateBars(camera, now);
     this.updateIdle(now);

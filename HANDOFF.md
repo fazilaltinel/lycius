@@ -139,6 +139,13 @@ models-src/   raw model sources (gitignored, not shipped)
 - `src/render/surfaces.ts` shares one generated 256-square detail texture between terrain, roads and animated water. The water stays below fishing and ford markers. Its depth texture follows ground vertex heights, including changes when construction levels a footprint.
 - The ground and forest palettes adapt to climate. Grass at forest edges clears with buildings. Contact shading is instanced, and curved borders follow territory snapshots. Placement and movement still use the simulation grid.
 
+### Daylight and movement effects
+
+- `src/render/daylight.ts` sets the sunlight, bounced light, sky colour, distant haze and cloud strength for each climate. The 2048-square shadow map follows the focus in whole texels and covers a smaller area at close zoom. Menu scenes keep their scripted light and sky.
+- `fog.ts` uses the alpha channel of the existing landscape texture for moving cloud shadows on lit surfaces. The fog of war is applied last. Turning shadows off disables the cloud shading too.
+- `surfaces.ts` uses screen derivatives of the sampled textures for relief on soil, rock, water and building finishes. `masonry.ts` bakes contact shading from a temporary height field when each building mesh is created. Glass reflects a sky gradient. Snow settles on upward-facing surfaces above the foundations and leaves team markings visible.
+- `trails.ts` shares one instanced draw between dust, snow powder and ship wakes. Movement effects fade with distance and disappear when the unit leaves vision. The unit viewer includes ships and the architecture viewer has a climate selector.
+
 ### Building architecture
 
 - Open `/architecture.html` on the development server to compare a building across its playable ages. The viewer uses the game models and links to the same town at each age. Like the brand sheet, it stays out of the production build.
@@ -159,7 +166,7 @@ These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 231–238 draw calls and 0.69–0.75 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units plus 64 buildings, 60 fps, 370–377 calls, 1.03–1.08 million triangles and 1.76–2.80 ms simulation time. The same town before unit batching drew 2.38–2.56 million triangles. These are five samples per run from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals after five seconds of warmup. The starting camera shows part of the map. Counts include off-camera units, and frame rates vary by machine and view.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 242–249 draw calls and 0.70–0.76 million triangles with climate lighting. Adding `units=200&reveal=1&town=1` gave 987–992 units plus 64 buildings, 60 fps, 381–388 calls, 1.03–1.09 million triangles and 2.47–3.13 ms simulation time. Before climate lighting the town took 370–377 calls at 60 fps. Measurements use five samples per run from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals after five seconds of warmup. The starting camera shows part of the map. Counts include off-camera units, and frame rates vary by machine and view.
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.

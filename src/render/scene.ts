@@ -6,6 +6,7 @@ import { MapData } from '../sim/mapgen';
 import { Settings, settings } from '../ui/settings';
 import { RtsCamera } from './camera';
 import { EntityRenderer } from './entities';
+import { Daylight } from './daylight';
 import { FogLayer } from './fog';
 import { MoveMarkers } from './markers';
 import { BorderLayer } from './borders';
@@ -29,6 +30,7 @@ export class GameScene {
   readonly rally: THREE.Group;
   readonly effects: Effects;
   readonly roads: RoadLayer;
+  private daylight: Daylight;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private water: Water;
@@ -44,25 +46,17 @@ export class GameScene {
 
     this.scene.background = new THREE.Color(UI.void);
 
-    // Bright, warm afternoon light (RoN's sunny look).
-    const hemi = new THREE.HemisphereLight('#d1e3ff', '#95836e', 1.48);
-    this.hemi = hemi;
-    this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight('#ffedcf', 2.84);
-    this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
-    const sc = this.sun.shadow.camera;
-    sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 160;
-    this.sun.shadow.radius = 1.65;
-    this.sun.shadow.bias = -0.0006;
-    this.sun.shadow.normalBias = 0.03;
-    this.scene.add(this.sun, this.sun.target);
+    this.daylight = new Daylight(map.climate);
+    this.hemi = this.daylight.hemi;
+    this.sun = this.daylight.sun;
+    this.scene.add(this.hemi, this.sun, this.sun.target);
+    this.scene.fog = this.daylight.haze;
 
     const { group: terrain, ground, water } = buildTerrain(map);
     this.water = water;
     this.scene.add(terrain);
 
-    this.fog = new FogLayer(map.size);
+    this.fog = new FogLayer(map.size, this.daylight.clouds);
     this.fog.applyAll(terrain);
     this.entities = new EntityRenderer(map, this.fog);
     this.entities.onNewBuilding = (kind, fx, fy) => {
@@ -183,10 +177,9 @@ export class GameScene {
   render(dt: number, now: number, tickMs: number) {
     this.adapt(dt);
     this.camera.update(dt, this.groundY);
-    const t = this.camera.target;
-    this.sun.position.set(t.x - 39, t.y + 54, t.z + 25);
-    this.sun.target.position.copy(t);
-    this.water.update((now - this.clockStart) / 1000);
+    const seconds = (now - this.clockStart) / 1000;
+    this.daylight.update(this.camera.cam, this.camera.target, seconds);
+    this.water.update(seconds);
     this.fog.update(dt);
     this.entities.update(now, tickMs, this.camera.cam);
     this.animals.update(dt, now, tickMs);

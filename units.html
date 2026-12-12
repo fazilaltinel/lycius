@@ -40,7 +40,8 @@
     import * as THREE from 'three';
     import { EntityRenderer } from './src/render/entities';
     import { loadAssets } from './src/render/assets';
-    import { sampleHeight } from './src/render/terrain';
+    import { DAYLIGHT } from './src/render/daylight';
+    import { sampleHeight, WATER_Y } from './src/render/terrain';
     import { FogLayer } from './src/render/fog';
     import { EntityKind as K, ENTITY_DEFS } from './src/data/entities';
     import { PLAYER_COLORS } from './src/data/players';
@@ -54,12 +55,13 @@
       Caravan: [K.Cuirassier, K.Dragoon, K.SupplyWagon],
       Motor: [K.Scout, K.SupplyWagon, K.ArmoredCar],
       Armor: [K.Tank, K.BattleTank],
+      Ships: [K.FishingBoat, K.Galleon, K.Destroyer],
     };
     const [group, motion, view, team] = document.querySelectorAll('select');
     for (const name of Object.keys(groups)) group.add(new Option(name));
     PLAYER_COLORS.forEach((p, i) => team.add(new Option(p.name, i)));
     await loadAssets();
-    const map = { size: 48, height: new Uint8Array(48 * 48).fill(112) };
+    const map = { climate: 'steppe', size: 48, height: new Uint8Array(48 * 48).fill(112) };
     const floor = sampleHeight(map, 24, 24);
     const fog = new FogLayer(48);
     fog.enabled = false;
@@ -72,8 +74,9 @@
     renderer.shadowMap.type = THREE.PCFShadowMap;
     const camera = new THREE.OrthographicCamera(-3, 3, 1.2, -1.2, 0.1, 60);
     const scene = new THREE.Scene();
-    const light = new THREE.DirectionalLight('#ffedcf', 2.84);
-    light.position.set(20, floor + 6, 27);
+    const preset = DAYLIGHT[map.climate];
+    const light = new THREE.DirectionalLight(preset.sun, preset.power);
+    light.position.set(19.7, floor + preset.elevation / 10, 26.8);
     light.target.position.set(24, floor, 24);
     light.castShadow = true;
     light.shadow.mapSize.set(2048, 2048);
@@ -82,16 +85,23 @@
     ground.rotation.x = -Math.PI / 2;
     ground.position.set(24, floor, 24);
     ground.receiveShadow = true;
-    scene.add(ground, models.group, light, light.target, new THREE.HemisphereLight('#d1e3ff', '#95836e', 1.48));
+    scene.add(ground, models.group, light, light.target, new THREE.HemisphereLight(preset.sky, preset.ground, preset.fill));
     const labels = document.querySelector('footer');
     labels.before(renderer.domElement);
     function refresh() {
       const kinds = groups[group.value];
       const wide = group.selectedIndex >= 4;
-      const width = wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
+      const ships = group.value === 'Ships';
+      map.height.fill(ships ? 50 : 112);
+      const y = ships ? WATER_Y : floor;
+      ground.position.y = y;
+      ground.material.color.set(ships ? '#38748b' : '#8b866c');
+      light.target.position.y = y;
+      light.position.y = y + preset.elevation / 10;
+      const width = ships ? 11 : wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
       camera.zoom = 6 / width;
-      camera.position.set(24, floor + (view.value === '210' ? 14 : 3), 34);
-      camera.lookAt(24, floor + (wide && group.selectedIndex < 6 ? 0.85 : 0.52), 24);
+      camera.position.set(24, y + (view.value === '210' ? 14 : ships ? 8 : 3), 34);
+      camera.lookAt(24, y + (wide && group.selectedIndex < 6 ? 0.85 : 0.52), 24);
       camera.updateProjectionMatrix();
       labels.replaceChildren();
       models.ents.clear();

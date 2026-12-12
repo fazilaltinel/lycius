@@ -7,7 +7,7 @@ let tile: THREE.DataTexture | undefined;
 
 /**
  * A shared, seamless field of fine detail. Bake once, including mipmaps for
- * the strategic view. Channels hold rolling noise, broken ridges and grit.
+ * the strategic view. Channels hold rolling noise, broken ridges, grit and broad cloud shadows.
  */
 export function detailTile(): THREE.DataTexture {
   if (tile) return tile;
@@ -30,7 +30,7 @@ export function detailTile(): THREE.DataTexture {
     pixels[i] = 128 + 160 * a + 98 * b + 69 * c + 48 * d + 36 * e;
     pixels[i + 1] = 245 - 445 * Math.abs(b + 0.54 * c + 0.32 * d + 0.18 * e);
     pixels[i + 2] = 128 + 75 * c + 95 * d + 110 * e + 126 * grain;
-    pixels[i + 3] = 255;
+    pixels[i + 3] = 128 + 166 * noise(x, y, 4) + 91 * a + 53 * b + 22 * c;
   }
   tile = new THREE.DataTexture(new Uint8Array(pixels.buffer), size, size);
   tile.wrapS = tile.wrapT = THREE.RepeatWrapping;
@@ -40,6 +40,17 @@ export function detailTile(): THREE.DataTexture {
   tile.needsUpdate = true;
   return tile;
 }
+
+/** Screen derivatives recover a small height gradient from the values already sampled for colour.
+ * Using the view-space pixel footprint lets the relief disappear naturally with distance. */
+export const surfaceRelief = `
+  #include <normal_fragment_maps>
+  vec3 dxSurface = dFdx(-vViewPosition), dySurface = dFdy(-vViewPosition);
+  vec3 across = cross(dySurface, normal), along = cross(normal, dxSurface);
+  float area = dot(dxSurface, across);
+  vec3 grad = across * dFdx(relief) + along * dFdy(relief);
+  normal = normalize(normal - sign(area) * grad / max(abs(area), .000012));
+`;
 
 /** Layer soil, scree and shoreline over the climate colours on the ground mesh. */
 export function groundMaterial(look: ClimateLook, climate: Climate, waterY: number) {
@@ -76,11 +87,12 @@ export function groundMaterial(look: ClimateLook, climate: Climate, waterY: numb
       vec3 base = mix(diffuseColor.rgb, soil, bare * 0.75);
       base = mix(base, sand, coast * smoothstep(-0.22, 0.0, height));
       base = mix(base, scree, jagged * smoothstep(0.08, 0.35, height));
-      float grain = (field.b - 0.5) * 0.32 + (turf.b - 0.5) * 0.57 + (fine.b - 0.5) * 0.38;
+      float relief = textureStrength * ((.013 + jagged * .046) * turf.g + .009 * fine.b + .035 * turf.r);
+      float grain = (field.b - 0.5) * 0.29 + (turf.b - 0.5) * 0.40 + (fine.b - 0.5) * 0.26;
       float fissures = (turf.g - 0.6) * (0.11 + 0.55 * jagged);
       float wet = 0.68 + 0.32 * smoothstep(0.0, 0.105, height + 0.05 * (fine.r - 0.5));
       diffuseColor.rgb = base * wet * max(0.35, 0.96 + grain * textureStrength + fissures + (patchiness - 0.5) * 0.52);
-    `);
+    `).replace('#include <normal_fragment_maps>', surfaceRelief);
   };
   return material;
 }
@@ -128,12 +140,20 @@ export class Water {
         vec3 blue = diffuseColor.rgb * vec3(0.30, 0.58, 0.77);
         vec3 seaColor = mix(lagoon, blue, deep);
         seaColor *= 0.72 + crest * 0.38 + swell.r * 0.19;
+        float relief = (crest * .095 + swell.r * .077 + wave.g * .014) * (.45 + .55 * deep);
         float light = smoothstep(0.67, 0.89, crest) * ripple.g * (0.35 + wave.b);
         float wash = depth + 0.083 * (crest - 0.5) + 0.018 * sin(1.6 * tide + 6.0 * swell.r);
         float foam = (1.0 - smoothstep(0.01, 0.085, abs(wash - 0.033))) * smoothstep(0.28, 0.82, wave.g * ripple.g);
         diffuseColor.rgb = mix(seaColor, vec3(0.84, 0.96, 0.94), 0.84 * foam) + light * 0.22;
         diffuseColor.a = 0.60 + 0.33 * deep + foam * 0.28;
-      `);
+      `).replace('#include <normal_fragment_maps>', surfaceRelief)
+        .replace('#include <envmap_fragment>', `
+          #include <envmap_fragment>
+          vec3 eye = normalize(vViewPosition);
+          float rim = 1. - clamp(dot(eye, normal), 0., 1.);
+          float reflection = .043 + .48 * rim * rim * rim;
+          outgoingLight = mix(outgoingLight, vec3(.49, .69, .82), reflection * (1. - foam));
+        `);
     };
     this.mesh = new THREE.Mesh(new THREE.PlaneGeometry(size + 400, size + 400), material);
     this.mesh.rotation.x = -Math.PI / 2;

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { detailTile } from './surfaces';
 import { FOG_EXPLORED, FOG_VISIBLE } from '../sim/visibility';
 
 /**
@@ -16,7 +17,7 @@ export class FogLayer {
   state: Uint8Array;
   enabled = true;
 
-  constructor(readonly size: number) {
+  constructor(readonly size: number, private clouds = new THREE.Vector3()) {
     const n = size * size;
     this.target = new Uint8Array(n);
     this.current = new Float32Array(n);
@@ -90,6 +91,18 @@ export class FogLayer {
           fogWp = modelMatrix * fogWp;
           vFogUv = fogWp.xz / fogMapSize;`,
         );
+      // Reuse the existing world projection so a cloud passes over the roofs, streets
+      // and moving units together. Map markings and selection overlays keep their contrast.
+      if (mat instanceof THREE.MeshLambertMaterial || mat instanceof THREE.MeshPhongMaterial) {
+        shader.uniforms.cloudField = { value: detailTile() };
+        shader.uniforms.cloudDrift = { value: this.clouds };
+        shader.fragmentShader = 'uniform sampler2D cloudField; uniform vec3 cloudDrift; uniform float fogMapSize;\n' +
+          shader.fragmentShader.replace('#include <opaque_fragment>', `
+            vec2 skyUV = vFogUv * (fogMapSize / 144.) + cloudDrift.xy;
+            float cover = smoothstep(.38, .76, texture2D(cloudField, skyUV).a) * cloudDrift.z;
+            outgoingLight *= 1. - cover * vec3(1., .88, .64);
+            #include <opaque_fragment>`);
+      }
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\nuniform sampler2D fogTex;\nuniform float fogOn;\nvarying vec2 vFogUv;')
         .replace(

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { surfaceRelief } from './surfaces';
 import { hash2 } from '../sim/rng';
 
 type Point = [number, number, number];
@@ -34,16 +35,18 @@ function finishes() {
 let texture: THREE.DataTexture | undefined;
 
 /** One lighting pass for the whole building, including owner-dyed cloth and trim. */
-export function masonryMaterial(clock = { value: 0 }) {
+export function masonryMaterial(clock = { value: 0 }, snow = { value: 0 }) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const map = texture ??= finishes();
   mat.customProgramCacheKey = () => 'masonry';
   mat.onBeforeCompile = (shader) => {
+    shader.uniforms.snowCover = snow;
     shader.uniforms.finishes = { value: map };
     shader.uniforms.settlementTime = clock;
-    shader.vertexShader = 'attribute vec4 finish; attribute vec3 motion; uniform float settlementTime; varying vec3 vFinish;\n' + shader.vertexShader.replace(
+    shader.vertexShader = 'attribute vec4 finish; attribute vec3 motion; uniform float settlementTime; varying vec3 vFinish; varying float vRoof;\n' + shader.vertexShader.replace(
       '#include <color_vertex>',
       `vFinish = finish.xyz;
+       vRoof = smoothstep(.34, .84, normal.y) * smoothstep(.13, .46, position.y) * (1. - finish.w);
        float lot = fract(dot(instanceMatrix[3].xz, vec2(0.371, 0.739)));
        vec3 patina = mix(vec3(.84,.79,.73), vec3(1.07,1.03,.98), lot);
        vColor = vec4(color * mix(patina, instanceColor, finish.w), 1.);`
@@ -61,15 +64,28 @@ export function masonryMaterial(clock = { value: 0 }) {
          transformed.z += .57 * sin(time * .83 + motion.y);
          transformed.y += .012 * abs(sin(time * 6.));
        }`);
-    shader.fragmentShader = 'uniform sampler2D finishes; varying vec3 vFinish;\n' + shader.fragmentShader.replace(
+    shader.fragmentShader = 'uniform float snowCover; uniform sampler2D finishes; varying vec3 vFinish; varying float vRoof;\n' + shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
        vec4 weights = max(vec4(0.), 1. - abs(vFinish.z - vec4(1., 2., 3., 4.)));
        vec4 detail = texture2D(finishes, vFinish.xy);
        diffuseColor.rgb *= 1. + dot(weights, detail * 1.25 - 1.);
+       float relief = dot(weights.xyz * detail.rgb, vec3(.007, .012, .004));
        float mottling = texture2D(finishes, vFinish.xy * .24 + .27).r;
-       diffuseColor.rgb *= 1. + (mottling - .78) * dot(weights.xyz, vec3(.42, .57, .29));`
-    );
+       diffuseColor.rgb *= 1. + (mottling - .78) * dot(weights.xyz, vec3(.42, .57, .29));
+       float snow = snowCover * vRoof * (.26 + .41 * smoothstep(.43,.98,mottling)) * (1. - weights.w);
+       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.69,.77,.85), snow);
+       relief *= 1. - snow;`
+    ).replace('#include <normal_fragment_maps>', surfaceRelief)
+      .replace('#include <envmap_fragment>', `
+       #include <envmap_fragment>
+       vec3 eye = normalize(vViewPosition);
+       vec3 reflected = transformDirectionByInverseViewMatrix(reflect(-eye, normal), viewMatrix);
+       float glancing = 1. - clamp(dot(eye, normal), 0., 1.);
+       vec3 sky = mix(vec3(.14,.19,.21), vec3(.68,.83,.91), smoothstep(-.72,.62,reflected.y));
+       float pane = (.15 + .49 * glancing * glancing) * (.6 + detail.a * .58);
+       outgoingLight = mix(outgoingLight, sky, weights.w * pane);
+       outgoingLight += weights.y * reflectedLight.directDiffuse * (.32 * glancing * detail.g);`);
   };
   return mat;
 }
@@ -84,6 +100,26 @@ export class Masonry {
   private finishes: number[] = [];
   private indices: number[] = [];
   private color = new THREE.Color();
+  // A small, temporary height field captures occlusion between neighbouring wings and under eaves.
+  private skyline = new Float32Array(80 * 80);
+
+  private shadeFootprint(x: number, z: number, w: number, d: number, top: number) {
+    if (w < 0.09 || d < 0.09 || top < 0.12 || this.motion[0]) return;
+    const x0 = Math.max(0, Math.round((x - w / 2) * 16) + 40);
+    const x1 = Math.min(80, Math.round((x + w / 2) * 16) + 40);
+    const z0 = Math.max(0, Math.round((z - d / 2) * 16) + 40);
+    const z1 = Math.min(80, Math.round((z + d / 2) * 16) + 40);
+    for (let j = z0; j < z1; j++) for (let i = x0; i < x1; i++) {
+      const k = j * 80 + i;
+      this.skyline[k] = Math.max(this.skyline[k], top);
+    }
+  }
+
+  private occlusion(x: number, z: number, y: number) {
+    const i = Math.floor(x * 16) + 40, j = Math.floor(z * 16) + 40;
+    if (i < 0 || j < 0 || i >= 80 || j >= 80) return 0;
+    return THREE.MathUtils.clamp((this.skyline[j * 80 + i] - y - 0.02) * 2.5, 0, 1);
+  }
 
   face(points: Point[], paint: string, surface = 0, shade = 1) {
     const start = this.positions.length / 3;
@@ -107,6 +143,7 @@ export class Masonry {
   }
 
   box(x: number, z: number, y: number, w: number, d: number, h: number, paint: string, surface = 0, shade = 0.74) {
+    this.shadeFootprint(x, z, w, d, y + h);
     const l = x - w / 2, r = x + w / 2, f = z + d / 2, b = z - d / 2, t = y + h;
     this.face([[l,y,f],[r,y,f],[r,t,f],[l,t,f]], paint, surface, shade);
     this.face([[r,y,b],[l,y,b],[l,t,b],[r,t,b]], paint, surface, shade);
@@ -120,6 +157,7 @@ export class Masonry {
   // Taper the four sides independently for hips, mansards, gables and clipped eaves.
   slope(x: number, z: number, y: number, w: number, d: number, h: number, topW: number, topD: number,
     paint: string, surface = TILE, end = paint, endSurface = paint === end ? surface : STONE) {
+    this.shadeFootprint(x, z, w, d, y + h * 0.18);
     for (const s of [-1, 1]) {
       const a = s * w / 2, b = s * d / 2, c = s * topW / 2, e = s * topD / 2;
       const front: Point[] = [[x-a,y,z+b],[x+a,y,z+b],[x+c,y+h,z+e]];
@@ -185,6 +223,18 @@ export class Masonry {
     g.setAttribute('finish', new THREE.Float32BufferAttribute(this.finishes, 4));
     g.setIndex(this.indices);
     g.computeVertexNormals();
+    const normal = g.attributes.normal, color = g.attributes.color;
+    for (let i = 0; i < color.count; i++) {
+      if (this.movement[3 * i] || this.finishes[4 * i + 3]) continue;
+      const sign = mirror ? -1 : 1;
+      const x = (positions[i * 3] + normal.getX(i) * 0.082) * sign;
+      const z = positions[i * 3 + 2] + normal.getZ(i) * 0.082;
+      const y = positions[i * 3 + 1];
+      const shade = this.occlusion(x, z, y) * 0.17 +
+        (this.occlusion(x - 0.14, z, y) + this.occlusion(x + 0.14, z, y) +
+         this.occlusion(x, z - 0.14, y) + this.occlusion(x, z + 0.14, y)) * 0.043;
+      color.setXYZ(i, color.getX(i) * (1 - shade), color.getY(i) * (1 - shade * 0.93), color.getZ(i) * (1 - shade * 0.78));
+    }
     return g;
   }
 }
