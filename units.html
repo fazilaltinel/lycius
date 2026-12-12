@@ -55,7 +55,12 @@
       Caravan: [K.Cuirassier, K.Dragoon, K.SupplyWagon],
       Motor: [K.Scout, K.SupplyWagon, K.ArmoredCar],
       Armor: [K.Tank, K.BattleTank],
-      Ships: [K.FishingBoat, K.Galleon, K.Destroyer],
+      Ships: [K.FishingBoat, K.Transport, K.Galley],
+      Sail: [K.WarGalley, K.Galleon, K.Frigate],
+      Steam: [K.Ironclad, K.Destroyer, K.Cruiser],
+      Fighters: [K.Biplane, K.Fighter, K.JetFighter],
+      Bombers: [K.Bomber, K.HeavyBomber, K.StealthBomber],
+      Helicopters: [K.Gunship, K.AttackHelicopter],
     };
     const [group, motion, view, team] = document.querySelectorAll('select');
     for (const name of Object.keys(groups)) group.add(new Option(name));
@@ -91,17 +96,25 @@
     function refresh() {
       const kinds = groups[group.value];
       const wide = group.selectedIndex >= 4;
-      const ships = group.value === 'Ships';
+      const ships = ENTITY_DEFS[kinds[0]].naval;
+      const air = ENTITY_DEFS[kinds[0]].air;
+      if (air && !motion.querySelector('[value="Parked"]')) {
+        motion.replaceChildren(new Option('Moving', 'Moving'), new Option('Parked', 'Parked'));
+      } else if (!air && motion.querySelector('[value="Parked"]')) {
+        motion.replaceChildren(...['Idle','Moving','Working','Attacking'].map(m => new Option(m, m)));
+      }
+      const parked = motion.value === 'Parked';
+      const altitude = air ? parked ? .115 : ENTITY_DEFS[kinds[0]].heli ? 2.6 : 4.6 : 0;
       map.height.fill(ships ? 50 : 112);
       const y = ships ? WATER_Y : floor;
       ground.position.y = y;
       ground.material.color.set(ships ? '#38748b' : '#8b866c');
-      light.target.position.y = y;
-      light.position.y = y + preset.elevation / 10;
-      const width = ships ? 11 : wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
+      light.target.position.y = y + altitude;
+      light.position.y = y + altitude + preset.elevation / 10;
+      const width = ships ? 10.8 : air ? (parked ? 0.62 : 1) * (group.value === 'Bombers' ? 8.7 : group.value === 'Helicopters' ? 4.8 : 6.6) : wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
       camera.zoom = 6 / width;
-      camera.position.set(24, y + (view.value === '210' ? 14 : ships ? 8 : 3), 34);
-      camera.lookAt(24, y + (wide && group.selectedIndex < 6 ? 0.85 : 0.52), 24);
+      camera.position.set(24, y + altitude + (view.value === '210' ? 20 : ships || air ? 8 : 3), 34);
+      camera.lookAt(24, y + altitude + (air ? 0.13 : wide && group.selectedIndex < 6 ? 0.85 : 0.52), 24);
       camera.updateProjectionMatrix();
       labels.replaceChildren();
       models.ents.clear();
@@ -115,7 +128,7 @@
         const id = 3 + i;
         models.ents.set(id, { kind, id, owner: +team.value, hp: ENTITY_DEFS[kind].hp, build: 1000,
           x, rx: x, rz: 24, px: x, z: 24, pz: motion.value === 'Moving' ? 24.1 : 24, heading: Math.PI + view.value * Math.PI / 180,
-          working: motion.value === 'Working', attacking: motion.value === 'Attacking' });
+          landed: parked, working: motion.value === 'Working', attacking: motion.value === 'Attacking' });
       });
     }
     refresh();

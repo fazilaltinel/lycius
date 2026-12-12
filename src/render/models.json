@@ -7,8 +7,6 @@
   "cart"
  ],
  "pirate-kit": [
-  "ship-medium",
-  "ship-large",
   "cannon-mobile"
  ],
  "nature-kit": [
@@ -26,27 +24,15 @@
   "tank2"
  ],
  "zsky": [
-  "helicopter",
   "scoutcar",
   "jeep"
  ],
  "pp": [
-  "biplane",
-  "fighter",
-  "jet",
-  "flyingwing",
-  "cruiser",
-  "destroyer",
   "fieldgun",
   "howitzer",
   "bombard",
   "aagun",
   "sam",
-  "transport",
-  "drakkar",
-  "longship",
-  "truck",
-  "bomber",
-  "heavybomber"
+  "truck"
  ]
 }
