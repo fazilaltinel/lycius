@@ -60,9 +60,6 @@ export function masonryMaterial(clock = { value: 0 }, snow = { value: 0 }) {
        } else if (motion.x == 2.) {
          float a = time * .91;
          transformed.xy = motion.yz + mat2(cos(a),sin(a),-sin(a),cos(a)) * (position.xy - motion.yz);
-       } else if (motion.x == 3.) {
-         transformed.z += .57 * sin(time * .83 + motion.y);
-         transformed.y += .012 * abs(sin(time * 6.));
        } else if (motion.x == 4.) {
          float gust = sin(2.1 * time - position.x * 3.4 - position.z * 1.8);
          transformed.x += (.13 + .19 * gust) * max(0., position.y - motion.y);
@@ -95,7 +92,7 @@ export function masonryMaterial(clock = { value: 0 }, snow = { value: 0 }) {
 
 /** Bake outward-facing panels with their own hard edges, UVs and foot shading. Coordinates start at the floor. */
 export class Masonry {
-  // Baked motion tags let flags, mill sails and market figures share the building draw.
+  // Baked motion tags let flags, mill sails and crops share the building draw.
   motion: [number, number, number] = [0, 0, 0];
   private movement: number[] = [];
   private positions: number[] = [];

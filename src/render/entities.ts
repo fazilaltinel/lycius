@@ -1018,7 +1018,7 @@ export class EntityRenderer {
     this.architecture.end();
     this.trails.end();
     this.craft.end();
-    if (this.streets) this.activity?.end(camera, this.view, this.streets, this.chars, this.contacts);
+    if (this.streets) this.activity?.end(camera, this.view, this.streets);
     this.chars.end();
     this.updateBars(camera, now);
     this.updateIdle(now);

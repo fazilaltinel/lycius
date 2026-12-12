@@ -34,16 +34,6 @@ function library(m: Halls) {
 }
 
 function market(m: Halls) {
-  // Two porters share the market mesh, moving along opposite sides of the aisle.
-  for (const s of [-1, 1]) {
-    const x = s * 0.126;
-    m.motion = [3, s * 1.31, 0];
-    m.round(x, 0.61, 0.012, 0.052, 0.13, SHADE, 0.038, 5);
-    m.round(x, 0.61, 0.142, 0.065, 0.13, s === 1 ? TEAM : BRAND.limestone, 0.061, 5);
-    m.round(x, 0.61, 0.272, 0.042, 0.076, '#ad734f', 0.046, 6);
-    m.box(x, 0.61 - s * 0.063, 0.15, 0.126, 0.078, 0.105, OAK, BOARD);
-    m.motion = [0, 0, 0];
-  }
   yard(m);
   m.hall(0, -0.81, 0, 2.43, 0.91, 0.85);
   m.door(0, -0.345, 0, 0.42, 0.61);

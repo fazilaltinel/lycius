@@ -33,12 +33,12 @@ const PATH: Style = { width: .3, surface: STYLES[0].surface };
 // End the half-tile road segments just under the square plinth, including on diagonals.
 const CITY_CLEAR = ENTITY_DEFS[EntityKind.City].footprint / 2 - 0.3;
 
-/** An unobstructed stretch of street for foot traffic and verge planting. */
+/** An unobstructed stretch of street for verge planting. */
 export interface Street {
   x: number; z: number; dx: number; dz: number; length: number; width: number;
 }
 
-/** Rebuild the network and its walkable stretches together when a plot changes. */
+/** Rebuild the network and its clear stretches together when a plot changes. */
 export class RoadLayer {
   readonly streets: Street[] = [];
   readonly group = new THREE.Group();

@@ -3,7 +3,6 @@ import * as THREE from 'three';
 import { EntityKind as K } from '../src/data/entities';
 import { Terrain } from '../src/data/terrain';
 import { Activity, jobTool } from '../src/render/activity';
-import { CharacterBank } from '../src/render/characters';
 import { EntityRenderer } from '../src/render/entities';
 import { FogLayer } from '../src/render/fog';
 import { RoadLayer } from '../src/render/roads';
@@ -117,15 +116,29 @@ describe('settlement activity', () => {
     expect(roads.group.children).toHaveLength(0);
   });
 
+  it('keeps a clear street limited to roadside planting', () => {
+    const { map, fog, camera } = fixture();
+    const group = new THREE.Group();
+    const activity = new Activity(group, map, fog);
+    const street = { x: 10, z: 16, dx: 1, dz: 0, length: 8, width: .5 };
+    const view = new THREE.Frustum();
+    for (const now of [0, 3000, 8000]) {
+      activity.begin(now);
+      activity.end(camera, view, [street]);
+      const visible = group.children.filter(m => m.visible);
+      expect(visible).toHaveLength(1);
+      expect(['verge', 'hedge']).toContain(visible[0].name);
+    }
+  });
+
   it('caps prop and flock batches and hides wildlife and leaves in fog', () => {
     const { map, fog, camera } = fixture();
     map.terrain.fill(Terrain.Beach);
     map.forest.fill(1, 0, 512);
-    const group = new THREE.Group(), chars = new CharacterBank(group);
+    const group = new THREE.Group();
     const activity = new Activity(group, map, fog);
-    const contacts = new THREE.InstancedMesh(new THREE.CircleGeometry(), new THREE.MeshBasicMaterial(), 1);
     const view = new THREE.Frustum();
-    const finish = () => activity.end(camera, view, [], chars, contacts);
+    const finish = () => activity.end(camera, view, []);
     const batch = (name: string) => group.getObjectByName(name) as THREE.InstancedMesh;
     activity.begin(1000);
     for (let i = 0; i < 600; i++) activity.work('rake', .1, .1, i);

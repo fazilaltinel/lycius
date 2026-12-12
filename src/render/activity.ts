@@ -3,13 +3,11 @@ import { EntityKind as K } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import type { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
-import { CharacterBank, Pose } from './characters';
 import type { FogLayer } from './fog';
 import type { Street } from './roads';
 import { detailBatch } from './sceneDetails';
 import { sampleHeight } from './terrain';
 
-const cloth = ['#c7854b', '#c7ae87', '#697452', '#8d5848', '#748184'].map(c => new THREE.Color(c));
 const chaff = new THREE.Color('#ffda7a'), chips = new THREE.Color('#dda46b'), grit = new THREE.Color('#b9b0a0');
 const snow = new THREE.Color('#fbfcff'), leaf = new THREE.Color('#b59c47'), olive = new THREE.Color('#758738');
 const gull = new THREE.Color('#ffffff'), crow = new THREE.Color('#454344');
@@ -128,15 +126,12 @@ export class Activity {
       view.intersectsSphere(this.sphere) && this.fog.visibleAt(x, z);
   }
 
-  private streets(camera: THREE.Camera, view: THREE.Frustum, streets: Street[], chars: CharacterBank, contacts: THREE.InstancedMesh) {
-    let people = 0;
-    const seconds = this.clock.value;
+  private verges(camera: THREE.Camera, view: THREE.Frustum, streets: Street[]) {
     const lush = this.map.climate === 'temperate' || this.map.climate === 'forest';
     for (const s of streets) {
       const id = Math.floor(s.x * 2) + Math.floor(s.z * 2) * 1024;
       const seed = hash2(id, 1, 7);
       const offset = (seed > .5 ? 1 : -1) * (.2 + s.width/2);
-      const mid = s.length * .5;
       const along = .69 + (s.length - 1.38) * hash2(id, 2, 3);
       const a = s.x + along * s.dx - offset * s.dz, b = s.z + along * s.dz + offset * s.dx;
       const h = sampleHeight(this.map, a, b);
@@ -145,23 +140,6 @@ export class Activity {
         const plant = lush && hash2(id, 2, 1) < .62;
         this.place(plant ? this.batches.hedge : this.batches.verge, a, h, b, .67+.52 * seed, Math.atan2(-s.dz, s.dx));
       }
-      if (people >= 36 || !chars.has(K.Citizen) || s.length < 1.9) continue;
-      // Pause to turn at either end. Use short stretches even on a long intercity road.
-      const length = Math.min(s.length - .3, 9), speed = .54 + seed * .17;
-      const walk = length/speed, period = walk + 1.32;
-      const t = (seconds + seed * 91) % (2 * period);
-      const dir = t < period ? 1 : -1, u = t % period;
-      const d = mid + dir * (Math.min(walk, u) * speed - length/2);
-      const x = s.x + d * s.dx, z = s.z + d * s.dz, y = sampleHeight(this.map, x, z) + .052;
-      if (!this.near(camera, view, x, y, z, 53)) continue;
-      const yaw = Math.atan2(-s.dx * dir, -s.dz * dir) + Math.PI * THREE.MathUtils.smoothstep(u, walk+.32, period-.08);
-      this.m.makeRotationY(yaw).scale(this.size.setScalar(.51 + seed * .058)).setPosition(x, y, z);
-      chars.push(K.Citizen, id, u < walk ? Pose.Walk : Pose.Idle, seconds * 910, this.m, cloth[id % cloth.length], true);
-      if (contacts.count < contacts.instanceMatrix.count) {
-        this.m.makeScale(.42, 1, .32).setPosition(x, y+.009, z);
-        contacts.setMatrixAt(contacts.count++, this.m);
-      }
-      people++;
     }
   }
 
@@ -202,8 +180,8 @@ export class Activity {
     }
   }
 
-  end(camera: THREE.Camera, view: THREE.Frustum, streets: Street[], chars: CharacterBank, contacts: THREE.InstancedMesh) {
-    this.streets(camera, view, streets, chars, contacts);
+  end(camera: THREE.Camera, view: THREE.Frustum, streets: Street[]) {
+    this.verges(camera, view, streets);
     if (camera.position.y < 78) this.birds(camera, view);
     if (camera.position.y < 48) this.leaves(camera, view);
     for (const mesh of this.meshes) {
