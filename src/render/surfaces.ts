@@ -61,17 +61,22 @@ export function groundMaterial(look: ClimateLook, climate: Climate, waterY: numb
       detail: { value: detailTile() },
       textureStrength: { value: climate === 'snow' ? 0.36 : climate === 'arid' ? 0.55 : 0.84 },
       soil: { value: new THREE.Color(look.dry) },
+      meadow: { value: new THREE.Color(look.lush) },
+      snowGround: { value: climate === 'snow' ? 1 : 0 },
       scree: { value: new THREE.Color(look.rock) },
       sand: { value: new THREE.Color(look.ground[Terrain.Beach]) },
       sea: { value: waterY },
     });
-    shader.vertexShader = 'varying vec4 vLand;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+    shader.vertexShader = 'attribute vec2 cover; varying vec2 vCover; varying vec4 vLand;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
+      vCover = cover;
       vLand = vec4(position, normal.y);`);
     shader.fragmentShader = `
       varying vec4 vLand;
       uniform sampler2D detail;
-      uniform vec3 soil, scree, sand;
+      varying vec2 vCover;
+      uniform vec3 soil, scree, sand, meadow;
+      uniform float snowGround;
       uniform float sea, textureStrength;
     ` + shader.fragmentShader.replace('#include <color_fragment>', `
       #include <color_fragment>
@@ -81,16 +86,25 @@ export function groundMaterial(look: ClimateLook, climate: Climate, waterY: numb
       vec3 fine = texture2D(detail, p / 2.15).rgb;
       float patchiness = field.r * 0.60 + turf.r * 0.26 + fine.b * 0.14;
       float bare = smoothstep(0.54, 0.77, patchiness);
-      float jagged = smoothstep(0.012, 0.065, 1.0 - vLand.w);
+      float scatter = (field.r - .5) * .33 + (turf.g - .5) * .25;
+      float woods = smoothstep(.02,.87,vCover.x + scatter);
+      float jagged = max(smoothstep(.012,.065,1. - vLand.w), smoothstep(.09,.77,vCover.y + scatter));
       float height = vLand.y - sea;
-      float coast = 1.0 - smoothstep(0.06, 0.26, height + (turf.r - 0.5) * 0.13);
-      vec3 base = mix(diffuseColor.rgb, soil, bare * 0.75);
-      base = mix(base, sand, coast * smoothstep(-0.22, 0.0, height));
-      base = mix(base, scree, jagged * smoothstep(0.08, 0.35, height));
-      float relief = textureStrength * ((.013 + jagged * .046) * turf.g + .009 * fine.b + .035 * turf.r);
+      float bank = height + (turf.r - .5) * .115 + (fine.g - .5) * .034;
+      float coast = 1. - smoothstep(.07,.255,bank);
+      float shingle = smoothstep(.5,.8,turf.r * .58 + field.g * .42);
+      float flecks = smoothstep(.68,.92,fine.b) * shingle;
+      vec3 base = mix(diffuseColor.rgb, soil, bare * .71);
+      base = mix(base, meadow, .31 * (1. - smoothstep(.21,.48,patchiness)) * (1. - woods));
+      base = mix(base, soil * vec3(.62,.51,.43), woods * (.16 + .46 * shingle) * (1. - snowGround));
+      base = mix(base, sand * (1. - .14 * shingle), coast * smoothstep(-.22,.0,height));
+      base = mix(base, scree, jagged * smoothstep(.08,.35,height) * (1. - .65 * snowGround));
+      base *= 1. - .22 * flecks * (coast + jagged);
+      base *= 1. - .15 * woods;
+      float relief = textureStrength * ((.013 + jagged * .046) * turf.g + .009 * fine.b + .035 * turf.r + .021 * flecks);
       float grain = (field.b - 0.5) * 0.29 + (turf.b - 0.5) * 0.40 + (fine.b - 0.5) * 0.26;
       float fissures = (turf.g - 0.6) * (0.11 + 0.55 * jagged);
-      float wet = 0.68 + 0.32 * smoothstep(0.0, 0.105, height + 0.05 * (fine.r - 0.5));
+      float wet = 0.56 + 0.44 * smoothstep(.025, .143, bank);
       diffuseColor.rgb = base * wet * max(0.35, 0.96 + grain * textureStrength + fissures + (patchiness - 0.5) * 0.52);
     `).replace('#include <normal_fragment_maps>', surfaceRelief);
   };
@@ -128,8 +142,10 @@ export class Water {
         #include <color_fragment>
         vec2 uv = (vSea + 0.5) / side;
         float depth = texture2D(bathymetry, uv).r - 0.25;
-        vec2 edge = min(uv, 1.0 - uv);
-        depth = mix(depth, 0.68, smoothstep(0.0, 0.02, -min(edge.x, edge.y)));
+        // Fade out the seabed before the finite terrain gives way to sky under the water.
+        vec2 edge = min(vSea, side - 1. - vSea);
+        float openSea = 1. - smoothstep(.45, 4., min(edge.x, edge.y));
+        depth = mix(depth, .68, openSea);
         vec2 drift = vec2(0.024, 0.011) * tide;
         vec3 swell = texture2D(detail, vSea / 23.0 + drift * 0.15).rgb;
         vec3 wave = texture2D(detail, vSea * vec2(0.078, 0.25) + drift).rgb;
@@ -143,9 +159,15 @@ export class Water {
         float relief = (crest * .095 + swell.r * .077 + wave.g * .014) * (.45 + .55 * deep);
         float light = smoothstep(0.67, 0.89, crest) * ripple.g * (0.35 + wave.b);
         float wash = depth + 0.083 * (crest - 0.5) + 0.018 * sin(1.6 * tide + 6.0 * swell.r);
-        float foam = (1.0 - smoothstep(0.01, 0.085, abs(wash - 0.033))) * smoothstep(0.28, 0.82, wave.g * ripple.g);
-        diffuseColor.rgb = mix(seaColor, vec3(0.84, 0.96, 0.94), 0.84 * foam) + light * 0.22;
-        diffuseColor.a = 0.60 + 0.33 * deep + foam * 0.28;
+        float wavelet = .5 + .5 * sin(1.58 * tide + swell.r * 4.3 + 23. * depth);
+        float fringe = 1. - smoothstep(.006,.072,abs(wash - .024));
+        float breaker = 1. - smoothstep(.007,.048,abs(wash - .11 - .047 * wavelet));
+        float lace = smoothstep(.23,.78,wave.g * ripple.g + .12 * ripple.b);
+        float foam = (fringe + .58 * breaker * wavelet) * lace;
+        float caustic = smoothstep(.69,.94,ripple.g * wave.g) * (1. - deep);
+        diffuseColor.rgb = mix(seaColor, vec3(.84,.96,.94), .79 * foam) + light * .22 + .092 * caustic;
+        float retreat = smoothstep(-.024,.054,wash + .013 * (ripple.g - .5));
+        diffuseColor.a = mix(min(1., (.53 + .40 * deep) * retreat + foam * .51), 1., openSea);
       `).replace('#include <normal_fragment_maps>', surfaceRelief)
         .replace('#include <envmap_fragment>', `
           #include <envmap_fragment>

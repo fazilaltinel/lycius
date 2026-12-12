@@ -131,13 +131,16 @@ models-src/   raw model sources (gitignored, not shipped)
 - **No attacks** (`GameSetup.peaceMinutes`, lobby: off, 5, 10 or 20 minutes): until it runs out, units don't pick enemy targets, attack orders on enemies are refused and missiles can't be launched (`World.peaceTicksLeft`). Attrition in enemy land still applies. The computer builds up and doesn't attack. The top bar counts it down.
 - **Teams panel** (`src/ui/teams.ts`): opened by clicking the score in the top bar. It lists your team first, then each rival team, with colours, nations and scores.
 - **Continue** offers the newest save only if no game has ended since (`markGameEnded` in `src/net/saves.ts`, called on defeat, victory and the end of the world). Ending a game also deletes its autosave; manual saves stay in "Load game".
-- **Menu film** (`render/backdrop.ts`): 8 shots, one per age, filmed in 4 places of different map styles. It's drawn by the real renderer from scripted snapshots on one shared WebGL renderer. `public/intro-poster.webp` is its first frame, shown while assets load. Recapture it whenever shot 0 changes.
+- **Menu film** (`render/backdrop.ts`). Seven shots cover every age except Modern. It's drawn by the real renderer from scripted snapshots on one shared WebGL renderer. `public/intro-poster.webp` is its first frame, shown while assets load. Recapture it whenever shot 0 changes.
 - **Lobby map preview** (`ui/mappreview.ts`): generates the real map in a worker and draws terrain only. The owner asked for no start positions or resource markers on it.
 
 ### Landscape rendering
 
 - `src/render/surfaces.ts` shares one generated 256-square detail texture between terrain, roads and animated water. The water stays below fishing and ford markers. Its depth texture follows ground vertex heights, including changes when construction levels a footprint.
-- The ground and forest palettes adapt to climate. Grass at forest edges clears with buildings. Contact shading is instanced, and curved borders follow territory snapshots. Placement and movement still use the simulation grid.
+- `woodland.ts` generates three broadleaf and two conifer shapes, with climate-specific colours and wind. Each timber tile has a tree. Trees share a 256×128 foliage texture and use instancing in 22-tile blocks. Beyond 64 tiles, each batch swaps to simpler geometry and switches back inside 56 tiles. Lightweight crowns cast shadows.
+- `outcrops.ts` builds layered ridges, mineral deposits, beach stones and ford markers. Ground cover blends at forest edges and rock faces. Wet banks and moving foam follow the shoreline. The depth fades at the map boundary to hide the seabed edge in the menu film.
+- `terrain.ts` tracks trees, contact shadows, grass and beach stones separately for each scene so construction can clear them together. Curved borders follow territory snapshots. Placement and movement still use the simulation grid.
+- Open `/landscape.html` on the development server to compare all five climates in the game renderer or start a match on the selected map. The viewer stays out of the production build.
 
 ### Daylight and movement effects
 
@@ -178,10 +181,11 @@ These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 239–244 draw calls and 0.70–0.76 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units, 60 fps, 378–385 calls, 1.05–1.11 million triangles and 1.97–3.00 ms simulation time.
-- **Active engagement** with the same town setup and the camera over the map centre at distance 30 reported 60 fps, 351–356 calls and 205–684 active effect instances across the map. The five samples covered 974–990 units during seconds 16–26.
-- **Island benchmark** at 1600×900 with `map=cyclades&seed=5&army=6&town=1&age=7&ai=0&reveal=1` and the camera focused on the first local ship at distance 12 reported 60 fps, 188 calls and 418,674 triangles. The match had 36 aircraft and 12 ships among 120 units.
-- Measurements use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals. The starting camera and island runs use five seconds of warmup. The centre run allows 13.5 seconds for the armies to approach. Counts include off-camera units, and frame rates vary by machine and view.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 187–192 draw calls and 0.61–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units, 60 fps, 326–333 calls, 0.96–1.03 million triangles and 2.23–3.28 ms simulation time.
+- **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 989–992 units, 60 fps, 519–527 calls, 1.98–1.99 million triangles and 2.44–2.91 ms simulation time.
+- **Earlier active engagement test** with the same town setup and the camera over the map centre at distance 30 reported 60 fps, 351–356 calls and 205–684 active effect instances across the map. The five samples covered 974–990 units during seconds 16–26.
+- **Earlier island benchmark** at 1600×900 with `map=cyclades&seed=5&army=6&town=1&age=7&ai=0&reveal=1` and the camera focused on the first local ship at distance 12 reported 60 fps, 188 calls and 418,674 triangles. The match had 36 aircraft and 12 ships among 120 units.
+- Measurements use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals. The starting camera, forest and island runs use five seconds of warmup. The active engagement run allows 13.5 seconds for the armies to approach. Counts include off-camera units, and frame rates vary by machine and view.
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.
@@ -190,6 +194,18 @@ These are the targets and the latest measurements:
   - The page loads fresh when online, so updates show on the first visit, and from the cache when offline.
   - Hashed build files are served from the cache. Models and icons are refreshed in the background. Audio is left alone.
   - When an update to the offline support takes over, the menu reloads once (never during a game).
+
+## Visual and gameplay roadmap
+
+Keep this sequence across sessions. The completed local work covers environment foundations, age-specific architecture and its living settlements follow-up, land units and motion, daylight, ships and aircraft, then battlefield effects. These commits are stacked on feature branches. Check the working branch and status before continuing. Each new feature needs maintainer approval, its own branch, local checks and a commit. Only the maintainer approves publication.
+
+- **Terrain and vegetation (complete locally).** See Landscape rendering and the local battle and forest benchmarks above.
+- **Living world (next, awaiting approval).** Show civilians and workers interacting with buildings and resources, active production, wildlife, birds, ambient particles, paths and settlement edges.
+- **Ground units and animation.** Review proportions, clothing, armour, materials, age silhouettes, walking, running, mounted movement, transitions and close-up detail with distance-based rendering.
+  - **Dedicated aviation follow-up.** Keep this as a separate pass after ground units, even though the first aircraft models are complete. Refine airframes, wings, engines, cockpit frames, landing gear, panels, weathering, age differences, helicopter bodies and rotors. Animate runway departures and arrivals, taxiing, climb, descent, turns, formations, hover, acceleration and altitude shadows. Add exhaust, subtle heat distortion, contrails, downwash on land and water, damage smoke and crashes. Refine runway markings and lights, hangars and control towers. Get separate approval for any changes to actual flight, fuel, movement or combat rules.
+- **Interface and player experience.** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
+- **Gameplay and responsiveness.** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
+- **Optimization and release preparation.** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.
 
 ## Where things stand
 
@@ -230,7 +246,6 @@ These are the targets and the latest measurements:
 ### Known issues and loose ends
 
 - **Service worker:** it doesn't register on localhost inside the Claude app's Browser pane. On the live site (HTTPS) it registers and activates, as checked on 2026-12-06.
-- **Map edge:** the menu film's first shot shows the map's straight sea edge on very wide screens. It's mostly hidden under the dark menu shading.
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
 

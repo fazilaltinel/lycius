@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { geometryOf, texturedOf } from './assets';
+import { outcrops } from './outcrops';
+import { woodland } from './woodland';
 import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
@@ -104,6 +105,7 @@ export function buildTerrain(map: MapData) {
   const vcount = (s + 1) * (s + 1);
   const pos = new Float32Array(vcount * 3);
   const col = new Float32Array(vcount * 3);
+  const cover = new Uint8Array(vcount * 2);
   const tmp = new THREE.Color();
   const acc = new THREE.Color();
   const look = climateLook(map.climate);
@@ -138,6 +140,8 @@ export function buildTerrain(map: MapData) {
       pos[vi * 3] = vx;
       pos[vi * 3 + 1] = h * HEIGHT_SCALE;
       pos[vi * 3 + 2] = vy;
+      cover[vi * 2] = Math.round(255 * forestN / n);
+      cover[vi * 2 + 1] = Math.round(255 * mountainN / n);
       acc.r /= n; acc.g /= n; acc.b /= n;
       if (forestN > 0) acc.lerp(forestTint, (forestN / n) * 0.72);
       // Painterly variation: broad patches of lush and dry grass.
@@ -174,6 +178,7 @@ export function buildTerrain(map: MapData) {
   }
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
   geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  geo.setAttribute('cover', new THREE.BufferAttribute(cover, 2, true));
   geo.setIndex(new THREE.BufferAttribute(idx, 1));
   geo.computeVertexNormals();
   const ground = new THREE.Mesh(
@@ -187,217 +192,21 @@ export function buildTerrain(map: MapData) {
   const water = new Water(s, look, WATER_Y, geo.attributes.position as THREE.BufferAttribute);
   group.add(water.mesh);
 
-  group.add(buildFords(map));
-  group.add(buildForests(map));
-  group.add(understory(map));
+  const wind = { value: 0 };
+  const clearing = new Clearing(map.size);
+  const trees = woodland(map, sampleHeight, clearing.register, wind);
+  group.add(trees.group);
+  group.add(understory(map, clearing, wind));
+  group.add(outcrops(map, sampleHeight, WATER_Y, clearing.register));
   group.add(buildDeposits(map));
-  return { group, ground, water };
-}
-
-const BROADLEAF = ['nature-kit/tree_default', 'nature-kit/tree_oak', 'nature-kit/tree_detailed', 'nature-kit/tree_fat'];
-const CONIFER = ['nature-kit/tree_pineTallA', 'nature-kit/tree_pineRoundA', 'nature-kit/tree_pineDefaultA', 'nature-kit/tree_cone'];
-
-const Q_BROADLEAF = ['q/nature/CommonTree_1', 'q/nature/CommonTree_2', 'q/nature/CommonTree_3', 'q/nature/CommonTree_5'];
-const Q_CONIFER = ['q/nature/Pine_1', 'q/nature/Pine_2', 'q/nature/Pine_4', 'q/nature/Pine_5'];
-const FOREST_CHUNK = 16;
-
-/**
- * Forests from the Quaternius nature kit (textured, alpha-tested leaves).
- * One tree per forest tile, grouped in map chunks so off-screen chunks are
- * culled; each chunk holds one instanced mesh per tree model and material.
- */
-function texturedForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[], map: MapData): THREE.Group | null {
-  const size = map.size;
-  treesByTile.clear();
-  treeMapSize = size;
-  const models = [...Q_BROADLEAF, ...Q_CONIFER].map((k) => texturedOf(k));
-  if (models.some((m) => !m)) return null;
-  // Materials are shared across menu locations. Keep winter foliage local.
-  const winter = map.climate === 'snow';
-  const foliage = models.map((parts) => parts!.map(({ material }) => {
-    if (!winter || !material.alphaTest) return material;
-    const frosted = material.clone();
-    const base: typeof material.onBeforeCompile = material.userData.fogBase ?? material.onBeforeCompile;
-    frosted.customProgramCacheKey = () => 'winter-canopy';
-    frosted.onBeforeCompile = (shader, renderer) => {
-      base.call(material, shader, renderer);
-      shader.vertexShader = 'varying float vFrost;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-        '#include <begin_vertex>\nvFrost = smoothstep(0.3, 0.97, normal.y);');
-      shader.fragmentShader = 'varying float vFrost;\n' + shader.fragmentShader.replace('#include <color_fragment>',
-        '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.80, 0.88), vFrost * 0.47);');
-    };
-    return frosted;
-  }));
-  const heights = models.map((parts) => {
-    const box = new THREE.Box3();
-    for (const p of parts!) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!); }
-    return box.max.y - box.min.y;
-  });
-  const chunks = Math.ceil(size / FOREST_CHUNK);
-  const buckets = new Map<number, (typeof trees)[]>();
-  for (const t of trees) {
-    // About one tree per forest tile (two were placed): these models are dense, and the
-    // groves read just as full from the RTS camera at a fraction of the triangles.
-    if (hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 23) < 0.42) continue;
-    const c = Math.min(chunks - 1, Math.floor(t.z / FOREST_CHUNK)) * chunks + Math.min(chunks - 1, Math.floor(t.x / FOREST_CHUNK));
-    let b = buckets.get(c);
-    if (!b) { b = models.map(() => []); buckets.set(c, b); }
-    const v = Math.floor(hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 21) * 4);
-    b[(t.pine ? 4 : 0) + v].push(t);
-  }
-  const group = new THREE.Group();
-  const mat4 = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const v = new THREE.Vector3(), sc = new THREE.Vector3(), shade = new THREE.Color();
-  // Shadows come from cheap stand-ins (a canopy blob and trunk), not the leaf cards:
-  // the shadow pass would otherwise draw every tree under the sun's wide frustum.
-  const proxyGeo = mergeGeometries([
-    new THREE.CylinderGeometry(0.06, 0.08, 0.7, 5).translate(0, 0.35, 0),
-    new THREE.IcosahedronGeometry(0.5, 0).scale(1, 1.25, 1).translate(0, 1.2, 0),
-  ].map((g) => g.index ? g.toNonIndexed() : g))!;
-  const proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-  for (const lists of buckets.values()) {
-    const all = lists.flat();
-    const proxy = new THREE.InstancedMesh(proxyGeo, proxyMat, all.length);
-    all.forEach((t, i) => {
-      mat4.compose(v.set(t.x, t.y, t.z), q.identity(), sc.set(t.sc, t.sc, t.sc));
-      proxy.setMatrixAt(i, mat4);
-    });
-    all.forEach((t, i) => registerTree(proxy, i, t.x, t.z, 0.5 * t.sc));
-    proxy.computeBoundingSphere();
-    proxy.castShadow = true;
-    proxy.userData.noFog = true;
-    group.add(proxy);
-    lists.forEach((list, b) => {
-      if (!list.length) return;
-      const target = b < 4 ? 1.9 : 2.0; // world height of a full-grown tree
-      for (const [j, part] of models[b]!.entries()) {
-        const mesh = new THREE.InstancedMesh(part.geometry, foliage[b][j], list.length);
-        list.forEach((t, i) => {
-          q.setFromAxisAngle(up, t.x * 7.1 + t.z);
-          const s = (target / heights[b]) * t.sc;
-          mat4.compose(v.set(t.x, t.y - 0.03, t.z), q, sc.set(s, s, s));
-          mesh.setMatrixAt(i, mat4);
-          const tint = hash2(Math.floor(t.x * 7), Math.floor(t.z * 9), 515);
-          shade.setRGB(1, 1, 1);
-          if (part.material.alphaTest) {
-            if (winter) shade.setRGB(0.58, 0.78, 1.35);
-            else if (map.climate === 'arid') shade.setRGB(1.38, 0.91, 0.76);
-            else shade.setRGB(0.74 + tint * 0.55, 0.85 + tint * 0.22, 1.36 - tint * 0.50);
-          }
-          mesh.setColorAt(i, shade.multiplyScalar(0.82 + (t.sc - 0.75) * 0.62));
-          registerTree(mesh, i, t.x, t.z, 0.5 * t.sc);
-        });
-        mesh.computeBoundingSphere();
-        mesh.receiveShadow = true;
-        group.add(mesh);
-      }
-    });
-  }
-  return group;
-}
-
-/** Forests from the Kenney nature kit: one instanced mesh per tree model. */
-function kitForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[]): THREE.Group | null {
-  const geos = [...BROADLEAF, ...CONIFER].map((k) => geometryOf(k));
-  if (geos.some((g) => !g)) return null;
-  const buckets: (typeof trees)[] = geos.map(() => []);
-  for (const t of trees) {
-    const v = Math.floor(hash2(Math.floor(t.x * 13), Math.floor(t.z * 7), 21) * 4);
-    buckets[(t.pine ? 4 : 0) + v].push(t);
-  }
-  const group = new THREE.Group();
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0);
-  const v = new THREE.Vector3(), sc = new THREE.Vector3(), shade = new THREE.Color();
-  buckets.forEach((list, b) => {
-    if (!list.length) return;
-    const mesh = new THREE.InstancedMesh(geos[b]!, new THREE.MeshLambertMaterial({ vertexColors: true, flatShading: true }), list.length);
-    const wide = b < 4 ? 1.35 : 1.6; // Kenney trees are slimmer than our forest tiles
-    list.forEach((t, i) => {
-      q.setFromAxisAngle(up, t.x * 7.1 + t.z);
-      const s = t.sc * 1.05;
-      m.compose(v.set(t.x, t.y - 0.02, t.z), q, sc.set(s * wide, s, s * wide));
-      mesh.setMatrixAt(i, m);
-      mesh.setColorAt(i, shade.setHSL(0, 0, 0.82 + (t.sc - 0.75) * 0.5));
-    });
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  });
-  return group;
-}
-
-function buildForests(map: MapData): THREE.Group {
-  const s = map.size;
-  const pineShare = climateLook(map.climate).pines;
-  const trees: { x: number; y: number; z: number; sc: number; pine: boolean }[] = [];
-  for (let y = 0; y < s; y++) {
-    for (let x = 0; x < s; x++) {
-      const i = y * s + x;
-      if (!map.forest[i]) continue;
-      const per = 2;
-      for (let t = 0; t < per; t++) {
-        const jx = hash2(x * 3 + t, y, 11);
-        const jy = hash2(x, y * 3 + t, 12);
-        const px = x + 0.15 + jx * 0.7;
-        const pz = y + 0.15 + jy * 0.7;
-        const pine = map.terrain[i] === Terrain.Hill || hash2(x, y, 13) > 1 - pineShare;
-        trees.push({ x: px, y: sampleHeight(map, px, pz), z: pz, sc: 0.75 + hash2(x, y, 14 + t) * 0.5, pine });
-      }
-    }
-  }
-
-  const kit = texturedForest(trees, map) ?? kitForest(trees);
-  if (kit) return kit;
-  const group = new THREE.Group();
-  const trunkGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5);
-  trunkGeo.translate(0, 0.25, 0);
-  const pineGeo = new THREE.ConeGeometry(0.42, 1.3, 6);
-  pineGeo.translate(0, 1.05, 0);
-  const leafGeo = new THREE.IcosahedronGeometry(0.48, 0);
-  leafGeo.translate(0, 0.85, 0);
-
-  const trunk = new THREE.InstancedMesh(trunkGeo, new THREE.MeshLambertMaterial({ color: '#6b4f3a' }), trees.length);
-  const pines = trees.filter((t) => t.pine);
-  const leafs = trees.filter((t) => !t.pine);
-  const pineMesh = new THREE.InstancedMesh(pineGeo, new THREE.MeshLambertMaterial({ color: '#3f6b3c', flatShading: true }), pines.length);
-  const leafMesh = new THREE.InstancedMesh(leafGeo, new THREE.MeshLambertMaterial({ color: '#5d8d40', flatShading: true }), leafs.length);
-
-  const m = new THREE.Matrix4();
-  const q = new THREE.Quaternion();
-  const up = new THREE.Vector3(0, 1, 0);
-  const v = new THREE.Vector3();
-  const sc = new THREE.Vector3();
-  const shade = new THREE.Color();
-  trees.forEach((t, i) => {
-    q.setFromAxisAngle(up, t.x * 7.1);
-    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc, t.sc));
-    trunk.setMatrixAt(i, m);
-  });
-  pines.forEach((t, i) => {
-    q.setFromAxisAngle(up, t.x * 7.1);
-    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc, t.sc));
-    pineMesh.setMatrixAt(i, m);
-    pineMesh.setColorAt(i, shade.setHSL(0, 0, 0.85 + (t.sc - 0.75) * 0.5));
-  });
-  leafs.forEach((t, i) => {
-    q.setFromAxisAngle(up, t.z * 5.3);
-    m.compose(v.set(t.x, t.y, t.z), q, sc.set(t.sc, t.sc * 1.1, t.sc));
-    leafMesh.setMatrixAt(i, m);
-    leafMesh.setColorAt(i, shade.setHSL(0, 0, 0.85 + (t.sc - 0.75) * 0.5));
-  });
-  for (const mesh of [trunk, pineMesh, leafMesh]) {
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    group.add(mesh);
-  }
-  return group;
+  return { group, ground, water, trees, clearing };
 }
 
 /**
  * Low, tufted plants at the margins of woods. They share one draw call and
  * the same clearing index as trees, so a foundation removes them as well.
  */
-function understory(map: MapData) {
+function understory(map: MapData, clearing: Clearing, wind: { value: number }) {
   const pos: number[] = [], col: number[] = [];
   for (let i = 0; i < 14; i++) {
     const a = i * 2.4, x = Math.cos(a), z = Math.sin(a);
@@ -416,6 +225,16 @@ function understory(map: MapData) {
   const s = map.size;
   for (let y = 1; y < s - 1; y++) for (let x = 1; x < s - 1; x++) {
     const i = y * s + x;
+    if (map.terrain[i] >= Terrain.Beach && map.terrain[i] <= Terrain.Hill &&
+      (map.terrain[i - s] <= Terrain.Shallows || map.terrain[i + s] <= Terrain.Shallows ||
+       map.terrain[i - 1] <= Terrain.Shallows || map.terrain[i + 1] <= Terrain.Shallows)) {
+      if (hash2(x, y, 92) < .49 && map.climate !== 'arid') sites.push(i);
+      continue;
+    }
+    if (map.terrain[i] === Terrain.Beach) {
+      if (hash2(x, y, 92) < .21 && map.climate !== 'snow') sites.push(i);
+      continue;
+    }
     if (map.terrain[i] < Terrain.Grass || map.terrain[i] > Terrain.Hill) continue;
     if (!map.forest[i] && !map.forest[i - 1] && !map.forest[i + 1] && !map.forest[i - s] && !map.forest[i + s]) continue;
     if (hash2(x, y, 31) < 0.58) sites.push(i);
@@ -423,15 +242,25 @@ function understory(map: MapData) {
   const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({
     side: THREE.DoubleSide, vertexColors: true,
   }), sites.length);
+  mesh.name = 'Understory';
+  mesh.material.customProgramCacheKey = () => 'meadow';
+  mesh.material.onBeforeCompile = shader => {
+    shader.uniforms.wind = wind;
+    shader.vertexShader = 'uniform float wind;\n' + shader.vertexShader.replace('#include <begin_vertex>', `
+      #include <begin_vertex>
+      float phase = wind * 1.46 + dot(instanceMatrix[3].xz, vec2(.44,.28));
+      transformed.x += max(0., position.y) * (.19 * sin(phase) + .048 * sin(phase * 2.7));
+    `);
+  };
   const m = new THREE.Matrix4(), color = new THREE.Color();
   sites.forEach((i, j) => {
     const tx = i % s, ty = Math.floor(i / s);
     const x = tx + 0.18 + 0.64 * hash2(tx, ty, 33), z = ty + 0.18 + 0.64 * hash2(tx, ty, 34);
-    const size = 0.45 + hash2(tx, ty, 35) * (map.forest[i] ? 1.05 : 0.54);
+    const size = .48 + hash2(tx, ty, 35) * (map.forest[i] ? 1.05 : .73);
     m.makeScale(size, size, size).setPosition(x, sampleHeight(map, x, z), z);
     mesh.setMatrixAt(j, m);
     mesh.setColorAt(j, color.copy(green).lerp(straw, hash2(tx, ty, 36)).multiplyScalar(0.83));
-    registerTree(mesh, j, x, z, size * 0.25);
+    clearing.register(mesh, j, x, z, size * 0.25);
   });
   return mesh;
 }
@@ -506,48 +335,16 @@ function rareModel(kind: DepositKind): THREE.BufferGeometry | null {
 
 function buildDeposits(map: MapData): THREE.Group {
   const group = new THREE.Group();
-  const ores = map.deposits.filter((d) => d.kind === DepositKind.Ore);
   const rares = map.deposits.filter((d) => d.kind >= DepositKind.Spices && d.kind <= DepositKind.Horses);
   const wet = (d: { x: number; y: number }) => map.terrain[d.y * map.size + d.x] <= Terrain.Shallows;
   const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil && !wet(d));
   const seaOils = map.deposits.filter((d) => d.kind === DepositKind.Oil && wet(d));
 
-  // A weathered outcrop, with broken faces and varying heights.
-  const rockGeo = new THREE.DodecahedronGeometry(0.35, 1);
-  const vertices = rockGeo.attributes.position;
-  for (let i = 0; i < vertices.count; i++) {
-    const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
-    const r = 0.84 + hash2(Math.round(x * 200), Math.round(y * 200), Math.round(z * 200)) * 0.27;
-    vertices.setXYZ(i, x * r, y * r, z * r);
-  }
-  rockGeo.computeVertexNormals();
-  const rocks = new THREE.InstancedMesh(
-    rockGeo,
-    new THREE.MeshStandardMaterial({ color: '#7d8796', roughness: 0.6, metalness: 0.35, flatShading: true }),
-    ores.length * 5,
-  );
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
   const v = new THREE.Vector3();
   const sc = new THREE.Vector3();
-  let k = 0;
-  const stone = new THREE.Color();
-  for (const d of ores) {
-    for (let r = 0; r < 5; r++) {
-      const px = d.x + 0.5 + (hash2(d.x, r, 21) - 0.5) * 1.6;
-      const pz = d.y + 0.5 + (hash2(d.y, r, 22) - 0.5) * 1.6;
-      const s = r === 0 ? 1.5 : 0.7 + hash2(d.x + r, d.y, 23) * 0.6;
-      e.set(hash2(r, d.x, 1) * 3, hash2(r, d.y, 2) * 3, 0);
-      q.setFromEuler(e);
-      m.compose(v.set(px, sampleHeight(map, px, pz) + 0.1 * s, pz), q, sc.set(s, s * (0.56 + hash2(d.x, r, 4) * 0.56), s * 0.82));
-      rocks.setColorAt(k, stone.setScalar(0.67 + hash2(d.y, r, 5) * 0.7));
-      rocks.setMatrixAt(k++, m);
-    }
-  }
-  rocks.castShadow = true;
-  rocks.receiveShadow = true;
-  group.add(rocks);
 
   // Rare resources: a small scene per kind (spice sacks, silk bolts, a gem outcrop, a paddock).
   const byKind = new Map<DepositKind, typeof rares>();
@@ -693,54 +490,30 @@ export function hideRuins(root: THREE.Object3D, taken: Iterable<number>) {
   if (changed) mesh.instanceMatrix.needsUpdate = true;
 }
 
-/** Fords: pale gravel bars and stepping stones breaking the surface, so crossings read at a glance. */
-function buildFords(map: MapData): THREE.Group {
-  const group = new THREE.Group();
-  const tiles: number[] = [];
-  for (let i = 0; i < map.size * map.size; i++) if (map.terrain[i] === Terrain.Ford) tiles.push(i);
-  if (!tiles.length) return group;
-  const stone = new THREE.CylinderGeometry(0.16, 0.2, 0.08, 7);
-  const stones = new THREE.InstancedMesh(stone, new THREE.MeshLambertMaterial({ color: '#cfc4ad', flatShading: true }), tiles.length * 3);
-  const bar = new THREE.CircleGeometry(0.62, 10).rotateX(-Math.PI / 2);
-  const bars = new THREE.InstancedMesh(bar, new THREE.MeshLambertMaterial({ color: '#b9ab86', transparent: true, opacity: 0.55, depthWrite: false }), tiles.length);
-  const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v = new THREE.Vector3(), sc = new THREE.Vector3();
-  let k = 0;
-  tiles.forEach((i, j) => {
-    const x = i % map.size, y = (i / map.size) | 0;
-    m.compose(v.set(x + 0.5, WATER_Y + 0.012, y + 0.5), q.identity(), sc.set(1, 1, 1));
-    bars.setMatrixAt(j, m);
-    for (let r = 0; r < 3; r++) {
-      if (hash2(x * 3 + r, y, 61) < 0.35) continue;
-      const px = x + 0.2 + hash2(x, y * 3 + r, 62) * 0.6, pz = y + 0.2 + hash2(x + r, y, 63) * 0.6;
-      const s = 0.7 + hash2(x, y, 64 + r) * 0.6;
-      q.setFromEuler(e.set(0, hash2(r, x, y) * 3, 0));
-      m.compose(v.set(px, WATER_Y + 0.02, pz), q, sc.set(s, 1, s));
-      stones.setMatrixAt(k++, m);
-    }
-  });
-  stones.count = k;
-  stones.receiveShadow = true;
-  group.add(bars, stones);
-  return group;
-}
-
 /** Tree instances by tile, with their canopy radius, so buildings can clear trees that overhang them. */
-const treesByTile = new Map<number, [THREE.InstancedMesh, number, number, number, number][]>();
-let treeMapSize = 0;
-function registerTree(mesh: THREE.InstancedMesh, i: number, x: number, z: number, r: number) {
-  const k = Math.floor(z) * treeMapSize + Math.floor(x);
-  (treesByTile.get(k) ?? treesByTile.set(k, []).get(k)!).push([mesh, i, x, z, r]);
-}
+class Clearing {
+  private byTile = new Map<number, [THREE.InstancedMesh, number, number, number, number][]>();
+  private zero = new THREE.Matrix4().makeScale(0, 0, 0);
 
-/** Hide trees whose canopy reaches into a building's footprint (tiles x0..x1, y0..y1). */
-export function clearTrees(x0: number, y0: number, x1: number, y1: number) {
-  const zero = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let ty = y0 - 1; ty <= y1 + 1; ty++) for (let tx = x0 - 1; tx <= x1 + 1; tx++) {
-    for (const [mesh, i, x, z, r] of treesByTile.get(ty * treeMapSize + tx) ?? []) {
-      const dx = Math.max(x0 - x, 0, x - (x1 + 1)), dz = Math.max(y0 - z, 0, z - (y1 + 1));
-      if (dx * dx + dz * dz >= r * r) continue;
-      mesh.setMatrixAt(i, zero);
-      mesh.instanceMatrix.needsUpdate = true;
+  constructor(private size: number) {}
+
+  register = (mesh: THREE.InstancedMesh, i: number, x: number, z: number, r: number) => {
+    const k = Math.floor(z) * this.size + Math.floor(x);
+    let entries = this.byTile.get(k);
+    if (!entries) { entries = []; this.byTile.set(k, entries); }
+    entries.push([mesh, i, x, z, r]);
+  };
+
+  clear(x0: number, y0: number, x1: number, y1: number) {
+    for (let ty = y0 - 2; ty <= y1 + 2; ty++) for (let tx = x0 - 2; tx <= x1 + 2; tx++) {
+      const entries = this.byTile.get(ty * this.size + tx);
+      if (!entries) continue;
+      for (const [mesh, i, x, z, r] of entries) {
+        const dx = Math.max(x0 - x, 0, x - (x1 + 1)), dz = Math.max(y0 - z, 0, z - (y1 + 1));
+        if (dx * dx + dz * dz >= r * r) continue;
+        mesh.setMatrixAt(i, this.zero);
+        mesh.instanceMatrix.needsUpdate = true;
+      }
     }
   }
 }

@@ -9,16 +9,6 @@
  "pirate-kit": [
   "cannon-mobile"
  ],
- "nature-kit": [
-  "tree_default",
-  "tree_oak",
-  "tree_detailed",
-  "tree_fat",
-  "tree_pineTallA",
-  "tree_pineRoundA",
-  "tree_pineDefaultA",
-  "tree_cone"
- ],
  "q/tanks": [
   "tank0",
   "tank2"

@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lycius · Landscapes</title>
+  <link rel="icon" href="/brand/lycius-favicon.svg">
+  <link rel="stylesheet" href="/src/ui/theme.css">
+  <style>
+    canvas { display: block; width: 100vw; height: 100vh; }
+    header { position: absolute; inset: 0 0 auto; padding: 12px 18px; display: flex;
+      align-items: center; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--line-strong); background: var(--panel); }
+    h1 { margin: 0 auto 0 0; font: 600 22px var(--font-display); color: var(--bronze); }
+    label, button, select, a { font: 600 17px var(--font-ui); color: var(--text); }
+    label { color: var(--text-2); }
+    button, select { background: var(--panel); border: 1px solid var(--line-strong); padding: 5px 9px; cursor: pointer; }
+    button:hover, a:hover { color: var(--bronze); }
+    a { text-underline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <canvas></canvas>
+  <header>
+    <img width="32" src="/brand/lycius-mark.svg" alt="Lycius">
+    <h1>Landscapes</h1>
+    <label>Map <select></select></label>
+    <button>Reset view</button>
+    <a>Play this map</a>
+  </header>
+  <script type="module">
+    import '@fontsource/barlow-condensed/600.css';
+    import '@fontsource/cinzel/600.css';
+    import { GameScene } from './src/render/scene';
+    import { generateMap } from './src/sim/mapgen';
+    import { mapStyle } from './src/data/maps';
+    import { loadAssets } from './src/render/assets';
+
+    // Reproducible viewpoints on real maps. Keep the game camera controls for inspecting the edges.
+    const views = [
+      ['pontic-forests', 5, 86, 58],
+      ['taurus-range', 5, 66, 74],
+      ['cappadocia', 5, 65, 88],
+      ['lycian-coast', 7, 48, 115],
+      ['anatolian-plateau', 6, 32, 99],
+    ];
+    const select = document.querySelector('select');
+    for (const [type] of views) select.add(new Option(mapStyle(type).name, type));
+    const [type, seed, x, z] = views.find(v => v[0] === location.hash.slice(1)) ?? views[0];
+    select.value = type;
+    select.onchange = () => { location.hash = select.value; };
+    window.addEventListener('hashchange', () => location.reload());
+    document.querySelector('a').href = '/?map=' + type + '&seed=' + seed + '&size=small&players=2&reveal=1&ai=0';
+    await loadAssets();
+    const game = new GameScene(document.querySelector('canvas'), generateMap({ type, seed, size: 'small', players: 2 }));
+    game.fog.enabled = game.camera.edgeScroll = false;
+    function reset() {
+      game.camera.dist = 16;
+      game.camera.target.set(x + .5, game.groundY(x, z) + .55, z + .5);
+    }
+    reset();
+    document.querySelector('button').onclick = reset;
+    let prev = performance.now();
+    function draw(now) {
+      game.render(Math.min(.06, (now - prev) / 1000), now, 100);
+      prev = now;
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>

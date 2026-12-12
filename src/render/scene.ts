@@ -13,7 +13,7 @@ import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
 import { RoadLayer } from './roads';
-import { buildTerrain, clearTrees, flattenUnder, hideRuins, sampleHeight } from './terrain';
+import { buildTerrain, flattenUnder, hideRuins, sampleHeight } from './terrain';
 import { Water } from './surfaces';
 import { footprintRect } from '../sim/placement';
 
@@ -34,6 +34,7 @@ export class GameScene {
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
   private water: Water;
+  private trees: ReturnType<typeof buildTerrain>['trees'];
   private clockStart = performance.now();
 
   /** `shared`: draw with an existing renderer (the menu film keeps one for several places). */
@@ -52,8 +53,9 @@ export class GameScene {
     this.scene.add(this.hemi, this.sun, this.sun.target);
     this.scene.fog = this.daylight.haze;
 
-    const { group: terrain, ground, water } = buildTerrain(map);
+    const { group: terrain, ground, water, trees, clearing } = buildTerrain(map);
     this.water = water;
+    this.trees = trees;
     this.scene.add(terrain);
 
     this.fog = new FogLayer(map.size, this.daylight.clouds);
@@ -63,7 +65,7 @@ export class GameScene {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
       if (kind === EntityKind.OilPlatform) return; // stands in the sea: leave the sea floor alone
       flattenUnder(ground, map, x0, y0, x1, y1);
-      clearTrees(x0, y0, x1, y1);
+      clearing.clear(x0, y0, x1, y1);
     };
     this.scene.add(this.entities.group);
     this.fog.applyAll(this.entities.group);
@@ -179,6 +181,7 @@ export class GameScene {
     this.camera.update(dt, this.groundY);
     const seconds = (now - this.clockStart) / 1000;
     this.daylight.update(this.camera.cam, this.camera.target, seconds);
+    this.trees.update(this.camera.cam, seconds);
     this.water.update(seconds);
     this.fog.update(dt);
     this.entities.update(now, tickMs, this.camera.cam);
@@ -221,7 +224,9 @@ export class GameScene {
       this.hemi.intensity = light.ambient;
     } else this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
     this.sun.target.position.copy(focus);
-    this.water.update((now - this.clockStart) / 1000);
+    const seconds = (now - this.clockStart) / 1000;
+    this.trees.update(cam, seconds);
+    this.water.update(seconds);
     this.fog.update(dt);
     this.entities.update(now, tickMs, cam);
     this.animals.update(dt, now, tickMs);

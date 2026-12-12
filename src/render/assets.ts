@@ -2,7 +2,6 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // Models ship meshopt-compressed (scripts/compress-models.mjs).
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import MANIFEST from './models.json';
 
 /**
@@ -30,17 +29,6 @@ function isAccent(pack: string, name: string, c: THREE.Color): boolean {
   if (pack === 'castle-kit') return hue > 205 && hue < 255 && hsl.s > 0.25; // the kit's blue roofs and banners
   if (pack === 'pirate-kit') return name.startsWith('ship') && hsl.l > 0.5 && hsl.s < 0.3; // sails in team colour, as in RoN
   return false;
-}
-
-/** Match the tree colours to the terrain. */
-function recolor(pack: string, c: THREE.Color): THREE.Color {
-  if (pack !== 'nature-kit') return c;
-  const hsl = { h: 0, s: 0, l: 0 };
-  c.getHSL(hsl);
-  const hue = hsl.h * 360;
-  if (hue > 80 && hue < 200) return new THREE.Color().setHSL((92 + (hue - 140) * 0.25) / 360, Math.max(0.45, Math.min(0.62, hsl.s)), hsl.l * 0.5);
-  if (hue < 40 && hsl.s > 0.3) return new THREE.Color().setHSL(hsl.h, hsl.s * 0.6, hsl.l * 0.45);
-  return c;
 }
 
 /** Quaternius tanks come in bright toy colours: repaint them as army vehicles. */
@@ -118,11 +106,11 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
       }
       for (let t = g.start; t < g.start + g.count; t += 3) {
         // One colour per triangle (the palette textures are flat swatches).
-        let col = recolor(pack, base.clone());
+        let col = base.clone();
         if (sample && uv) {
           const u = (uv.getX(t) + uv.getX(t + 1) + uv.getX(t + 2)) / 3;
           const v = (uv.getY(t) + uv.getY(t + 1) + uv.getY(t + 2)) / 3;
-          col = recolor(pack, sample(u, v).multiply(base));
+          col = sample(u, v).multiply(base);
         }
         if (pack === 'pp' && name === 'fieldgun') col = fieldGunPaint(col);
         if (pack === 'pp' && name === 'bomber') { const hsl = { h: 0, s: 0, l: 0 }; col.getHSL(hsl); if (hsl.s < 0.15 && hsl.l > 0.5) col = new THREE.Color('#5d6648'); }
@@ -159,82 +147,6 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
   return { neutral: make(neutral.p, neutral.n, neutral.c), team: make(team.p, team.n), box };
 }
 
-/** Textured models (Quaternius): geometry per material, in model space. */
-export interface TexturedPart { geometry: THREE.BufferGeometry; material: THREE.Material }
-const textured = new Map<string, TexturedPart[]>();
-export const texturedOf = (key: string) => textured.get(key);
-
-/** Models kept with their textures (foliage needs alpha-tested leaf cards). */
-export const TEXTURED: Record<string, string[]> = {
-  'q/nature': ['CommonTree_1', 'CommonTree_2', 'CommonTree_3', 'CommonTree_5', 'Pine_1', 'Pine_2', 'Pine_4', 'Pine_5'],
-};
-
-/**
- * Leaf cards lit by their own normals look black from behind; point every
- * normal outward from the canopy centre (biased up) so foliage shades like a volume.
- */
-function foliageNormals(g: THREE.BufferGeometry) {
-  g.computeBoundingBox();
-  const c = g.boundingBox!.getCenter(new THREE.Vector3());
-  const pos = g.attributes.position;
-  const nor = new Float32Array(pos.count * 3);
-  const v = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    v.set(pos.getX(i) - c.x, (pos.getY(i) - c.y) * 0.6 + 0.35 * (g.boundingBox!.max.y - c.y), pos.getZ(i) - c.z).normalize();
-    nor[i * 3] = v.x; nor[i * 3 + 1] = v.y; nor[i * 3 + 2] = v.z;
-  }
-  g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
-}
-
-function keepTextured(root: THREE.Object3D): TexturedPart[] {
-  root.updateMatrixWorld(true);
-  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  root.traverse((o) => {
-    const mesh = o as THREE.Mesh;
-    if (!mesh.isMesh) return;
-    const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-    const base = mesh.geometry.clone().applyMatrix4(mesh.matrixWorld);
-    const groups = base.groups.length ? base.groups : [{ start: 0, count: base.index ? base.index.count : base.attributes.position.count, materialIndex: 0 }];
-    for (const g of groups) {
-      const mat = mats[g.materialIndex ?? 0];
-      let geo = base;
-      if (groups.length > 1) {
-        geo = base.clone();
-        geo.setDrawRange(0, Infinity);
-        if (geo.index) geo.setIndex(Array.from(geo.index.array as ArrayLike<number>).slice(g.start, g.start + g.count));
-      }
-      for (const k of Object.keys(geo.attributes)) if (k !== 'position' && k !== 'normal' && k !== 'uv') geo.deleteAttribute(k);
-      const l = byMat.get(mat) ?? [];
-      l.push(geo);
-      byMat.set(mat, l);
-    }
-  });
-  const parts: TexturedPart[] = [];
-  for (const [mat, geos] of byMat) {
-    const std = mat as THREE.MeshStandardMaterial;
-    const cutout = std.alphaTest > 0 || std.transparent;
-    if (std.map) std.map.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.MeshLambertMaterial({
-      map: std.map ?? null, color: std.color ?? new THREE.Color(1, 1, 1),
-      alphaTest: cutout ? 0.5 : 0, side: cutout ? THREE.DoubleSide : THREE.FrontSide,
-    });
-    if (cutout && /leaf|leaves/i.test(std.name)) {
-      material.color.multiplyScalar(1.15);
-      // Leaf cards are double-sided: three.js flips the normal on back faces,
-      // which turns our outward canopy normals inward and the leaves black.
-      material.onBeforeCompile = (shader) => {
-        shader.fragmentShader = shader.fragmentShader.replace('#include <normal_fragment_begin>',
-          THREE.ShaderChunk.normal_fragment_begin.replace('normal *= faceDirection;', ''));
-      };
-      material.customProgramCacheKey = () => 'foliage';
-    }
-    const geometry = geos.length === 1 ? geos[0] : mergeGeometries(geos.map((g) => (g.index ? g.toNonIndexed() : g)))!;
-    if (cutout) foliageNormals(geometry);
-    parts.push({ geometry, material });
-  }
-  return parts;
-}
-
 /** Skinned, animated models kept whole (characters and their animation library). */
 export const SKINNED: Record<string, string[]> = { 'q/animals': ['Horse'], 'q/chars': ['peasant', 'peasantF', 'ranger', 'anims', 'baseM', 'baseF', 'hairM', 'hairF'] };
 const skinned = new Map<string, { scene: THREE.Object3D; clips: THREE.AnimationClip[] }>();
@@ -247,26 +159,15 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   const jobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(MANIFEST)) for (const n of names) jobs.push([pack, n]);
   let done = 0;
-  const tjobs: [string, string][] = [];
-  for (const [pack, names] of Object.entries(TEXTURED)) for (const n of names) tjobs.push([pack, n]);
   const sjobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(SKINNED)) for (const n of names) sjobs.push([pack, n]);
-  const all = jobs.length + tjobs.length + sjobs.length;
-  // Fetch everything at once: three batches one after another left the network idle between them.
+  const all = jobs.length + sjobs.length;
+  // Fetch everything at once: sequential batches left the network idle between them.
   await Promise.all([
     ...sjobs.map(async ([pack, name]) => {
       try {
         const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
         skinned.set(`${pack}/${name}`, { scene: gltf.scene, clips: gltf.animations });
-      } catch (err) {
-        console.warn(`model ${pack}/${name} failed to load`, err);
-      }
-      onProgress?.(++done, all);
-    }),
-    ...tjobs.map(async ([pack, name]) => {
-      try {
-        const gltf = await loader.loadAsync(`/models/${pack}/${name}.glb`);
-        textured.set(`${pack}/${name}`, keepTextured(gltf.scene));
       } catch (err) {
         console.warn(`model ${pack}/${name} failed to load`, err);
       }
@@ -345,6 +246,3 @@ export function fit(neutral: THREE.BufferGeometry[], team: THREE.BufferGeometry[
 }
 
 export const boxOf = (key: string) => library.get(key)?.box;
-
-/** The baked neutral geometry of a model (shared; do not dispose). */
-export const geometryOf = (key: string) => library.get(key)?.neutral ?? null;
