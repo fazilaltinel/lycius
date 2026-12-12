@@ -6,6 +6,10 @@ import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { PLAYER_COLORS, colorOf } from '../data/players';
 import { MapData } from '../sim/mapgen';
 import { FP } from '../sim/fixed';
+import { Task } from '../sim/world';
+import { forestHeading } from './woodland';
+import { Activity, jobTool } from './activity';
+import type { Street } from './roads';
 import { SNAP_STRIDE } from '../protocol';
 import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
@@ -64,6 +68,10 @@ export interface RenderEnt {
   build: number;
   task: number;
   working: boolean;
+  /** Local training queue progress. A rally point alone is not production. */
+  production?: number;
+  /** Visual step onto the first crop row, clear of the barn and mill. */
+  furrow?: number;
   attacking: boolean;
   /** Plane parked at an airbase. */
   landed: boolean;
@@ -406,6 +414,10 @@ export class EntityRenderer {
   private bounds = new THREE.Sphere();
   /** Animated people (baked poses); kinds without a look keep their hand-built model. */
   private chars: CharacterBank;
+  private activity?: Activity;
+  /** Roads only need to consider the building list when a new snapshot arrives. */
+  readonly buildings: RenderEnt[] = [];
+  revision = 0;
   /** Each player's current age (drives building architecture). */
   playerAges: number[] = [];
   private rings = new HealthRings(CAP);
@@ -427,7 +439,8 @@ export class EntityRenderer {
   /** The local player; other players' units are hidden outside your vision. */
   localPlayer = 0;
 
-  constructor(private map: MapData, private fog: FogLayer) {
+  constructor(private map: MapData, private fog: FogLayer, private streets?: Street[]) {
+    if (streets) this.activity = new Activity(this.group, map, fog);
     this.architecture = new Architecture(this.group, fog, map.climate === 'snow');
     this.craft = new CraftBank(this.group, fog, kind => ENTITY_DEFS[kind].air ? aircraftGeometry(kind) : shipGeometry(kind));
     this.trails = new TravelTrails(this.group, map.climate);
@@ -629,6 +642,8 @@ export class EntityRenderer {
 
   applySnapshot(buf: Int32Array, count: number, now: number) {
     const seen = new Set<number>();
+    this.revision++;
+    this.buildings.length = 0;
     this.removed.clear();
     this.airfields.length = this.parked.length = 0;
     for (let n = 0; n < count; n++) {
@@ -652,7 +667,7 @@ export class EntityRenderer {
         };
         this.ents.set(id, e);
       } else {
-        e.px = e.rx; e.pz = e.rz;
+        e.px = e.rx; e.pz = e.rz - (e.furrow ?? 0);
         e.x = x; e.z = z;
         if (buf[o + 5] < e.hp) e.hitAt = now;
         e.hp = buf[o + 5];
@@ -663,6 +678,10 @@ export class EntityRenderer {
       e.fx = buf[o + 3];
       e.fy = buf[o + 4];
       e.build = buf[o + 6];
+      if (ENTITY_DEFS[e.kind].building) {
+        this.buildings.push(e);
+        e.production = undefined;
+      }
       e.task = buf[o + 7] & 3;
       e.working = (buf[o + 7] & 4) !== 0;
       e.attacking = (buf[o + 7] & 8) !== 0;
@@ -773,6 +792,7 @@ export class EntityRenderer {
     this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const m of Object.values(this.models)) m.begin();
     this.architecture.begin(now);
+    this.activity?.begin(now);
     this.trails.begin(now);
     this.craft.begin();
     this.chars.begin();
@@ -797,7 +817,16 @@ export class EntityRenderer {
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
-      if (!e.seen) { e.trail = 0; this.selected.delete(e.id); continue; }
+      if (!e.seen) { e.furrow = 0; e.trail = 0; this.selected.delete(e.id); continue; }
+      const job = e.kind === EntityKind.Citizen && e.working && !e.attacking &&
+        (e.task === Task.Build || e.task === Task.Gather) ? this.ents.get(e.aux) : undefined;
+      const farming = job?.kind === EntityKind.Farm && e.task === Task.Gather;
+      if (farming || e.furrow) {
+        const row = farming ? THREE.MathUtils.clamp(job.z - e.z - .03, 0, .84) : 0;
+        const offset = THREE.MathUtils.lerp(e.furrow ?? row, row, turning);
+        e.furrow = offset < .001 ? 0 : offset;
+        e.rz += e.furrow;
+      }
       const def = ENTITY_DEFS[e.kind];
       let y = def.naval && !def.building ? WATER_Y : sampleHeight(this.map, e.rx, e.rz);
       // Cull before filling the instance buffers, after interpolation and visibility for the minimap.
@@ -818,6 +847,10 @@ export class EntityRenderer {
         const tint = e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold;
         const variant = this.plot(e);
         const damage = e.maxHp > 0 && e.hp < e.maxHp * 0.43;
+        if (this.activity && e.build >= 1000 && !damage && camera.position.distanceToSquared(v) < 48 * 48 &&
+            this.fog.visibleAt(e.rx, e.rz) && (e.aux > 0 || e.production !== undefined)) {
+          this.activity.production(e.kind, e.rx, y, e.rz, variant, e.aux, e.production ?? -1);
+        }
         if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, variant, distant, e.build, damage)) {
           this.models[e.kind]?.push(mat, tint);
         }
@@ -868,7 +901,12 @@ export class EntityRenderer {
         mat.compose(v.set(e.rx + (off?.[0] ?? 0), y, e.rz + (off?.[1] ?? 0)), q, one);
         this.craft.push(e.kind, mat, this.colors[e.owner] ?? this.colors[0], time, underway ? 1 : 0);
       } else {
-        if (e.attacking) {
+        if (job && ENTITY_DEFS[job.kind].building) {
+          e.heading = Math.atan2(e.rx - job.x, e.rz - job.z);
+          if (e.task === Task.Gather && job.kind === EntityKind.WoodCamp) {
+            e.heading = forestHeading(this.map, e.rx, e.rz, e.heading);
+          } else if (e.furrow) e.heading = Math.PI;
+        } else if (e.attacking) {
           const target = this.ents.get(e.aux);
           if (target) e.heading = Math.atan2(e.rx - target.rx, e.rz - target.rz);
         }
@@ -900,7 +938,11 @@ export class EntityRenderer {
         } else if (this.chars.has(e.kind)) {
           const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
           mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
-          this.chars.push(e.kind, e.id, pose, now, mat, color, camera.position.distanceToSquared(v) > 31 * 31);
+          const far = camera.position.distanceToSquared(v) > 31 * 31;
+          const tool = this.activity && job && pose === Pose.Work && !far && this.fog.visibleAt(job.x, job.z)
+            ? jobTool(job.kind, e.task === Task.Build) : undefined;
+          const phase = this.chars.push(e.kind, e.id, pose, now, mat, color, far, tool ? this.activity?.hand : undefined);
+          if (tool) this.activity?.work(tool, e.facing, phase, e.id);
         } else {
           // Fallback for a missing character asset.
           const phase = now / 140 + e.id;
@@ -976,6 +1018,7 @@ export class EntityRenderer {
     this.architecture.end();
     this.trails.end();
     this.craft.end();
+    if (this.streets) this.activity?.end(camera, this.view, this.streets, this.chars, this.contacts);
     this.chars.end();
     this.updateBars(camera, now);
     this.updateIdle(now);

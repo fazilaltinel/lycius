@@ -5,7 +5,7 @@ import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
 import { detailTile } from './surfaces';
 import { sampleHeight } from './terrain';
-import { RenderEnt } from './entities';
+import type { RenderEnt } from './entities';
 
 /**
  * Roads, as in RoN: each player's settlements grow a road network. Cities are
@@ -28,10 +28,19 @@ const STYLES: Style[] = [
   { width: 0.7, shoulder: '#6a6c6a', surface: '#4a4d50', edge: '#d6d0c2', dash: '#e4d3b2' },
 ];
 
+const PATH: Style = { width: .3, surface: STYLES[0].surface };
+
 // End the half-tile road segments just under the square plinth, including on diagonals.
 const CITY_CLEAR = ENTITY_DEFS[EntityKind.City].footprint / 2 - 0.3;
 
+/** An unobstructed stretch of street for foot traffic and verge planting. */
+export interface Street {
+  x: number; z: number; dx: number; dz: number; length: number; width: number;
+}
+
+/** Rebuild the network and its walkable stretches together when a plot changes. */
 export class RoadLayer {
+  readonly streets: Street[] = [];
   readonly group = new THREE.Group();
   private key = '';
   private materials = new Map<string, THREE.Material>();
@@ -55,12 +64,17 @@ export class RoadLayer {
         m.onBeforeCompile = (shader) => {
           shader.uniforms.detail = { value: detailTile() };
           shader.uniforms.wear = { value: rough ? 1 : 0.42 };
-          shader.vertexShader = 'varying vec2 vRoad;\n' + shader.vertexShader.replace('#include <begin_vertex>',
-            '#include <begin_vertex>\nvRoad = position.xz;');
-          shader.fragmentShader = 'varying vec2 vRoad; uniform sampler2D detail; uniform float wear;\n'
+          shader.vertexShader = 'varying vec3 vRoad;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+            '#include <begin_vertex>\nvRoad = vec3(position.xz, uv.x);');
+          shader.fragmentShader = 'varying vec3 vRoad; uniform sampler2D detail; uniform float wear;\n'
             + shader.fragmentShader.replace('#include <color_fragment>', `
               #include <color_fragment>
-              vec3 stone = texture2D(detail, vRoad / 4.0).rgb;
+              vec3 stone = texture2D(detail, vRoad.xy / 4.0).rgb;
+              // Paired cart ruts and a broken, dustier shoulder on unpaved tracks.
+              float across = abs(vRoad.z + (stone.g - .5) * .21);
+              float rut = 1. - smoothstep(.03, .21, abs(across - .56));
+              float dirt = step(.9, wear) * (1. - smoothstep(.07, .27, fwidth(across)));
+              diffuseColor.rgb *= 1. + dirt * (.16 * smoothstep(.72, 1., across) - .19 * rut);
               diffuseColor.rgb *= 1.0 + wear * (dot(stone - 0.5, vec3(0.56, -0.18, 0.66))); `);
         };
       }
@@ -80,11 +94,12 @@ export class RoadLayer {
       if (e.build < 1000 || e.owner < 0) continue;
       const o = byOwner.get(e.owner) ?? byOwner.set(e.owner, { cities: [], others: [] }).get(e.owner)!;
       if (e.kind === EntityKind.City) o.cities.push(e);
-      else if (e.kind !== EntityKind.Farm && e.kind !== EntityKind.OilPlatform && !d.naval) o.others.push(e);
+      else if (e.kind !== EntityKind.OilPlatform && !d.naval) o.others.push(e);
     }
-    const key = blocks.map((b) => `${b.id}:${b.build >= 1000 ? 1 : 0}`).sort().join('.') + '|' + [...byOwner.keys()].map((o) => eraOf(ages[o] ?? 0)).join(',');
+    const key = blocks.map((b) => `${b.id}:${b.gen}:${b.owner}:${b.fx}:${b.fy}:${b.kind}:${b.build >= 1000 ? 1 : 0}`).sort().join('.') + '|' + [...byOwner.keys()].map((o) => eraOf(ages[o] ?? 0)).join(',');
     if (key === this.key) return;
     this.key = key;
+    this.streets.length = 0;
     const cost = this.costField(blocks);
     const S = this.map.size;
     for (const c of [...this.group.children]) { this.group.remove(c); (c as THREE.Mesh).geometry.dispose(); }
@@ -97,9 +112,21 @@ export class RoadLayer {
       const onNet = new Uint8Array(S * S);
       const netPts: [number, number][] = [];
       const lines: [number, number][][] = [];
-      const add = (tiles: number[]) => {
+      const paths: [number, number][][] = [];
+      const add = (tiles: number[], plot?: RenderEnt) => {
         for (const i of tiles) if (!onNet[i]) { onNet[i] = 1; netPts.push([(i % S) + 0.5, ((i / S) | 0) + 0.5]); }
-        lines.push(straighten(tiles.map((i) => [(i % S) + 0.5, ((i / S) | 0) + 0.5] as [number, number]), 0.75, (ax, az, bx, bz) => this.clearLine(cost, ax, az, bx, bz)));
+        const line = straighten(tiles.map(i => [(i % S) + .5, Math.floor(i / S) + .5] as [number, number]),
+          .75, (ax, az, bx, bz) => this.clearLine(cost, ax, az, bx, bz));
+        const farm = plot?.kind === EntityKind.Farm;
+        if (plot) {
+          // Bring the rounded cap to the plot boundary, including on corner approaches.
+          const [x, z] = line[0];
+          const dx = plot.x - x, dz = plot.z - z;
+          const span = Math.max(Math.abs(dx), Math.abs(dz));
+          const radius = ENTITY_DEFS[plot.kind].footprint / 2 + (farm ? PATH : style).width * .42;
+          if (span > radius) line.unshift([plot.x - dx * radius / span, plot.z - dz * radius / span]);
+        }
+        (farm ? paths : lines).push(line);
       };
       for (const c of cities) {
         const ci = Math.floor(c.z) * S + Math.floor(c.x);
@@ -125,7 +152,7 @@ export class RoadLayer {
       const near = others
         .map((b) => ({ b, d: Math.min(...cities.map((c) => Math.hypot(c.x - b.x, c.z - b.z))) }))
         .filter((o) => o.d < 22)
-        .sort((p, q) => p.d - q.d || p.b.id - q.b.id);
+        .sort((p, q) => +(p.b.kind === EntityKind.Farm) - +(q.b.kind === EntityKind.Farm) || p.d - q.d || p.b.id - q.b.id);
       for (const { b } of near) {
         let px = 0, pz = 0, bd = Infinity;
         for (const [x, z] of netPts) { const d = (x - b.x) ** 2 + (z - b.z) ** 2; if (d < bd) { bd = d; px = x; pz = z; } }
@@ -135,12 +162,13 @@ export class RoadLayer {
         const sx = Math.min(Math.max(px, x0 - 0.9), x1 + 1.9), sz = Math.min(Math.max(pz, y0 - 0.9), y1 + 1.9);
         if (Math.hypot(sx - px, sz - pz) < 1) continue;
         const t = this.route(cost, onNet, sx, sz, px, pz);
-        if (t.length > 1) add(t);
+        if (t.length > 1) add(t, b);
       }
-      // Rocks and other ground clutter under a road are cleared.
+      if (paths.length) owners.push({ style: PATH, lines: paths });
       owners.push({ style, lines });
     }
     for (const { style, lines } of owners) {
+      for (const line of lines) this.walkable(line, cost, allCities, style.width);
       const layers: [number, string | undefined, boolean][] = [
         [style.width + 0.22, style.shoulder, false],
         [style.width + 0.08, style.edge, false],
@@ -149,7 +177,7 @@ export class RoadLayer {
       ];
       layers.forEach(([w, color, dashed], layer) => {
         if (!color) return;
-        const geo = this.strips(lines, w, 0.03 + layer * 0.006, allCities, dashed);
+        const geo = this.strips(lines, w, style === PATH ? .025 : .03 + layer * .006, allCities, dashed);
         if (!geo) return;
         const mesh = new THREE.Mesh(geo, this.mat(color, layer));
         mesh.receiveShadow = true;
@@ -158,10 +186,31 @@ export class RoadLayer {
     }
   }
 
+  private walkable(line: [number, number][], cost: Float32Array, cities: RenderEnt[], width: number) {
+    const S = this.map.size;
+    for (let i = 1; i < line.length; i++) {
+      const [x, z] = line[i - 1], [bx, bz] = line[i];
+      const length = Math.hypot(bx - x, bz - z);
+      if (length < 1.5) continue;
+      const dx = (bx - x) / length, dz = (bz - z) / length;
+      let start = 0;
+      for (let d = 0; d <= length + .25; d += .25) {
+        const a = x + dx * d, b = z + dz * d;
+        const tile = Math.floor(b) * S + Math.floor(a);
+        if (d <= length && isFinite(cost[tile]) && !this.map.forest[tile] &&
+            !cities.some(c => Math.max(Math.abs(a - c.x), Math.abs(b - c.z)) < 2.15)) continue;
+        if (d - start >= 1.75) {
+          this.streets.push({ x: x + dx * start, z: z + dz * start, dx, dz, length: d - start - .25, width });
+        }
+        start = d + .25;
+      }
+    }
+  }
+
   /** Flat strips of width w along every line, with discs at joints and ends (round joins); clipped at cities and water. */
   private strips(lines: [number, number][][], w: number, lift: number, cities: RenderEnt[], dashed: boolean): THREE.BufferGeometry | null {
     const S = this.map.size;
-    const pos: number[] = [];
+    const pos: number[] = [], uv: number[] = [];
     const h = (x: number, z: number) => sampleHeight(this.map, x, z) + lift;
     const out = (x: number, z: number) => {
       if (cities.some((c) => Math.max(Math.abs(x - c.x), Math.abs(z - c.z)) < CITY_CLEAR)) return true;
@@ -173,6 +222,7 @@ export class RoadLayer {
     const half = w / 2;
     const quad = (ax: number, az: number, bx: number, bz: number, nx: number, nz: number) => {
       const p = [[ax + nx, az + nz], [bx + nx, bz + nz], [bx - nx, bz - nz], [ax + nx, az + nz], [bx - nx, bz - nz], [ax - nx, az - nz]];
+      uv.push(1, 0, 1, 0, -1, 0, 1, 0, -1, 0, -1, 0);
       for (const [x, z] of p) pos.push(x, h(x, z), z);
     };
     const disc = (x: number, z: number) => {
@@ -181,6 +231,7 @@ export class RoadLayer {
       for (let k = 0; k < N; k++) {
         const a0 = (k / N) * Math.PI * 2, a1 = ((k + 1) / N) * Math.PI * 2;
         const x0 = x + Math.cos(a0) * half, z0 = z + Math.sin(a0) * half, x1 = x + Math.cos(a1) * half, z1 = z + Math.sin(a1) * half;
+        uv.push(0, 0, 1, 0, 1, 0);
         pos.push(x, h(x, z), z, x1, h(x1, z1), z1, x0, h(x0, z0), z0);
       }
     };
@@ -208,6 +259,7 @@ export class RoadLayer {
     if (!pos.length) return null;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     const nor = new Float32Array(pos.length);
     for (let i = 1; i < nor.length; i += 3) nor[i] = 1;
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));

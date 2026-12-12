@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lycius · Settlement</title>
+  <link rel="icon" href="/brand/lycius-favicon.svg">
+  <link rel="stylesheet" href="/src/ui/theme.css">
+  <style>
+    canvas { display: block; width: 100vw; height: 100vh; }
+    header { position: absolute; inset: 0 0 auto; padding: 12px 18px; display: flex;
+      align-items: center; flex-wrap: wrap; gap: 12px; border-bottom: 1px solid var(--line-strong); background: var(--panel); }
+    h1 { margin: 0 auto 0 0; font: 600 22px var(--font-display); color: var(--bronze); }
+    label, button, select, a { font: 600 17px var(--font-ui); color: var(--text); }
+    label { color: var(--text-2); }
+    button, select { background: var(--panel); border: 1px solid var(--line-strong); padding: 5px 9px; cursor: pointer; }
+    button:hover, a:hover { color: var(--bronze); }
+    a { text-underline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <canvas></canvas>
+  <header>
+    <img width="32" src="/brand/lycius-mark.svg" alt="Lycius">
+    <h1>Settlement</h1>
+    <label>View <select><option>Town</option><option>Fields</option><option>Mine and workshop</option><option>Coast</option></select></label>
+    <label><input type="checkbox" checked> Work</label>
+    <button>Reset view</button>
+    <a href="/?age=5&ai=0&town=1&seed=42&reveal=1">Play a match</a>
+  </header>
+  <script type="module">
+    import '@fontsource/barlow-condensed/600.css';
+    import '@fontsource/cinzel/600.css';
+    import { GameScene } from './src/render/scene';
+    import { loadAssets } from './src/render/assets';
+    import { EntityKind as K, ENTITY_DEFS } from './src/data/entities';
+    import { Terrain } from './src/data/terrain';
+    import { AnimalKind } from './src/data/animals';
+    import { SNAP_STRIDE } from './src/protocol';
+
+    // A coastal town with reproducible worker positions, independent of game balance and AI choices.
+    const size = 48, n = size * size;
+    const height = new Uint8Array(n), terrain = new Uint8Array(n), forest = new Uint8Array(n);
+    for (let i = 0; i < n; i++) {
+      const x = i % size, z = Math.floor(i / size);
+      const shore = 32 + 1.6 * Math.sin(z*.47) - x;
+      height[i] = Math.min(73, Math.max(40, 64 + shore * 4));
+      terrain[i] = shore < -2 ? Terrain.DeepWater : shore < 0 ? Terrain.Shallows : shore < 1.7 ? Terrain.Beach : Terrain.Grass;
+      if (shore > 3 && (z < 15 + Math.sin(x) || z > 29 + Math.cos(x) || x < 13)) forest[i] = 1;
+    }
+    await loadAssets();
+    const game = new GameScene(document.querySelector('canvas'), { size, seed: 6, climate: 'temperate', height, terrain, forest, deposits: [], starts: [] });
+    game.fog.enabled = game.camera.edgeScroll = false;
+    const actors = [
+      [K.City, 21, 19], [K.Farm, 15.5, 22.5, 2], [K.Mine, 27, 24, 1], [K.WoodCamp, 15, 18, 1],
+      [K.Factory, 27.5, 18.5], [K.Market, 20.5, 25.5], [K.Library, 25.5, 28.5],
+      [K.Citizen, 14.8, 21.8, 1], [K.Citizen, 16.2, 23.2, 1], [K.Citizen, 27.36, 25.27, 2],
+      [K.Citizen, 13.5, 19.5, 3], [K.Citizen, 23.7, 28.53, 6],
+    ];
+    const view = document.querySelector('select'), work = document.querySelector('input');
+    const views = [[21, 22, 22], [15.5, 21.8, 11], [27, 22, 13], [31, 23, 20]];
+    function reset() {
+      const [x, z, dist] = views[view.selectedIndex];
+      game.camera.dist = Math.max(dist, dist*1.48/Math.max(1, innerWidth/innerHeight));
+      game.camera.target.set(x, 4, z);
+    }
+    document.querySelector('button').onclick = view.onchange = reset;
+    reset();
+    const deer = new Int32Array([1, AnimalKind.Deer, 18*256, 17*256, 1000, 0, 2, AnimalKind.Stag, 17*256, 16*256, 1000, 0]);
+    game.animals.apply(deer, performance.now());
+    const buf = new Int32Array(actors.length * SNAP_STRIDE);
+    function snapshot() {
+      game.entities.playerAges = [view.selectedIndex === 1 ? 2 : 5];
+      actors.forEach(([kind, x, z, aux], id) => {
+        const hp = ENTITY_DEFS[kind].hp;
+        const flags = kind === K.Citizen && work.checked ? aux === 6 ? 5 : 6 : 0;
+        buf.set([id, kind, 0, x*256, z*256, hp, id === 6 ? 590 : 1000, flags, work.checked ? aux ?? 0 : 0, hp, 0, 1], id*SNAP_STRIDE);
+      });
+      game.entities.applySnapshot(buf, actors.length, performance.now());
+    }
+    view.addEventListener('change', snapshot);
+    work.onchange = snapshot;
+    snapshot();
+    let prev = performance.now();
+    function draw(now) {
+      if (work.checked) game.entities.ents.get(4).production = (now/6)%1000;
+      game.render(Math.min(.06,(now-prev)/1000), now, 100);
+      prev = now;
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+  </script>
+</body>
+</html>

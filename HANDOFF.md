@@ -157,6 +157,13 @@ models-src/   raw model sources (gitignored, not shipped)
 - The viewer includes alternate plots, capital standards, scaffolding, damage and wonders. In matches, plot variants are stable for each building. Three scaffold stages follow construction progress. A damaged variant appears below 43% health. Distant batches omit fine trim and most shadows. Cloth, mill sails and market figures move in the vertex shader. A single pooled point cloud draws chimney smoke.
 - The renderer skips ground models outside the camera with a margin for shadows and selection rings. Interpolation and visibility still run for every entity so the minimap stays current.
 
+### Settlement activity and wildlife
+
+- Open `/settlement.html` on the development server to inspect a scripted town, fields, industry and coast. Toggle Work to compare active and idle sites. The viewer stays out of production.
+- `roads.ts` rebuilds on plot and road-era changes. Farm tracks join the existing network. Clear stretches guide pedestrians and roadside planting. Small civilian figures use existing character batches. They have no simulation ids, selection, vision or effect on movement.
+- `activity.ts` batches tools, production props, verge planting, birds and windblown debris with shared geometry from `sceneDetails.ts`. The renderer limits foot traffic to 36 people, birds to 10 and loose particles to 320. It checks distance, camera bounds and visibility before drawing ambient activity.
+- A worker’s task determines which tool follows the sampled hand. Farmers step clear of the barn and woodcutters face nearby trunks. Staffed farms, mines and wood camps show work. Only the local player's queues are available for factory shipments. Animals blend grazing, alert pauses and walking in `animals.ts`. All of this is visual. Worker slots, task targets and production rates are unchanged.
+
 ### Land units and motion
 
 - Open `/units.html` on the development server to compare citizens, foot soldiers, cavalry and vehicles. Choose a motion, camera angle and team. This page uses the match renderer with a flat test map and stays out of the production build.
@@ -181,8 +188,8 @@ These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 187–192 draw calls and 0.61–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units, 60 fps, 326–333 calls, 0.96–1.03 million triangles and 2.23–3.28 ms simulation time.
-- **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 989–992 units, 60 fps, 519–527 calls, 1.98–1.99 million triangles and 2.44–2.91 ms simulation time.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.64–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–333 calls, 1.00–1.05 million triangles and 1.98–2.75 ms simulation time.
+- **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 1.99 million triangles and 2.03–3.07 ms simulation time.
 - **Earlier active engagement test** with the same town setup and the camera over the map centre at distance 30 reported 60 fps, 351–356 calls and 205–684 active effect instances across the map. The five samples covered 974–990 units during seconds 16–26.
 - **Earlier island benchmark** at 1600×900 with `map=cyclades&seed=5&army=6&town=1&age=7&ai=0&reveal=1` and the camera focused on the first local ship at distance 12 reported 60 fps, 188 calls and 418,674 triangles. The match had 36 aircraft and 12 ships among 120 units.
 - Measurements use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals. The starting camera, forest and island runs use five seconds of warmup. The active engagement run allows 13.5 seconds for the armies to approach. Counts include off-camera units, and frame rates vary by machine and view.
@@ -200,8 +207,8 @@ These are the targets and the latest measurements:
 Keep this sequence across sessions. The completed local work covers environment foundations, age-specific architecture and its living settlements follow-up, land units and motion, daylight, ships and aircraft, then battlefield effects. These commits are stacked on feature branches. Check the working branch and status before continuing. Each new feature needs maintainer approval, its own branch, local checks and a commit. Only the maintainer approves publication.
 
 - **Terrain and vegetation (complete locally).** See Landscape rendering and the local battle and forest benchmarks above.
-- **Living world (next, awaiting approval).** Show civilians and workers interacting with buildings and resources, active production, wildlife, birds, ambient particles, paths and settlement edges.
-- **Ground units and animation.** Review proportions, clothing, armour, materials, age silhouettes, walking, running, mounted movement, transitions and close-up detail with distance-based rendering.
+- **Living world (complete locally).** See Settlement activity and wildlife above.
+- **Ground units and animation (next, awaiting approval).** Review proportions, clothing, armour, materials, age silhouettes, walking, running, mounted movement, transitions and close-up detail with distance-based rendering.
   - **Dedicated aviation follow-up.** Keep this as a separate pass after ground units, even though the first aircraft models are complete. Refine airframes, wings, engines, cockpit frames, landing gear, panels, weathering, age differences, helicopter bodies and rotors. Animate runway departures and arrivals, taxiing, climb, descent, turns, formations, hover, acceleration and altitude shadows. Add exhaust, subtle heat distortion, contrails, downwash on land and water, damage smoke and crashes. Refine runway markings and lights, hangars and control towers. Get separate approval for any changes to actual flight, fuel, movement or combat rules.
 - **Interface and player experience.** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
 - **Gameplay and responsiveness.** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.

@@ -310,7 +310,7 @@ export class CharacterBank {
   end() { for (const m of this.all) m.end(); }
 
   /** Use one phase for a character's body, clothing and mount. */
-  push(kind: EntityKind, id: number, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false) {
+  push(kind: EntityKind, id: number, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false, hand?: THREE.Vector3) {
     const look = LOOKS[kind]!;
     const key = look.rig === 'citizen' && id % 3 === 1 && this.bodies.has('citizenF') ? 'citizenF' : look.rig;
     const r = rigs.get(key)!;
@@ -323,6 +323,12 @@ export class CharacterBank {
     this.bodies.get(key)!.push(mat, color, pose, f, next, time - f, variation, far);
     this.gear[kind]?.push(mat, color, pose, f, next, time - f, variation, far);
     if (look.mount) this.riders?.push(mat, color, pose, f, next, time - f, variation, far);
+    if (hand) {
+      const a = r.hand[pose][f].elements, b = r.hand[pose][next].elements;
+      const k = time - f;
+      hand.set(a[12] + (b[12]-a[12])*k, a[13] + (b[13]-a[13])*k, a[14] + (b[14]-a[14])*k).applyMatrix4(mat);
+    }
+    return time / count;
   }
 
   private rig(name: string): Baked {

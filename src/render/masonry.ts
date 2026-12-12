@@ -63,6 +63,9 @@ export function masonryMaterial(clock = { value: 0 }, snow = { value: 0 }) {
        } else if (motion.x == 3.) {
          transformed.z += .57 * sin(time * .83 + motion.y);
          transformed.y += .012 * abs(sin(time * 6.));
+       } else if (motion.x == 4.) {
+         float gust = sin(2.1 * time - position.x * 3.4 - position.z * 1.8);
+         transformed.x += (.13 + .19 * gust) * max(0., position.y - motion.y);
        }`);
     shader.fragmentShader = 'uniform float snowCover; uniform sampler2D finishes; varying vec3 vFinish; varying float vRoof;\n' + shader.fragmentShader.replace(
       '#include <color_fragment>',

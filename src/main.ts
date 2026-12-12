@@ -208,6 +208,10 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     hud.playerAges = scene.entities.playerAges;
     lastPlayers = m.players;
     queues = m.queues;
+    for (const q of queues) {
+      const factory = scene.entities.ents.get(q.building);
+      if (q.kinds.length && factory?.kind === EntityKind.Factory) factory.production = q.progress;
+    }
     const visible: ResourceId[] = ['food', 'timber', 'metal', 'wealth', 'knowledge'];
     if (me.age >= 5) visible.push('oil');
     hud.setEconomy(me, visible);

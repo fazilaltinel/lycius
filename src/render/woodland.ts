@@ -215,7 +215,7 @@ export function woodland(map: MapData, height: Height, register: Register, wind:
     const grove = hash2(x >> 2, z >> 2, map.seed);
     const pine = map.terrain[i] === Terrain.Hill || hash2(x, z, 13) < look.pines + (grove - .5) * .53;
     const kind = pine ? 3 + Number(grove > .5) : Math.floor(hash2(x, z, 23) * 3);
-    const tx = .18 + .64 * hash2(x, z, 11), tz = .18 + .64 * hash2(x, z, 12);
+    const tx = trunkOffset(x, z, 11), tz = trunkOffset(x, z, 12);
     const pair = !interior && hash2(x, z, 25) < .23;
     for (let j = 0; j < (pair ? 2 : 1); j++) {
       const px = x + (j ? (tx > .5 ? .09 : .91) : tx);
@@ -273,4 +273,24 @@ export function woodland(map: MapData, height: Height, register: Register, wind:
     }
   }
   return { group, update };
+}
+
+/** The main trunk position is shared with workers facing a forest edge. */
+function trunkOffset(x: number, z: number, axis: 11 | 12) {
+  return .18 + .64 * hash2(x, z, axis);
+}
+
+/** Face the closest trunk within reach, falling back to the camp on open ground. */
+export function forestHeading(map: MapData, x: number, z: number, fallback: number) {
+  let best = 1.7 ** 2, angle = fallback;
+  const tx = Math.floor(x), tz = Math.floor(z);
+  for (let j = Math.max(0, tz - 1); j <= Math.min(tz + 1, map.size - 1); j++) {
+    for (let i = Math.max(0, tx - 1); i <= Math.min(tx + 1, map.size - 1); i++) {
+      if (!map.forest[j * map.size + i]) continue;
+      const dx = x - i - trunkOffset(i, j, 11), dz = z - j - trunkOffset(i, j, 12);
+      const d = dx * dx + dz * dz;
+      if (d < best) { best = d; angle = Math.atan2(dx, dz); }
+    }
+  }
+  return angle;
 }

@@ -160,14 +160,20 @@ function farm(m: Halls) {
     const paint = i < 6 ? ['#dfa842', '#e8bd56', '#d49b39'][i % 3] : i % 2 ? '#92a543' : '#81953e';
     const h = i < 6 ? 0.17 : 0.11;
     m.slope(x, 1.31 - d / 2, 0.034, 0.211, d, h, 0.124, d - 0.08, paint, STONE);
+    m.motion = [4, h, 0];
     // Break up the straight furrows with irregular ears of wheat and leafy tops.
     for (let j = 0; j < d * 12; j++) {
       const z = 1.26 - j / 12;
       const a = x + (hash2(i, j, 1) - 0.5) * 0.095;
       const y = h + 0.055 + hash2(i, j, 2) * 0.089;
-      m.face([[a-0.065,h,z],[a+0.065,h,z],[a+0.035,y,z-0.067]], i < 6 ? '#f4cc64' : '#a9bd59', 0, 0.35);
+      for (const s of [-1, 1]) {
+        const tip = a + s * (.021 + .053 * hash2(i, j, 4));
+        const paint = i < 6 ? s > 0 ? '#ffdb79' : '#e5b03c' : s > 0 ? '#a9bd59' : '#799036';
+        m.face([[a-.047,h,z],[a+.047,h,z],[tip,y+.046,z+s*.051]], paint, 0, .48);
+      }
     }
   }
+  m.motion = [0, 0, 0];
   rails(m, 1.386, -0.57, 1.59);
   if (m.variant === 1) {
     m.box(-1.18, 1.03, 0.19, 0.37, 0.49, 0.21, OAK, BOARD);

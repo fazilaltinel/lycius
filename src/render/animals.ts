@@ -25,6 +25,7 @@ interface Live {
   obj: THREE.Object3D;
   mixer: THREE.AnimationMixer | null;
   idle: THREE.AnimationAction | null;
+  graze: THREE.AnimationAction | null;
   walk: THREE.AnimationAction | null;
   px: number; pz: number; x: number; z: number;
   rx: number; rz: number;
@@ -125,6 +126,7 @@ export class AnimalLayer {
         a.death.reset().play();
         if (a.idle) a.idle.weight = 0;
         if (a.walk) a.walk.weight = 0;
+        if (a.graze) a.graze.weight = 0;
         a.x = a.px = a.rx; a.z = a.pz = a.rz;
         this.live.set(-1 - id, a);
         this.live.delete(id);
@@ -142,18 +144,23 @@ export class AnimalLayer {
     obj.scale.setScalar(tpl.scale);
     this.group.add(obj);
     let mixer: THREE.AnimationMixer | null = null, idle: THREE.AnimationAction | null = null, walk: THREE.AnimationAction | null = null;
-    let death: THREE.AnimationAction | null = null;
+    let death: THREE.AnimationAction | null = null, graze: THREE.AnimationAction | null = null;
     if (tpl.clips.length) {
       mixer = new THREE.AnimationMixer(obj);
       const clip = (n: string) => tpl.clips.find((c) => c.name === n || c.name.endsWith(`|${n}`));
-      // Half the herd grazes, half stands about.
-      const ic = ((x * 13 + z * 7) % 2 < 1 ? clip('Eating') : null) ?? clip('Idle'), wc = clip('WalkSlow') ?? clip('Walk');
+      const ic = clip('Idle'), gc = clip('Eating'), wc = clip('WalkSlow') ?? clip('Walk');
+      if (gc && ic) {
+        graze = mixer.clipAction(gc);
+        graze.play();
+        graze.time = (x * 1.7 + z) % gc.duration;
+        graze.weight = 0;
+      }
       if (ic) { idle = mixer.clipAction(ic); idle.play(); idle.time = (x * 7.3 + z) % ic.duration; }
       if (wc) { walk = mixer.clipAction(wc); walk.play(); walk.weight = 0; }
       const dc = clip('Death');
       if (dc) { death = mixer.clipAction(dc); death.setLoop(THREE.LoopOnce, 1); death.clampWhenFinished = true; }
     }
-    return { kind, obj, mixer, idle, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0, died: 0, death };
+    return { kind, obj, mixer, idle, graze, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0, died: 0, death };
   }
 
   update(dt: number, now: number, tickMs: number) {
@@ -187,7 +194,13 @@ export class AnimalLayer {
         const w = moving ? 1 : 0;
         if (a.walk && a.idle) {
           a.walk.weight += (w - a.walk.weight) * Math.min(1, dt * 5);
-          a.idle.weight = 1 - a.walk.weight;
+          // Stagger the herd's pauses and lift heads when hunters arrive.
+          const rest = 1 - a.walk.weight;
+          if (a.graze) {
+            const grazing = !a.hunters && Math.sin(now * .00049 + id * 2.4) > -.26;
+            a.graze.weight = Math.min(rest, a.graze.weight + ((grazing ? rest : 0) - a.graze.weight) * Math.min(1, dt * 3));
+          }
+          a.idle.weight = rest - (a.graze?.weight ?? 0);
         }
         a.mixer.update(dt);
       }

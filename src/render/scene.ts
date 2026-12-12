@@ -60,7 +60,8 @@ export class GameScene {
 
     this.fog = new FogLayer(map.size, this.daylight.clouds);
     this.fog.applyAll(terrain);
-    this.entities = new EntityRenderer(map, this.fog);
+    this.roads = new RoadLayer(map, (m) => this.fog.apply(m), ground);
+    this.entities = new EntityRenderer(map, this.fog, this.roads.streets);
     this.entities.onNewBuilding = (kind, fx, fy) => {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
       if (kind === EntityKind.OilPlatform) return; // stands in the sea: leave the sea floor alone
@@ -77,7 +78,6 @@ export class GameScene {
     this.scene.add(this.borders.group);
     this.ghost = new PlacementGhost(map);
     this.scene.add(this.ghost.group);
-    this.roads = new RoadLayer(map, (m) => this.fog.apply(m), ground);
     this.scene.add(this.roads.group);
     this.effects = new Effects(map, this.entities);
     this.scene.add(this.effects.group);
@@ -176,6 +176,13 @@ export class GameScene {
     if (Math.abs(next - this.dynScale) > 1e-3) { this.dynScale = next; this.resize(); }
   }
 
+  private roadRevision = -1;
+  private updateRoads() {
+    if (this.roadRevision === this.entities.revision) return;
+    this.roadRevision = this.entities.revision;
+    this.roads.update(this.entities.buildings, this.entities.playerAges);
+  }
+
   render(dt: number, now: number, tickMs: number) {
     this.adapt(dt);
     this.camera.update(dt, this.groundY);
@@ -184,9 +191,9 @@ export class GameScene {
     this.trees.update(this.camera.cam, seconds);
     this.water.update(seconds);
     this.fog.update(dt);
+    this.updateRoads();
     this.entities.update(now, tickMs, this.camera.cam);
     this.animals.update(dt, now, tickMs);
-    this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.markers.update(dt);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera.cam);
@@ -228,9 +235,9 @@ export class GameScene {
     this.trees.update(cam, seconds);
     this.water.update(seconds);
     this.fog.update(dt);
+    this.updateRoads();
     this.entities.update(now, tickMs, cam);
     this.animals.update(dt, now, tickMs);
-    this.roads.update(this.entities.ents.values(), this.entities.playerAges);
     this.effects.update(dt);
     this.renderer.render(this.scene, cam);
   }
