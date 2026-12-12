@@ -134,6 +134,11 @@ models-src/   raw model sources (gitignored, not shipped)
 - **Menu film** (`render/backdrop.ts`): 8 shots, one per age, filmed in 4 places of different map styles. It's drawn by the real renderer from scripted snapshots on one shared WebGL renderer. `public/intro-poster.webp` is its first frame, shown while assets load. Recapture it whenever shot 0 changes.
 - **Lobby map preview** (`ui/mappreview.ts`): generates the real map in a worker and draws terrain only. The owner asked for no start positions or resource markers on it.
 
+### Landscape rendering
+
+- `src/render/surfaces.ts` shares one generated 256-square detail texture between terrain, roads and animated water. The water stays below fishing and ford markers. Its depth texture follows ground vertex heights, including changes when construction levels a footprint.
+- The ground and forest palettes adapt to climate. Grass at forest edges clears with buildings. Contact shading is instanced, and curved borders follow territory snapshots. Placement and movement still use the simulation grid.
+
 ### Performance
 
 These are the targets and the latest measurements:

@@ -12,7 +12,8 @@ import { BorderLayer } from './borders';
 import { PlacementGhost } from './ghost';
 import { Effects } from './effects';
 import { RoadLayer } from './roads';
-import { buildTerrain, clearTrees, flattenUnder, hideRuins, sampleHeight, WATER_Y } from './terrain';
+import { buildTerrain, clearTrees, flattenUnder, hideRuins, sampleHeight } from './terrain';
+import { Water } from './surfaces';
 import { footprintRect } from '../sim/placement';
 
 export class GameScene {
@@ -30,7 +31,7 @@ export class GameScene {
   readonly roads: RoadLayer;
   private sun: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
-  private water: THREE.Object3D | undefined;
+  private water: Water;
   private clockStart = performance.now();
 
   /** `shared`: draw with an existing renderer (the menu film keeps one for several places). */
@@ -38,32 +39,32 @@ export class GameScene {
     this.renderer = shared ?? new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
     this.scene.background = new THREE.Color(UI.void);
 
     // Bright, warm afternoon light (RoN's sunny look).
-    const hemi = new THREE.HemisphereLight('#d9e6ff', '#7a6a50', 1.45);
+    const hemi = new THREE.HemisphereLight('#d1e3ff', '#95836e', 1.48);
     this.hemi = hemi;
     this.scene.add(hemi);
-    this.sun = new THREE.DirectionalLight('#fff1d6', 3.0);
+    this.sun = new THREE.DirectionalLight('#ffedcf', 2.84);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
     sc.left = -45; sc.right = 45; sc.top = 45; sc.bottom = -45; sc.near = 1; sc.far = 160;
+    this.sun.shadow.radius = 1.65;
     this.sun.shadow.bias = -0.0006;
     this.sun.shadow.normalBias = 0.03;
     this.scene.add(this.sun, this.sun.target);
 
-    const terrain = buildTerrain(map);
-    this.water = terrain.getObjectByName('water');
+    const { group: terrain, ground, water } = buildTerrain(map);
+    this.water = water;
     this.scene.add(terrain);
 
     this.fog = new FogLayer(map.size);
     this.fog.applyAll(terrain);
     this.entities = new EntityRenderer(map, this.fog);
-    const ground = terrain.getObjectByName('ground') as THREE.Mesh;
     this.entities.onNewBuilding = (kind, fx, fy) => {
       const [x0, y0, x1, y1] = footprintRect(kind, fx, fy);
       if (kind === EntityKind.OilPlatform) return; // stands in the sea: leave the sea floor alone
@@ -183,9 +184,9 @@ export class GameScene {
     this.adapt(dt);
     this.camera.update(dt, this.groundY);
     const t = this.camera.target;
-    this.sun.position.set(t.x - 30, t.y + 60, t.z + 22);
+    this.sun.position.set(t.x - 39, t.y + 54, t.z + 25);
     this.sun.target.position.copy(t);
-    if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
+    this.water.update((now - this.clockStart) / 1000);
     this.fog.update(dt);
     this.entities.update(now, tickMs, this.camera.cam);
     this.animals.update(dt, now, tickMs);
@@ -227,7 +228,7 @@ export class GameScene {
       this.hemi.intensity = light.ambient;
     } else this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
     this.sun.target.position.copy(focus);
-    if (this.water) this.water.position.y = WATER_Y + Math.sin((now - this.clockStart) / 1400) * 0.03;
+    this.water.update((now - this.clockStart) / 1000);
     this.fog.update(dt);
     this.entities.update(now, tickMs, cam);
     this.animals.update(dt, now, tickMs);

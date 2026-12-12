@@ -26,8 +26,8 @@ const BASE = {
 
 export const CLIMATES: Record<Climate, ClimateLook> = {
   temperate: {
-    ground: { ...BASE, [Terrain.Beach]: '#d9c89b', [Terrain.Grass]: '#78a04f', [Terrain.Steppe]: '#a9a764', [Terrain.Hill]: '#8f8a62', [Terrain.Mountain]: '#8e8b91' },
-    lush: '#5f9a3e', dry: '#b3a866', forestTint: '#4f7a3a', rock: '#8b806d', pines: 0.35, snowPeaks: false, water: '#4c7fa8',
+    ground: { ...BASE, [Terrain.Beach]: '#d9c89b', [Terrain.Grass]: '#819550', [Terrain.Steppe]: '#a9a764', [Terrain.Hill]: '#8f8a62', [Terrain.Mountain]: '#8e8b91' },
+    lush: '#587e3e', dry: '#c3a669', forestTint: '#4f7a3a', rock: '#8b806d', pines: 0.35, snowPeaks: false, water: '#397f9c',
   },
   forest: {
     ground: { ...BASE, [Terrain.Beach]: '#cdbd8c', [Terrain.Grass]: '#5f9441', [Terrain.Steppe]: '#7f9a4c', [Terrain.Hill]: '#6f7f4c', [Terrain.Mountain]: '#7d7f7a' },
@@ -42,8 +42,8 @@ export const CLIMATES: Record<Climate, ClimateLook> = {
     lush: '#8a9c55', dry: '#c2b479', forestTint: '#60773e', rock: '#928672', pines: 0.55, snowPeaks: false, water: '#4a7c9c',
   },
   snow: {
-    ground: { ...BASE, [Terrain.Shallows]: '#7d97a0', [Terrain.Ford]: '#a2b6ba', [Terrain.Beach]: '#cfd2cc', [Terrain.Grass]: '#dfe5e6', [Terrain.Steppe]: '#c9d1cf', [Terrain.Hill]: '#b9bfbd', [Terrain.Mountain]: '#a7abb0' },
-    lush: '#e9eef0', dry: '#bcc3bd', forestTint: '#8a9a8e', rock: '#8f9396', pines: 0.92, snowPeaks: true, water: '#47708a',
+    ground: { ...BASE, [Terrain.Shallows]: '#7d97a0', [Terrain.Ford]: '#a2b6ba', [Terrain.Beach]: '#cfd2cc', [Terrain.Grass]: '#c9d4dd', [Terrain.Steppe]: '#c9d1cf', [Terrain.Hill]: '#b9bfbd', [Terrain.Mountain]: '#a7abb0' },
+    lush: '#e2ebf2', dry: '#a7b3b9', forestTint: '#8a9a8e', rock: '#8f9396', pines: 0.92, snowPeaks: true, water: '#47708a',
   },
 };
 

@@ -3,6 +3,7 @@ import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { footprintRect } from '../sim/placement';
+import { detailTile } from './surfaces';
 import { sampleHeight } from './terrain';
 import { eraOf } from './architecture';
 import { RenderEnt } from './entities';
@@ -45,6 +46,23 @@ export class RoadLayer {
     let m = this.materials.get(k);
     if (!m) {
       m = new THREE.MeshLambertMaterial({ color, polygonOffset: true, polygonOffsetFactor: -2 - layer, polygonOffsetUnits: -2 - layer });
+      // Project the same grain across the strips and round joins, keeping
+      // painted lines crisp and dirt tracks rougher than paved roads.
+      if (layer === 2) {
+        const rough = color === STYLES[0].surface || color === STYLES[1].surface;
+        m.customProgramCacheKey = () => 'road';
+        m.onBeforeCompile = (shader) => {
+          shader.uniforms.detail = { value: detailTile() };
+          shader.uniforms.wear = { value: rough ? 1 : 0.42 };
+          shader.vertexShader = 'varying vec2 vRoad;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+            '#include <begin_vertex>\nvRoad = position.xz;');
+          shader.fragmentShader = 'varying vec2 vRoad; uniform sampler2D detail; uniform float wear;\n'
+            + shader.fragmentShader.replace('#include <color_fragment>', `
+              #include <color_fragment>
+              vec3 stone = texture2D(detail, vRoad / 4.0).rgb;
+              diffuseColor.rgb *= 1.0 + wear * (dot(stone - 0.5, vec3(0.56, -0.18, 0.66))); `);
+        };
+      }
       this.applyFog(m);
       this.materials.set(k, m);
     }

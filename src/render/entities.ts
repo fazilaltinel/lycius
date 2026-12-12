@@ -761,6 +761,7 @@ export class EntityRenderer {
   playerAges: number[] = [];
   private rings = new HealthRings(CAP);
   private bigRings: THREE.InstancedMesh;
+  private contacts: THREE.InstancedMesh;
   private lastSnapTime = 0;
   private colors = PLAYER_COLORS.map((_, o) => new THREE.Color(colorOf(o).tint));
   private scaffold = new THREE.Color('#9b8f7a');
@@ -889,7 +890,16 @@ export class EntityRenderer {
       [EntityKind.Cruiser]: kitOr(this.group, (n, t) => fit(n, t, 'pp/cruiser', 0, 0, 0.85, -1, 2.45, 0, -0.15), (p) => steelShip(p, 'cruiser')),
       [EntityKind.Market]: marketModel(this.group),
     };
-    // Idle markers: a small amber diamond over citizens with nothing to do.
+    // Soft contact at feet and foundations, even when the sun is behind them.
+    const disk = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
+    const tint = new Float32Array(disk.attributes.position.count * 4);
+    tint[3] = 0.52; // Fade from the centre vertex to a transparent rim.
+    disk.setAttribute('color', new THREE.BufferAttribute(tint, 4));
+    this.contacts = new THREE.InstancedMesh(disk, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, depthWrite: false,
+    }), CAP);
+    this.contacts.frustumCulled = false;
+    this.group.add(this.contacts);
     // Health bars: camera-facing quads, shown for damaged or selected entities.
     this.group.add(this.bars.mesh);
     // Selected units: the ground ring is their health (see HealthRings).
@@ -1132,6 +1142,7 @@ export class EntityRenderer {
     let br = 0;
     this.barDt = this.bars.begin(now);
     this.rings.begin(now);
+    this.contacts.count = 0;
     for (const e of this.ents.values()) {
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
@@ -1232,6 +1243,11 @@ export class EntityRenderer {
         const drawn = e.kind === EntityKind.SupplyWagon && (this.playerAges[e.owner] ?? 0) >= 5 ? SUPPLY_TRUCK : e.kind;
         this.models[drawn]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       }
+      if (!def.air && !def.naval && y > WATER_Y && this.contacts.count < CAP) {
+        const width = def.building ? def.footprint * 1.65 : Math.max(0.88, def.radius * 3.1);
+        mat.makeScale(width, 1, width).setPosition(e.rx, y + 0.036, e.rz);
+        this.contacts.setMatrixAt(this.contacts.count++, mat);
+      }
       if (this.selected.has(e.id)) {
         // Rings keep a thin, constant stroke: scale the radius, not the band.
         const s = def.building ? (def.footprint * 0.62 + 0.5) / 0.4 : 1;
@@ -1254,6 +1270,7 @@ export class EntityRenderer {
     this.updateBars(camera, now);
     this.updateIdle(now);
     this.rings.end();
+    this.contacts.instanceMatrix.needsUpdate = true;
     void r;
     this.bigRings.count = br;
     this.bigRings.instanceMatrix.needsUpdate = true;

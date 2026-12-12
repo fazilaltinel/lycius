@@ -5,6 +5,7 @@ import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
 import { MapData } from '../sim/mapgen';
 import { hash2 } from '../sim/rng';
 import { fbm } from '../sim/noise';
+import { groundMaterial, Water } from './surfaces';
 import { climateLook } from './climate';
 
 export const HEIGHT_SCALE = 0.055;
@@ -93,7 +94,8 @@ export function flattenUnder(ground: THREE.Mesh, map: MapData, x0: number, y0: n
   ground.geometry.computeVertexNormals();
 }
 
-export function buildTerrain(map: MapData): THREE.Group {
+/** Build the visible landscape and its animated water layer. */
+export function buildTerrain(map: MapData) {
   const group = new THREE.Group();
   const s = map.size;
 
@@ -137,7 +139,7 @@ export function buildTerrain(map: MapData): THREE.Group {
       pos[vi * 3 + 1] = h * HEIGHT_SCALE;
       pos[vi * 3 + 2] = vy;
       acc.r /= n; acc.g /= n; acc.b /= n;
-      if (forestN > 0) acc.lerp(forestTint, (forestN / n) * 0.55);
+      if (forestN > 0) acc.lerp(forestTint, (forestN / n) * 0.72);
       // Painterly variation: broad patches of lush and dry grass.
       const patch = fbm(vx / 14, vy / 14, 991, 3) - 0.5;
       if (patch > 0) acc.lerp(lush, Math.min(0.35, patch * 1.2));
@@ -147,8 +149,12 @@ export function buildTerrain(map: MapData): THREE.Group {
       if (slope > 14 && h > SEA_LEVEL + 4) acc.lerp(rock, Math.min(0.75, (slope - 14) / 30));
       // Ridges read as bare rock; in snowy lands their tops are white.
       if (mountainN) acc.lerp(look.snowPeaks ? snow : rock, (mountainN / n) * (look.snowPeaks ? 0.85 : 0.5));
-      // subtle per-vertex variation so large fields don't look flat
-      const jitter = (hash2(vx, vy, 77) - 0.5) * 0.06;
+      // Occlusion in the hollows and under dense canopies, baked into the mesh.
+      const neighbours = vertexRaw(map, vx - 2, vy) + vertexRaw(map, vx + 2, vy)
+        + vertexRaw(map, vx, vy - 2) + vertexRaw(map, vx, vy + 2);
+      const hollow = Math.min(0.22, Math.max(0, neighbours / 4 - h) * 0.045);
+      acc.multiplyScalar((1 - hollow) * (1 - forestN / n * 0.25));
+      const jitter = (hash2(vx, vy, 77) - 0.5) * 0.025;
       col[vi * 3] = acc.r + jitter;
       col[vi * 3 + 1] = acc.g + jitter;
       col[vi * 3 + 2] = acc.b + jitter * 0.5;
@@ -172,32 +178,20 @@ export function buildTerrain(map: MapData): THREE.Group {
   geo.computeVertexNormals();
   const ground = new THREE.Mesh(
     geo,
-    new THREE.MeshLambertMaterial({ vertexColors: true }),
+    groundMaterial(look, map.climate, WATER_Y),
   );
   ground.receiveShadow = true;
   ground.name = 'ground';
   group.add(ground);
 
-  // --- water plane
-  const water = new THREE.Mesh(
-    new THREE.PlaneGeometry(s + 400, s + 400), // open sea well past the edge, never a void
-    new THREE.MeshPhongMaterial({
-      color: look.water,
-      transparent: true,
-      opacity: 0.78,
-      shininess: 90,
-      specular: new THREE.Color('#9ccbf0'),
-    }),
-  );
-  water.rotation.x = -Math.PI / 2;
-  water.position.set(s / 2, WATER_Y, s / 2);
-  water.name = 'water';
-  group.add(water);
+  const water = new Water(s, look, WATER_Y, geo.attributes.position as THREE.BufferAttribute);
+  group.add(water.mesh);
 
   group.add(buildFords(map));
   group.add(buildForests(map));
+  group.add(understory(map));
   group.add(buildDeposits(map));
-  return group;
+  return { group, ground, water };
 }
 
 const BROADLEAF = ['nature-kit/tree_default', 'nature-kit/tree_oak', 'nature-kit/tree_detailed', 'nature-kit/tree_fat'];
@@ -212,11 +206,28 @@ const FOREST_CHUNK = 16;
  * One tree per forest tile, grouped in map chunks so off-screen chunks are
  * culled; each chunk holds one instanced mesh per tree model and material.
  */
-function texturedForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[], size: number): THREE.Group | null {
+function texturedForest(trees: { x: number; y: number; z: number; sc: number; pine: boolean }[], map: MapData): THREE.Group | null {
+  const size = map.size;
   treesByTile.clear();
   treeMapSize = size;
   const models = [...Q_BROADLEAF, ...Q_CONIFER].map((k) => texturedOf(k));
   if (models.some((m) => !m)) return null;
+  // Materials are shared across menu locations. Keep winter foliage local.
+  const winter = map.climate === 'snow';
+  const foliage = models.map((parts) => parts!.map(({ material }) => {
+    if (!winter || !material.alphaTest) return material;
+    const frosted = material.clone();
+    const base: typeof material.onBeforeCompile = material.userData.fogBase ?? material.onBeforeCompile;
+    frosted.customProgramCacheKey = () => 'winter-canopy';
+    frosted.onBeforeCompile = (shader, renderer) => {
+      base.call(material, shader, renderer);
+      shader.vertexShader = 'varying float vFrost;\n' + shader.vertexShader.replace('#include <begin_vertex>',
+        '#include <begin_vertex>\nvFrost = smoothstep(0.3, 0.97, normal.y);');
+      shader.fragmentShader = 'varying float vFrost;\n' + shader.fragmentShader.replace('#include <color_fragment>',
+        '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.72, 0.80, 0.88), vFrost * 0.47);');
+    };
+    return frosted;
+  }));
   const heights = models.map((parts) => {
     const box = new THREE.Box3();
     for (const p of parts!) { p.geometry.computeBoundingBox(); box.union(p.geometry.boundingBox!); }
@@ -242,7 +253,7 @@ function texturedForest(trees: { x: number; y: number; z: number; sc: number; pi
   const proxyGeo = mergeGeometries([
     new THREE.CylinderGeometry(0.06, 0.08, 0.7, 5).translate(0, 0.35, 0),
     new THREE.IcosahedronGeometry(0.5, 0).scale(1, 1.25, 1).translate(0, 1.2, 0),
-  ].map((g) => g.toNonIndexed()))!;
+  ].map((g) => g.index ? g.toNonIndexed() : g))!;
   const proxyMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
   for (const lists of buckets.values()) {
     const all = lists.flat();
@@ -259,14 +270,21 @@ function texturedForest(trees: { x: number; y: number; z: number; sc: number; pi
     lists.forEach((list, b) => {
       if (!list.length) return;
       const target = b < 4 ? 1.9 : 2.0; // world height of a full-grown tree
-      for (const part of models[b]!) {
-        const mesh = new THREE.InstancedMesh(part.geometry, part.material, list.length);
+      for (const [j, part] of models[b]!.entries()) {
+        const mesh = new THREE.InstancedMesh(part.geometry, foliage[b][j], list.length);
         list.forEach((t, i) => {
           q.setFromAxisAngle(up, t.x * 7.1 + t.z);
           const s = (target / heights[b]) * t.sc;
           mat4.compose(v.set(t.x, t.y - 0.03, t.z), q, sc.set(s, s, s));
           mesh.setMatrixAt(i, mat4);
-          mesh.setColorAt(i, shade.setHSL(0, 0, 0.88 + (t.sc - 0.75) * 0.4));
+          const tint = hash2(Math.floor(t.x * 7), Math.floor(t.z * 9), 515);
+          shade.setRGB(1, 1, 1);
+          if (part.material.alphaTest) {
+            if (winter) shade.setRGB(0.58, 0.78, 1.35);
+            else if (map.climate === 'arid') shade.setRGB(1.38, 0.91, 0.76);
+            else shade.setRGB(0.74 + tint * 0.55, 0.85 + tint * 0.22, 1.36 - tint * 0.50);
+          }
+          mesh.setColorAt(i, shade.multiplyScalar(0.82 + (t.sc - 0.75) * 0.62));
           registerTree(mesh, i, t.x, t.z, 0.5 * t.sc);
         });
         mesh.computeBoundingSphere();
@@ -328,7 +346,7 @@ function buildForests(map: MapData): THREE.Group {
     }
   }
 
-  const kit = texturedForest(trees, map.size) ?? kitForest(trees);
+  const kit = texturedForest(trees, map) ?? kitForest(trees);
   if (kit) return kit;
   const group = new THREE.Group();
   const trunkGeo = new THREE.CylinderGeometry(0.06, 0.09, 0.5, 5);
@@ -373,6 +391,49 @@ function buildForests(map: MapData): THREE.Group {
     group.add(mesh);
   }
   return group;
+}
+
+/**
+ * Low, tufted plants at the margins of woods. They share one draw call and
+ * the same clearing index as trees, so a foundation removes them as well.
+ */
+function understory(map: MapData) {
+  const pos: number[] = [], col: number[] = [];
+  for (let i = 0; i < 14; i++) {
+    const a = i * 2.4, x = Math.cos(a), z = Math.sin(a);
+    const r = 0.13 * hash2(i, 0, 1), h = 0.08 + hash2(i, 1, 2) * 0.16;
+    const w = 0.018 + 0.015 * hash2(i, 0, 3);
+    pos.push(x * r - z * w, -0.025, z * r + x * w, x * r + z * w, -0.025, z * r - x * w,
+      x * (r + 0.13), h, z * (r + 0.13));
+    col.push(0.24, 0.24, 0.22, 0.48, 0.48, 0.35, 1.35, 1.2, 0.95);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  const look = climateLook(map.climate);
+  const green = new THREE.Color(look.lush), straw = new THREE.Color(look.dry);
+  const sites: number[] = [];
+  const s = map.size;
+  for (let y = 1; y < s - 1; y++) for (let x = 1; x < s - 1; x++) {
+    const i = y * s + x;
+    if (map.terrain[i] < Terrain.Grass || map.terrain[i] > Terrain.Hill) continue;
+    if (!map.forest[i] && !map.forest[i - 1] && !map.forest[i + 1] && !map.forest[i - s] && !map.forest[i + s]) continue;
+    if (hash2(x, y, 31) < 0.58) sites.push(i);
+  }
+  const mesh = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({
+    side: THREE.DoubleSide, vertexColors: true,
+  }), sites.length);
+  const m = new THREE.Matrix4(), color = new THREE.Color();
+  sites.forEach((i, j) => {
+    const tx = i % s, ty = Math.floor(i / s);
+    const x = tx + 0.18 + 0.64 * hash2(tx, ty, 33), z = ty + 0.18 + 0.64 * hash2(tx, ty, 34);
+    const size = 0.45 + hash2(tx, ty, 35) * (map.forest[i] ? 1.05 : 0.54);
+    m.makeScale(size, size, size).setPosition(x, sampleHeight(map, x, z), z);
+    mesh.setMatrixAt(j, m);
+    mesh.setColorAt(j, color.copy(green).lerp(straw, hash2(tx, ty, 36)).multiplyScalar(0.83));
+    registerTree(mesh, j, x, z, size * 0.25);
+  });
+  return mesh;
 }
 
 /** A piece of a merged model, painted one colour. */
@@ -451,7 +512,15 @@ function buildDeposits(map: MapData): THREE.Group {
   const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil && !wet(d));
   const seaOils = map.deposits.filter((d) => d.kind === DepositKind.Oil && wet(d));
 
-  const rockGeo = new THREE.DodecahedronGeometry(0.35, 0);
+  // A weathered outcrop, with broken faces and varying heights.
+  const rockGeo = new THREE.DodecahedronGeometry(0.35, 1);
+  const vertices = rockGeo.attributes.position;
+  for (let i = 0; i < vertices.count; i++) {
+    const x = vertices.getX(i), y = vertices.getY(i), z = vertices.getZ(i);
+    const r = 0.84 + hash2(Math.round(x * 200), Math.round(y * 200), Math.round(z * 200)) * 0.27;
+    vertices.setXYZ(i, x * r, y * r, z * r);
+  }
+  rockGeo.computeVertexNormals();
   const rocks = new THREE.InstancedMesh(
     rockGeo,
     new THREE.MeshStandardMaterial({ color: '#7d8796', roughness: 0.6, metalness: 0.35, flatShading: true }),
@@ -463,6 +532,7 @@ function buildDeposits(map: MapData): THREE.Group {
   const v = new THREE.Vector3();
   const sc = new THREE.Vector3();
   let k = 0;
+  const stone = new THREE.Color();
   for (const d of ores) {
     for (let r = 0; r < 5; r++) {
       const px = d.x + 0.5 + (hash2(d.x, r, 21) - 0.5) * 1.6;
@@ -470,7 +540,8 @@ function buildDeposits(map: MapData): THREE.Group {
       const s = r === 0 ? 1.5 : 0.7 + hash2(d.x + r, d.y, 23) * 0.6;
       e.set(hash2(r, d.x, 1) * 3, hash2(r, d.y, 2) * 3, 0);
       q.setFromEuler(e);
-      m.compose(v.set(px, sampleHeight(map, px, pz) + 0.1 * s, pz), q, sc.set(s, s * 0.8, s));
+      m.compose(v.set(px, sampleHeight(map, px, pz) + 0.1 * s, pz), q, sc.set(s, s * (0.56 + hash2(d.x, r, 4) * 0.56), s * 0.82));
+      rocks.setColorAt(k, stone.setScalar(0.67 + hash2(d.y, r, 5) * 0.7));
       rocks.setMatrixAt(k++, m);
     }
   }
