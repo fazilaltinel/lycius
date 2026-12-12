@@ -12,6 +12,7 @@ import { FogLayer } from './fog';
 import { Architecture } from './architecture';
 import { fit } from './assets';
 import { CharacterBank, Pose } from './characters';
+import { tracked, transport } from './vehicles';
 import { HealthLines, HealthRings } from './healthbars';
 
 type G = THREE.BufferGeometry;
@@ -39,6 +40,9 @@ export interface RenderEnt {
   x: number; z: number;   // current snapshot
   rx: number; rz: number; // rendered (interpolated)
   heading: number;
+  /** Visual steering and wheel travel never feed back into the snapshots. */
+  facing?: number;
+  travel?: number;
   /** Visible to the local player this frame. */
   seen: boolean;
   /** Construction progress ‰ (1000 = finished). */
@@ -492,6 +496,8 @@ export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
   private models: Record<number, InstancedModel>;
+  private lastDraw = 0;
+  private road: Record<number, ReturnType<typeof transport>>;
   /** Capitals use the same city name list as the HUD. */
   readonly capitals = new Set<number>();
   private architecture: Architecture;
@@ -524,7 +530,14 @@ export class EntityRenderer {
   constructor(private map: MapData, private fog: FogLayer) {
     this.architecture = new Architecture(this.group, fog);
     this.chars = new CharacterBank(this.group);
+    this.road = {
+      [EntityKind.SupplyWagon]: transport(this.group, 'wagon'),
+      [SUPPLY_TRUCK]: transport(this.group, 'truck'),
+      [MOTOR_SCOUT]: transport(this.group, 'scout'),
+      [EntityKind.ArmoredCar]: transport(this.group, 'car'),
+    };
     this.models = {
+      ...this.road,
       [EntityKind.Citizen]: citizenModel(this.group),
       [EntityKind.Scout]: scoutModel(this.group),
       [EntityKind.Spearman]: footSoldier(this.group, 'spear'),
@@ -566,24 +579,8 @@ export class EntityRenderer {
         t.push(new THREE.BoxGeometry(0.36, 0.04, 0.5).rotateX(-0.45).translate(0, 0.54, 0.3));
         return true;
       }, (p) => artilleryModel(p, 6)),
-      [EntityKind.ArmoredCar]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/scoutcar', 0, 0, 0.66, -1, 1.0, Math.PI), (p) => armorModel(p, 0)),
-      // Scouts trade their horse for a jeep in the Industrial age (drawn only; see motorScout).
-      // Supply wagon: a cart under a team-coloured canvas; from the Industrial age a truck with a covered bed.
-      [EntityKind.SupplyWagon]: kitOr(this.group, (n, t) => {
-        if (!fit(n, t, 'fantasy-town-kit/cart', 0, 0, 0.62, -1, 0.95, Math.PI / 2)) return false;
-        t.push(new THREE.CylinderGeometry(0.2, 0.2, 0.5, 10, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.42, 0));
-        return true;
-      }, (p) => artilleryModel(p, 1)),
-      [SUPPLY_TRUCK]: kitOr(this.group, (n, t) => {
-        // The model is scaled before it is turned: w is its length. About 0.37 wide, 0.42 tall, 1.0 long.
-        if (!fit(n, t, 'pp/truck', 0, 0, 1.0, -1, 2.04, -Math.PI / 2)) return false;
-        // Team-coloured tarp over the cargo bed (a half cylinder along the truck).
-        t.push(new THREE.CylinderGeometry(0.16, 0.16, 0.48, 12, 1, false, 0, Math.PI).rotateZ(Math.PI / 2).rotateY(Math.PI / 2).translate(0, 0.3, 0.2));
-        return true;
-      }, (p) => armorModel(p, 0)),
-      [MOTOR_SCOUT]: kitOr(this.group, (n, t) => fit(n, t, 'zsky/jeep', 0, 0, 0.55, -1, 0.85, Math.PI), (p) => armorModel(p, 0)),
-      [EntityKind.Tank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank0', 0, 0, 1.14, -1, 0.75, Math.PI / 2), (p) => armorModel(p, 1)),
-      [EntityKind.BattleTank]: kitOr(this.group, (n, t) => fit(n, t, 'q/tanks/tank2', 0, 0, 1.22, -1, 0.8, Math.PI / 2), (p) => armorModel(p, 2)),
+      [EntityKind.Tank]: kitOr(this.group, (n, t) => tracked(n, t, false), (p) => armorModel(p, 1)),
+      [EntityKind.BattleTank]: kitOr(this.group, (n, t) => tracked(n, t, true), (p) => armorModel(p, 2)),
       [EntityKind.OilWell]: oilWellModel(this.group),
       [EntityKind.FishingBoat]: fishingBoatModel(this.group),
       [EntityKind.OilPlatform]: platformModel(this.group),
@@ -843,6 +840,9 @@ export class EntityRenderer {
   }
 
   update(now: number, tickMs: number, camera: THREE.Camera) {
+    const dt = Math.max(0, Math.min(100, now - this.lastDraw));
+    const steering = 1 - Math.exp(-dt * 0.012), turning = 1 - Math.exp(-dt * 0.024);
+    this.lastDraw = now;
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
     this.placeShips(a);
     camera.updateMatrixWorld();
@@ -860,12 +860,14 @@ export class EntityRenderer {
     const unitScale = new THREE.Vector3(1.25, 1.25, 1.25);
     const tilt = new THREE.Quaternion();
     const zAxis = new THREE.Vector3(0, 0, 1);
+    const xAxis = new THREE.Vector3(1, 0, 0);
     let r = 0;
     let br = 0;
     this.barDt = this.bars.begin(now);
     this.rings.begin(now);
     this.contacts.count = 0;
     for (const e of this.ents.values()) {
+      const oldX = e.rx, oldZ = e.rz;
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
@@ -912,7 +914,7 @@ export class EntityRenderer {
         }
         y = Math.max(y, WATER_Y) + alt;
         q.setFromAxisAngle(up, heading);
-        if (bank) q.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), bank));
+        if (bank) q.multiply(tilt.setFromAxisAngle(zAxis, bank));
         // Parked planes are drawn smaller so a full airfield fits on its apron without overlaps.
         const k = e.landed ? 0.5 : 1;
         mat.compose(v.set(ax, y, az), q, scl.set(k, k, k));
@@ -926,49 +928,51 @@ export class EntityRenderer {
         const off = this.shipOffsets.get(e.id);
         const dx = off ? off[0] : 0, dz = off ? off[1] : 0;
         q.setFromAxisAngle(up, e.heading);
-        const roll = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), Math.sin(now / 900 + e.id) * 0.04);
-        q.multiply(roll);
+        q.multiply(tilt.setFromAxisAngle(zAxis, Math.sin(now / 900 + e.id) * 0.04));
         mat.compose(v.set(e.rx + dx, y, e.rz + dz), q, one);
         this.models[e.kind]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
-      } else if (e.kind === EntityKind.Scout && (this.playerAges[e.owner] ?? 0) >= 5) {
-        q.setFromAxisAngle(up, e.heading);
-        mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
-        this.models[MOTOR_SCOUT]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
-      } else if (this.chars.has(e.kind)) {
-        if (e.attacking) {
-          const t = this.ents.get(e.aux);
-          if (t) e.heading = Math.atan2(-(t.rx - e.rx), -(t.rz - e.rz));
-        }
-        const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 1e-3;
-        const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
-        q.setFromAxisAngle(up, e.heading);
-        mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
-        this.chars.push(e.kind, e.id, pose, now, mat, this.colors[e.owner] ?? this.colors[0]);
       } else {
-        // Working citizens bob gently so the economy looks alive.
-        const bob = e.working ? Math.abs(Math.sin(now / 180 + e.id)) * 0.06 : 0;
-        let lx = 0, lz = 0;
         if (e.attacking) {
-          const t = this.ents.get(e.aux);
-          if (t) e.heading = Math.atan2(-(t.rx - e.rx), -(t.rz - e.rz));
-          // Melee units lunge; ranged and siege recoil slightly.
-          const melee = (def.attack?.range ?? 0) < 1;
-          const k = Math.max(0, Math.sin(now / (melee ? 90 : 160) + e.id)) * (melee ? 0.16 : 0.05);
-          lx = -Math.sin(e.heading) * k * (melee ? 1 : -1);
-          lz = -Math.cos(e.heading) * k * (melee ? 1 : -1);
+          const target = this.ents.get(e.aux);
+          if (target) e.heading = Math.atan2(e.rx - target.rx, e.rz - target.rz);
         }
-        q.setFromAxisAngle(up, e.heading);
-        // Walking gait: a quick bounce and a slight sway while moving.
+        const motorized = (this.playerAges[e.owner] ?? 0) >= 5;
+        const drawn = motorized && e.kind === EntityKind.Scout ? MOTOR_SCOUT :
+          motorized && e.kind === EntityKind.SupplyWagon ? SUPPLY_TRUCK : e.kind;
+        const road = this.road[drawn];
+        const vehicle = !!road || def.armor === 'armor' || def.armor === 'siege';
+        const previous = e.facing ?? e.heading;
+        const delta = e.heading - previous;
+        const turn = Math.abs(delta) > Math.PI ? Math.atan2(Math.sin(delta), Math.cos(delta)) : delta;
+        e.facing = previous + turn * (vehicle ? steering : turning);
+        q.setFromAxisAngle(up, e.facing);
         const moving = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 1e-3;
-        let walk = 0;
-        if (moving) {
-          const ph = now / (def.armor === 'cavalry' ? 110 : 140) + e.id;
-          walk = Math.abs(Math.sin(ph)) * (def.armor === 'cavalry' ? 0.08 : 0.06);
-          q.multiply(tilt.setFromAxisAngle(zAxis, Math.sin(ph) * 0.06));
+        const color = this.colors[e.owner] ?? this.colors[0];
+        if (vehicle) {
+          const distance = Math.hypot(e.rx - oldX, e.rz - oldZ);
+          e.travel = (e.travel ?? 0) + distance;
+          if (road && road.count < CAP) {
+            road.angle.setX(road.count, e.travel / (road.radius * unitScale.x));
+            if (!road.count) road.angle.needsUpdate = true;
+          }
+          const pitch = moving ? 0.016 * Math.sin(e.travel * 10 + e.id) : 0;
+          const bank = moving ? THREE.MathUtils.clamp(turn * 0.048, -0.047, 0.047) : 0;
+          q.multiply(tilt.setFromAxisAngle(zAxis, bank));
+          q.multiply(tilt.setFromAxisAngle(xAxis, pitch));
+          mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
+          this.models[drawn]?.push(mat, color);
+        } else if (this.chars.has(e.kind)) {
+          const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
+          mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
+          this.chars.push(e.kind, e.id, pose, now, mat, color, camera.position.distanceToSquared(v) > 31 * 31);
+        } else {
+          // Fallback for a missing character asset.
+          const phase = now / 140 + e.id;
+          const bounce = moving || e.working ? Math.abs(Math.sin(phase)) * 0.06 : 0;
+          if (moving) q.multiply(tilt.setFromAxisAngle(zAxis, Math.sin(phase) * 0.06));
+          mat.compose(v.set(e.rx, y + bounce, e.rz), q, unitScale);
+          this.models[drawn]?.push(mat, color);
         }
-        mat.compose(v.set(e.rx + lx, y + bob + walk, e.rz + lz), q, unitScale);
-        const drawn = e.kind === EntityKind.SupplyWagon && (this.playerAges[e.owner] ?? 0) >= 5 ? SUPPLY_TRUCK : e.kind;
-        this.models[drawn]?.push(mat, this.colors[e.owner] ?? this.colors[0]);
       }
       if (!def.air && !def.naval && y > WATER_Y && this.contacts.count < CAP) {
         const width = def.building ? def.footprint * 1.65 : Math.max(0.88, def.radius * 3.1);
@@ -981,11 +985,11 @@ export class EntityRenderer {
         // Aircraft get their ring on the ground beneath them.
         const rx = def.air && e.airX !== undefined ? e.airX : e.rx, rz = def.air && e.airZ !== undefined ? e.airZ : e.rz;
         const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) : y;
-        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(s, 1, s));
+        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), scl.set(s, 1, s));
         if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
         // Units: the ring is the health ring, sized to the body.
         const k = def.radius > 0.45 ? def.radius / 0.4 : 1;
-        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), new THREE.Vector3(k, 1, k));
+        mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), scl.set(k, 1, k));
         const frac = Math.max(0, Math.min(1, e.hp / (e.maxHp || def.hp)));
         this.rings.push(mat, frac, this.bars.peek(e.id, frac), this.colors[e.owner] ?? this.colors[0]);
         r++;

@@ -147,13 +147,19 @@ models-src/   raw model sources (gitignored, not shipped)
 - The viewer includes alternate plots, capital standards, scaffolding, damage and wonders. In matches, plot variants are stable for each building. Three scaffold stages follow construction progress. A damaged variant appears below 43% health. Distant batches omit fine trim and most shadows. Cloth, mill sails and market figures move in the vertex shader. A single pooled point cloud draws chimney smoke.
 - The renderer skips ground models outside the camera with a margin for shadows and selection rings. Interpolation and visibility still run for every entity so the minimap stays current.
 
+### Land units and motion
+
+- Open `/units.html` on the development server to compare citizens, foot soldiers, cavalry and vehicles. Choose a motion, camera angle and team. This page uses the match renderer with a flat test map and stays out of the production build.
+- `src/render/characters.ts` samples the existing Quaternius skeletons once. `poses.ts` stores vertex positions in half-float textures and blends neighbouring samples in the colour and shadow passes. Each body or accessory batch shares geometry across all animation phases. Distant units beyond 31 tiles use fewer triangles and skip shadow casting. Horse, rider and gear share their timing.
+- `vehicles.ts` builds the wagon, supply truck, motor scout and armoured car. Each type uses two instanced meshes. The wheels turn inside the body draw using distance travelled. Steering, suspension, clothing variation and the scout and wagon model changes at Industrial age are visual only.
+
 ### Performance
 
 These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local architecture benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` sampled 60 fps. Adding `units=200&reveal=1` brought the starting count to 1,000 entities and sampled 54–58 fps at 90% resolution. Adding `town=1` as well started with 1,056 entities and sampled 50–56 fps at full resolution. Each run used five samples three seconds apart after a six-second warmup. These include buildings and off-camera units. The 60 fps target remains open for heavy scenes.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 231–238 draw calls and 0.69–0.75 million triangles. Adding `units=200&reveal=1&town=1` gave 987–992 units plus 64 buildings, 60 fps, 370–377 calls, 1.03–1.08 million triangles and 1.76–2.80 ms simulation time. The same town before unit batching drew 2.38–2.56 million triangles. These are five samples per run from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals after five seconds of warmup. The starting camera shows part of the map. Counts include off-camera units, and frame rates vary by machine and view.
 - **Effects** are pooled.
 - **Adaptive resolution** lowers the render resolution when the frame rate drops.
 - **Models** are compressed with meshopt: run `node scripts/compress-models.mjs`, and keep `GLTFLoader.setMeshoptDecoder`.
