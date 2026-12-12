@@ -9,7 +9,7 @@ const GLINT = '#78a3b2';
 /** Common construction details, shared by the city districts and their outlying buildings. */
 export class Halls extends Masonry {
   readonly p;
-  constructor(readonly age: number) {
+  constructor(readonly age: number, readonly variant = 0) {
     super();
     this.p = ARCHITECTURE[age];
   }
@@ -17,6 +17,7 @@ export class Halls extends Masonry {
   flag(x: number, z: number, y: number, size = 1) {
     this.box(x, z, y, 0.026, 0.026, size * 0.83, OAK);
     this.round(x, z, y + size * 0.82, 0.043, 0.09, BRAND.bronze, 0, 5);
+    this.motion = [1, x, 0];
     for (let i = 0; i < 3; i++) {
       const a = x + i * size * 0.15, b = a + size * 0.15;
       const u = z + (i % 2 ? 0.055 : 0), v = z + (i % 2 ? 0 : 0.055);
@@ -24,6 +25,7 @@ export class Halls extends Masonry {
       this.face([[a,h,u],[b,h-0.024,v],[b,h+size*0.26-0.024,v],[a,h+size*0.26,u]], TEAM, 0, 0.68);
       this.face([[b,h-0.024,v],[a,h,u],[a,h+size*0.26,u],[b,h+size*0.26-0.024,v]], TEAM);
     }
+    this.motion = [0, 0, 0];
   }
 
   cypress(x: number, z: number, h: number) {

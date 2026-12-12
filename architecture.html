@@ -31,6 +31,7 @@
     <img width="34" src="/brand/lycius-mark.svg" alt="Lycius">
     <h1>Architecture</h1>
     <label>Building <select id="building"></select></label>
+    <label>State <select id="condition"><option>Completed</option><option>Alternate</option><option>Capital</option><option>Construction</option><option>Damaged</option></select></label>
     <label>View <select id="view"><option value="23">Three-quarter</option><option value="0">Front</option><option value="145">Rear</option></select></label>
     <label>Team <select id="team"></select></label>
   </header>
@@ -49,7 +50,8 @@
     const building = document.querySelector('#building');
     const view = document.querySelector('#view');
     const team = document.querySelector('#team');
-    for (const k of architecturalKinds) building.add(new Option(ENTITY_DEFS[k].name, k));
+    for (const k of architecturalKinds) if (!ENTITY_DEFS[k].wonder) building.add(new Option(ENTITY_DEFS[k].name, k));
+    building.add(new Option('Wonders', '-1'));
     for (const player of PLAYER_COLORS) team.add(new Option(player.name, player.tint));
 
     // Render on demand. Copy each view into a flat canvas to keep one WebGL context for the whole sheet.
@@ -81,11 +83,18 @@
       main.replaceChildren();
       const matrix = new THREE.Matrix4().makeRotationY(Number(view.value) * Math.PI / 180);
       const tint = new THREE.Color(team.value);
-      camera.zoom = 4 / ENTITY_DEFS[kind].footprint;
+      const wonders = kind === -1;
+      const state = document.querySelector('#condition').value;
+      camera.zoom = wonders ? 0.91 : 4 / ENTITY_DEFS[kind].footprint;
       camera.updateProjectionMatrix();
-      for (const age of AGES.slice(ENTITY_DEFS[kind].minAge ?? 0)) {
+      const items = wonders ? architecturalKinds.filter(k => ENTITY_DEFS[k].wonder)
+        : AGES.slice(ENTITY_DEFS[kind].minAge ?? 0).map(() => kind);
+      for (const [index, k] of items.entries()) {
+        const def = ENTITY_DEFS[k];
+        const age = AGES[(def.minAge ?? 0) + (wonders ? 0 : index)];
         models.begin();
-        models.push(kind, age.id, matrix, tint);
+        models.push(k, age.id, matrix, tint, state === 'Alternate' ? 1 : state === 'Capital' ? 2 : 0,
+          false, state === 'Construction' ? 550 : 1000, state === 'Damaged');
         models.end();
         renderer.render(scene, camera);
         const figure = document.createElement('figure');
@@ -99,7 +108,8 @@
         const link = document.createElement('a');
         link.href = '/?map=pontic-forests&seed=5&town=1&ai=0&reveal=1&age=' + age.id;
         link.textContent = 'View town';
-        caption.append(numeral, age.name, link);
+        caption.append(numeral, wonders ? def.name : age.name);
+        if (!wonders) caption.append(link);
         figure.append(canvas, caption);
         main.append(figure);
       }

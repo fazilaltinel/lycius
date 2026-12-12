@@ -143,12 +143,21 @@ export function city(m: Halls) {
   const paving = age < 2 ? '#bca179' : age < 6 ? '#a29782' : '#979793';
   m.box(0, 0, -0.075, 3.98, 3.91, 0.115, paving, STONE);
   m.box(0, 0, 0.04, 0.79, 3.91, 0.009, p.trim, STONE);
+  // Cross lanes meet a narrower street between the front plots.
+  m.box(0, 0.72, 0.049, 3.94, 0.29, 0.009, p.secondary, STONE);
   centres[age](m);
   for (const s of [-1, 1]) {
     const medieval = age === 2;
     const x = s * (medieval ? 1.2 : 1.36);
     const z = medieval ? 1.03 : 1.31;
-    if (age >= 6 && s === 1) {
+    if (m.variant === 1 && s === -1 && !medieval) {
+      // A pair of shop houses on the smaller lots, staggered along the lane.
+      for (const k of [-1, 1]) {
+        const a = x + k * 0.267;
+        m.hall(a, z - k * 0.08, 0.04, 0.42, 0.69, k === 1 ? 0.46 : 0.71, k === 1 ? p.wall : p.secondary);
+        m.door(a, z - k * 0.08 + 0.36, 0.04, 0.13, 0.27);
+      }
+    } else if (age >= 6 && s === 1) {
       m.box(x, z, 0.04, 1.04, 0.88, 0.09, p.trim);
       m.box(x, z, 0.13, 0.92, 0.77, 0.025, '#678044');
       for (const a of [-0.24, 0.22]) m.cypress(x + a, z - a * 0.64, 0.65 + a);
@@ -172,6 +181,22 @@ export function city(m: Halls) {
     }
     m.cypress(s * 1.78, age === 4 ? 0.72 : 0.55, 0.85 + s * 0.17);
     m.cypress(s * 1.75, -1.68, 1.02 - s * 0.17);
+  }
+  if (m.variant === 2) {
+    // The paired standards on dressed piers distinguish a capital at any zoom.
+    for (const s of [-1, 1]) {
+      const x = s * 0.58;
+      const y = age === 2 ? 1.11 : 0.06;
+      m.box(x, 1.76, y, 0.22, 0.24, 0.32, p.trim, STONE);
+      m.box(x, 1.76, y + 0.32, 0.26, 0.27, 0.062, BRAND.bronze);
+      m.flag(x, 1.76, y + 0.382, 1.19);
+    }
+  }
+  if (age === 1 || age === 3) {
+    m.round(0, 1.33, 0.054, 0.268, 0.19, p.secondary, 0.265, 10, STONE);
+    m.round(0, 1.33, 0.244, 0.22, 0.015, '#325858');
+    for (const x of [-0.2, 0.2]) m.box(x, 1.33, 0.22, 0.039, 0.055, 0.34, OAK);
+    m.box(0, 1.33, 0.56, 0.51, 0.054, 0.06, OAK);
   }
   if (age >= 4) {
     m.round(0, 1.38, 0.05, 0.33, 0.1, p.trim, 0.35, 12);

@@ -34,6 +34,16 @@ function library(m: Halls) {
 }
 
 function market(m: Halls) {
+  // Two porters share the market mesh, moving along opposite sides of the aisle.
+  for (const s of [-1, 1]) {
+    const x = s * 0.126;
+    m.motion = [3, s * 1.31, 0];
+    m.round(x, 0.61, 0.012, 0.052, 0.13, SHADE, 0.038, 5);
+    m.round(x, 0.61, 0.142, 0.065, 0.13, s === 1 ? TEAM : BRAND.limestone, 0.061, 5);
+    m.round(x, 0.61, 0.272, 0.042, 0.076, '#ad734f', 0.046, 6);
+    m.box(x, 0.61 - s * 0.063, 0.15, 0.126, 0.078, 0.105, OAK, BOARD);
+    m.motion = [0, 0, 0];
+  }
   yard(m);
   m.hall(0, -0.81, 0, 2.43, 0.91, 0.85);
   m.door(0, -0.345, 0, 0.42, 0.61);
@@ -119,17 +129,34 @@ function workshop(m: Halls) {
   for (let i = 0; i < 4; i++) m.box(-0.62, 0.65 + i * 0.17, 0, 1.11, 0.151, 0.19, OAK, BOARD);
 }
 
+function windmill(m: Halls) {
+  m.round(0.7, -0.93, 0.03, 0.39, 1.17, m.p.trim, 0.265, 10, STONE);
+  m.round(0.7, -0.93, 1.2, 0.36, 0.4, m.p.roof, 0, 10);
+  m.door(0.7, -0.593, 0.034, 0.16, 0.29);
+  m.motion = [2, 0.7, 1.08];
+  for (const s of [-1, 1]) {
+    m.box(0.7 + s * 0.33, -0.478, 1.054, 0.68, 0.047, 0.052, SHADE);
+    m.box(0.7, -0.478, 1.08 + s * 0.33, 0.052, 0.047, 0.68, SHADE);
+    m.box(0.7 + s * 0.46, -0.47, 1.08 + s * 0.071, 0.42, 0.018, 0.144, m.p.trim, BOARD);
+    m.box(0.7 - s * 0.071, -0.47, 1.08 + s * 0.46, 0.144, 0.018, 0.42, m.p.trim, BOARD);
+  }
+  m.box(0.7, -0.459, 1.08, 0.143, 0.098, 0.143, OAK);
+  m.motion = [0, 0, 0];
+}
+
 function farm(m: Halls) {
   m.box(0, 0, -0.04, 2.89, 2.88, 0.074, '#805632', BOARD);
   m.hall(-0.61, -0.88, 0.034, 1.21, 0.81, 0.59, m.p.secondary);
   m.door(-0.61, -0.46, 0.034, 0.28, 0.39);
   m.flag(-0.12, -0.33, 0.034, 1.18);
+  const mill = m.age >= 2 && m.age < 5 && m.variant !== 1;
+  if (mill) windmill(m);
   if (m.age >= 5) {
     m.round(0.3, -0.96, 0.034, 0.24, 0.97, '#bfbead', 0.24, 10, BOARD);
     m.round(0.3, -0.96, 1, 0.27, 0.23, m.p.roof, 0, 10);
   }
   for (let i = 0; i < 12; i++) {
-    const x = -1.265 + i * 0.23, d = i < (m.age >= 5 ? 9 : 6) ? 1.56 : 2.62;
+    const x = -1.265 + i * 0.23, d = mill || i < (m.age >= 5 ? 9 : 6) ? 1.56 : 2.62;
     const paint = i < 6 ? ['#dfa842', '#e8bd56', '#d49b39'][i % 3] : i % 2 ? '#92a543' : '#81953e';
     const h = i < 6 ? 0.17 : 0.11;
     m.slope(x, 1.31 - d / 2, 0.034, 0.211, d, h, 0.124, d - 0.08, paint, STONE);
@@ -142,6 +169,11 @@ function farm(m: Halls) {
     }
   }
   rails(m, 1.386, -0.57, 1.59);
+  if (m.variant === 1) {
+    m.box(-1.18, 1.03, 0.19, 0.37, 0.49, 0.21, OAK, BOARD);
+    for (const x of [-1.385, -0.975]) m.box(x, 1.03, 0.07, 0.045, 0.27, 0.26, SHADE);
+    m.box(-1.18, 1.03, 0.4, 0.34, 0.43, 0.18, '#cdaa58', BOARD);
+  }
 }
 
 function woodCamp(m: Halls) {

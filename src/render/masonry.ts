@@ -34,23 +34,41 @@ function finishes() {
 let texture: THREE.DataTexture | undefined;
 
 /** One lighting pass for the whole building, including owner-dyed cloth and trim. */
-export function masonryMaterial() {
+export function masonryMaterial(clock = { value: 0 }) {
   const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
   const map = texture ??= finishes();
   mat.customProgramCacheKey = () => 'masonry';
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.finishes = { value: map };
-    shader.vertexShader = 'attribute vec4 finish; varying vec3 vFinish;\n' + shader.vertexShader.replace(
+    shader.uniforms.settlementTime = clock;
+    shader.vertexShader = 'attribute vec4 finish; attribute vec3 motion; uniform float settlementTime; varying vec3 vFinish;\n' + shader.vertexShader.replace(
       '#include <color_vertex>',
       `vFinish = finish.xyz;
-       vColor = vec4(color * mix(vec3(1.), instanceColor, finish.w), 1.);`
-    );
+       float lot = fract(dot(instanceMatrix[3].xz, vec2(0.371, 0.739)));
+       vec3 patina = mix(vec3(.84,.79,.73), vec3(1.07,1.03,.98), lot);
+       vColor = vec4(color * mix(patina, instanceColor, finish.w), 1.);`
+    ).replace('#include <begin_vertex>', `
+       #include <begin_vertex>
+       float time = settlementTime + lot * 9.;
+       if (motion.x == 1.) {
+         float ripple = sin(5. * time - motion.y * 10.);
+         transformed.z += motion.y * .19 * ripple;
+         transformed.y += motion.y * .052 * sin(3. * time - motion.y * 6.);
+       } else if (motion.x == 2.) {
+         float a = time * .91;
+         transformed.xy = motion.yz + mat2(cos(a),sin(a),-sin(a),cos(a)) * (position.xy - motion.yz);
+       } else if (motion.x == 3.) {
+         transformed.z += .57 * sin(time * .83 + motion.y);
+         transformed.y += .012 * abs(sin(time * 6.));
+       }`);
     shader.fragmentShader = 'uniform sampler2D finishes; varying vec3 vFinish;\n' + shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
        vec4 weights = max(vec4(0.), 1. - abs(vFinish.z - vec4(1., 2., 3., 4.)));
        vec4 detail = texture2D(finishes, vFinish.xy);
-       diffuseColor.rgb *= 1. + dot(weights, detail * 1.25 - 1.);`
+       diffuseColor.rgb *= 1. + dot(weights, detail * 1.25 - 1.);
+       float mottling = texture2D(finishes, vFinish.xy * .24 + .27).r;
+       diffuseColor.rgb *= 1. + (mottling - .78) * dot(weights.xyz, vec3(.42, .57, .29));`
     );
   };
   return mat;
@@ -58,6 +76,9 @@ export function masonryMaterial() {
 
 /** Bake outward-facing panels with their own hard edges, UVs and foot shading. Coordinates start at the floor. */
 export class Masonry {
+  // Baked motion tags let flags, mill sails and market figures share the building draw.
+  motion: [number, number, number] = [0, 0, 0];
+  private movement: number[] = [];
   private positions: number[] = [];
   private colors: number[] = [];
   private finishes: number[] = [];
@@ -70,11 +91,13 @@ export class Masonry {
     const c = this.color.set(team ? 0xffffff : paint);
     const [a, b, d] = points;
     const dx = b[0] - a[0], dz = b[2] - a[2];
-    const width = Math.hypot(dx, dz);
+    const width = Math.hypot(dx, dz) || 1;
     const height = Math.hypot(d[1] - a[1], ((d[2] - a[2]) * dx - (d[0] - a[0]) * dz) / width);
     for (let i = 0; i < points.length; i++) {
       const [x, y, z] = points[i];
-      const k = i < 2 ? shade : 1;
+      const k = (i < 2 ? shade : 1) * (y < 0.09 && surface && shade < 1 ? 0.69 : 1);
+      const [tag, u, v] = this.motion;
+      this.movement.push(tag, tag === 1 ? x - u : u, v);
       this.positions.push(x, y, z);
       this.colors.push(c.r * k, c.g * k, c.b * k);
       this.finishes.push(((x - a[0]) * dx + (z - a[2]) * dz) / width, i < 2 ? 0 : height, surface, +team);
@@ -126,10 +149,39 @@ export class Masonry {
     }
   }
 
-  geometry() {
+  geometry(mirror = false, distant = false, damaged = false) {
+    // Keep the same foundation and silhouette at distance. Remove fine trim, never big wall panels.
+    const positions = this.positions;
+    if (distant) {
+      const kept: number[] = [];
+      for (let i = 0; i < this.indices.length; i += 3) {
+        const a = this.indices[i] * 3, b = this.indices[i + 1] * 3, c = this.indices[i + 2] * 3;
+        const ux = positions[b] - positions[a], uy = positions[b+1] - positions[a+1], uz = positions[b+2] - positions[a+2];
+        const vx = positions[c] - positions[a], vy = positions[c+1] - positions[a+1], vz = positions[c+2] - positions[a+2];
+        const area = (uy*vz-uz*vy)**2 + (uz*vx-ux*vz)**2 + (ux*vy-uy*vx)**2;
+        if (area > 0.00024 || this.finishes[this.indices[i] * 4 + 3]) kept.push(this.indices[i], this.indices[i+1], this.indices[i+2]);
+      }
+      this.indices = kept;
+    }
+    for (let i = 0; i < positions.length; i += 3) {
+      const x = positions[i], y = positions[i+1], z = positions[i+2];
+      if (damaged && y > 0.08) {
+        // Sink and scorch one corner. Equal coordinates deform together, keeping the roof closed.
+        const scar = Math.min(1, Math.max(0, 0.2 + x * 0.93 - z * 0.17 + Math.sin(z * 11 + x * 7) * 0.078));
+        positions[i+1] -= (y - 0.08) * scar * 0.32;
+        for (let j = 0; j < 3; j++) this.colors[i+j] *= 1 - scar * 0.88;
+        this.movement[i] = 0;
+      }
+      if (mirror) {
+        positions[i] = -x;
+        if (this.movement[i] === 2) this.movement[i+1] *= -1;
+      }
+    }
+    if (mirror) this.indices.reverse();
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(this.positions, 3));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.colors, 3));
+    g.setAttribute('motion', new THREE.Float32BufferAttribute(this.movement, 3));
     g.setAttribute('finish', new THREE.Float32BufferAttribute(this.finishes, 4));
     g.setIndex(this.indices);
     g.computeVertexNormals();

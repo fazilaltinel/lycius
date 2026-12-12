@@ -43,6 +43,39 @@ describe('age architecture', () => {
     }
   });
 
+  it('keeps every wonder inside its lot and preserves its original style across ages', () => {
+    for (const def of Object.values(ENTITY_DEFS).filter(d => d.wonder)) {
+      const group = new Group();
+      const buildings = new Architecture(group, new FogLayer(4));
+      buildings.push(def.kind, def.minAge!, matrix, tint);
+      buildings.push(def.kind, 7, matrix, tint);
+      expect(group.children).toHaveLength(1);
+      const g = (group.children[0] as InstancedMesh).geometry;
+      g.computeBoundingBox();
+      const { min, max } = g.boundingBox!;
+      expect(Math.max(-min.x, -min.z, max.x, max.z), def.name).toBeLessThanOrEqual(2);
+      expect(g.index!.count / 3).toBeLessThan(3500);
+    }
+  });
+
+  it('switches stage, damage, capital and distance without duplicating a completed model', () => {
+    const group = new Group();
+    const buildings = new Architecture(group, new FogLayer(4));
+    const city = (variant: number, far = false, progress = 1000, damaged = false) => {
+      buildings.begin();
+      buildings.push(E.City, 3, matrix, tint, variant, far, progress, damaged);
+      buildings.end();
+      return (group.children.find(m => m.visible) as InstancedMesh).geometry;
+    };
+    const complete = city(0);
+    expect(city(1)).not.toBe(complete);
+    expect(city(2)).not.toBe(complete);
+    expect(city(0, true).index!.count).toBeLessThan(complete.index!.count);
+    expect(city(0, false, 80)).not.toBe(city(0, false, 780));
+    expect(city(0, false, 1000, true)).not.toBe(complete);
+    expect(city(0)).toBe(complete);
+  });
+
   it('reuses unchanged buffers and refreshes construction and owner colours independently', () => {
     const group = new Group();
     const buildings = new Architecture(group, new FogLayer(4));
@@ -79,7 +112,7 @@ describe('age architecture', () => {
     buildings.end();
     expect(original.visible).toBe(false);
     expect(group.children[1].visible).toBe(true);
-    expect(buildings.push(E.Pyramids, 1, matrix, tint)).toBe(false);
+    expect(buildings.push(E.Pyramids, 1, matrix, tint)).toBe(true);
   });
 });
 

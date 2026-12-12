@@ -225,7 +225,11 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     for (const ev of m.events) handleEvent(ev);
     // After the events, so a razed city's name is still there for its alert.
     cityNames.clear();
-    for (const [id, name] of m.cities) cityNames.set(id, name);
+    scene.entities.capitals.clear();
+    for (const [id, name] of m.cities) {
+      cityNames.set(id, name);
+      if (CAPITALS.has(name)) scene.entities.capitals.add(id);
+    }
     // Completion notices for your own buildings.
     for (const e of scene.entities.ents.values()) {
       if (e.owner !== LOCAL || !ENTITY_DEFS[e.kind].building) continue;

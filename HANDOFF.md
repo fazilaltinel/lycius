@@ -143,7 +143,8 @@ models-src/   raw model sources (gitignored, not shipped)
 
 - Open `/architecture.html` on the development server to compare a building across its playable ages. The viewer uses the game models and links to the same town at each age. Like the brand sheet, it stays out of the production build.
 - `src/render/architecture.ts` batches each building kind by the owner's age. Scenes share the geometry and a generated 128×128 texture. A vertex mask gives flags and trim their player colour in the same draw. Static buildings only upload changed instance buffers.
-- `city.ts` defines eight city centres. `districts.ts` defines the outlying buildings. Both use `halls.ts` and `masonry.ts` with finishes from `src/data/architecture.ts`. Wonders, oil facilities, air defences and silos retain their dedicated models in `entities.ts`. Roads use four surface styles and stop under the square city plinth.
+- `city.ts` defines eight city centres. `districts.ts` defines the outlying buildings. Both use `halls.ts` and `masonry.ts` with finishes from `src/data/architecture.ts`. The eight wonders in `landmarks.ts` keep their original age. Oil facilities, air defences and silos combine new service courts with the machinery in `entities.ts`. Roads use four surface styles and stop under the square city plinth.
+- The viewer includes alternate plots, capital standards, scaffolding, damage and wonders. In matches, plot variants are stable for each building. Three scaffold stages follow construction progress. A damaged variant appears below 43% health. Distant batches omit fine trim and most shadows. Cloth, mill sails and market figures move in the vertex shader. A single pooled point cloud draws chimney smoke.
 - The renderer skips ground models outside the camera with a margin for shadows and selection rings. Interpolation and visibility still run for every entity so the minimap stays current.
 
 ### Performance

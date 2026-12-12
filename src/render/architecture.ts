@@ -1,6 +1,9 @@
 import * as THREE from 'three';
+import { hash2 } from '../sim/rng';
 import { AGES } from '../data/ages';
-import { EntityKind } from '../data/entities';
+import { ENTITY_DEFS, EntityKind } from '../data/entities';
+import { serviceYard, landmark, site } from './landmarks';
+import { Chimneys } from './chimneys';
 import { city } from './city';
 import { districts } from './districts';
 import { Halls } from './halls';
@@ -24,7 +27,8 @@ const builders: Partial<Record<EntityKind, (m: Halls) => void>> = {
 };
 
 /** Building kinds with age-specific art, also used by the development model viewer. */
-export const architecturalKinds = Object.keys(builders).map(Number);
+export const architecturalKinds = [...Object.keys(builders).map(Number),
+  ...Object.values(ENTITY_DEFS).filter(def => def.wonder).map(def => def.kind)];
 
 const geometry = new Map<number, THREE.BufferGeometry>();
 
@@ -57,44 +61,84 @@ class BuildingBatch extends THREE.InstancedMesh {
 
 /** Each scene owns its fog material and instance buffers. Only the immutable geometry is shared. */
 export class Architecture {
-  private material = masonryMaterial();
+  private clock = { value: 0 };
+  private material = masonryMaterial(this.clock);
+  private smoke?: Chimneys;
   private meshes = new Map<number, BuildingBatch>();
 
-  constructor(private parent: THREE.Object3D, fog: FogLayer) {
+  constructor(private parent: THREE.Object3D, private fog: FogLayer) {
     fog.apply(this.material);
   }
 
-  begin() {
+  begin(now = 0) {
+    this.clock.value = now * 0.001;
     for (const mesh of this.meshes.values()) mesh.count = 0;
   }
 
-  push(kind: EntityKind, age: number, matrix: THREE.Matrix4, tint: THREE.Color) {
+  push(kind: EntityKind, age: number, matrix: THREE.Matrix4, tint: THREE.Color,
+    variant = 0, distant = false, progress = 1000, damaged = false) {
+    const def = ENTITY_DEFS[kind];
+    if (!def.building) return false;
     const build = builders[kind];
-    if (!build) return false;
-    const key = kind * AGES.length + age;
+    const service = !build && !def.wonder;
+    const stage = progress < 1000 ? 1 + Math.floor(progress / 334) : 0;
+    if (def.wonder || service) {
+      variant = 0;
+      age = def.minAge ?? 0;
+    }
+    if (stage) {
+      damaged = distant = false;
+      variant = 0;
+    }
+    // Distant towns keep their distinctive roofs but omit small trim and the ambient effects.
+    const key = stage ? -(def.footprint * 4 + stage) :
+      ((kind * AGES.length + age) * 3 + variant) * 4 + Number(distant) * 2 + Number(damaged);
     let mesh = this.meshes.get(key);
     if (!mesh) {
       let geo = geometry.get(key);
       if (!geo) {
-        const m = new Halls(age);
-        build(m);
-        geo = m.geometry();
+        const m = new Halls(age, variant);
+        if (stage) site(m, def.footprint, stage);
+        else if (build) build(m);
+        else if (def.wonder) landmark(m, kind);
+        else serviceYard(m, def.footprint);
+        if (damaged) {
+          for (let i = 0; i < 18; i++) {
+            const x = def.footprint * (hash2(i, kind, 3) * 0.52 - 0.12);
+            const z = def.footprint * (0.28 + hash2(i, kind, 4) * 0.14);
+            const size = 0.09 + hash2(i, kind, 6) * 0.18;
+            m.slope(x, z, 0.045, size, size, 0.05 + size * 0.74, 0.08, 0.061, i % 2 ? '#73675a' : '#423e39', 1);
+          }
+        }
+        geo = m.geometry(variant === 1 && kind !== EntityKind.Dock, distant, damaged);
         // The road markings sit nearly 0.05 above terrain. Hide their ends under the plaza.
-        if (kind === EntityKind.City) geo.translate(0, 0.035, 0);
+        if (kind === EntityKind.City && !stage) geo.translate(0, 0.035, 0);
+        if (kind === EntityKind.OilPlatform && !stage) geo.translate(0, 0.5, 0);
         geometry.set(key, geo);
       }
       mesh = new BuildingBatch(geo, this.material, CAP);
-      mesh.castShadow = mesh.receiveShadow = true;
+      mesh.receiveShadow = true;
+      mesh.castShadow = !distant || def.footprint === 4;
       mesh.frustumCulled = false;
       mesh.count = 0;
       this.meshes.set(key, mesh);
       this.parent.add(mesh);
     }
     mesh.push(matrix, tint);
-    return true;
+    if (!stage && !distant && this.clock.value && (damaged || kind === EntityKind.Factory || (kind === EntityKind.City && age === 5))) {
+      const p = matrix.elements;
+      const smoke = this.smoke ??= new Chimneys(this.parent, this.fog);
+      const sign = variant === 1 ? -1 : 1;
+      if (damaged) smoke.plume(p[12] + 0.27 * sign, p[13] + 0.82, p[14], this.clock.value, true);
+      else if (kind === EntityKind.City) smoke.plume(p[12] + 1.16 * sign, p[13] + 2.11, p[14] - 1.18, this.clock.value, false);
+      else smoke.plume(p[12] - 0.52 * sign, p[13] + 2, p[14] - 1.2, this.clock.value, false);
+    }
+    // The bespoke machinery sits on top of its service court.
+    return !!stage || !service;
   }
 
   end() {
+    this.smoke?.end();
     for (const mesh of this.meshes.values()) mesh.visible = mesh.count > 0;
   }
 }
