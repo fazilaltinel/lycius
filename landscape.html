@@ -25,6 +25,8 @@
     <h1>Landscapes</h1>
     <label>Map <select></select></label>
     <button>Reset view</button>
+    <button id="land">Oil seep</button>
+    <button id="sea">Offshore oil</button>
     <a>Play this map</a>
   </header>
   <script type="module">
@@ -32,6 +34,7 @@
     import '@fontsource/cinzel/600.css';
     import { GameScene } from './src/render/scene';
     import { generateMap } from './src/sim/mapgen';
+    import { DepositKind, Terrain } from './src/data/terrain';
     import { mapStyle } from './src/data/maps';
     import { loadAssets } from './src/render/assets';
 
@@ -57,8 +60,26 @@
       game.camera.dist = 16;
       game.camera.target.set(x + .5, game.groundY(x, z) + .55, z + .5);
     }
+    const { map, camera } = game;
+    const deposits = map.deposits.filter(d => d.kind === DepositKind.Oil);
+    const focus = new URLSearchParams(location.search).get('oil');
+    function inspect(id, offshore) {
+      const sites = deposits.filter(d => (map.terrain[d.y * map.size + d.x] <= Terrain.Shallows) === offshore);
+      const button = document.getElementById(id);
+      button.disabled = !sites.length;
+      let next = 0;
+      button.onclick = () => {
+        const d = sites[next++ % sites.length];
+        game.setOilVisible(true);
+        camera.dist = 12;
+        camera.lookAt(d.x + .5, d.y + .5);
+      };
+      if (focus === id) button.click();
+    }
     reset();
-    document.querySelector('button').onclick = reset;
+    inspect('land', false);
+    inspect('sea', true);
+    document.querySelector('button').onclick = () => { game.setOilVisible(false); reset(); };
     let prev = performance.now();
     function draw(now) {
       game.render(Math.min(.06, (now - prev) / 1000), now, 100);

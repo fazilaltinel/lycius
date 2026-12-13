@@ -61,7 +61,8 @@ function rockMaterial(winter: boolean, ore: boolean) {
 
 /** Build low ridgelines over impassable mountain tiles and keep ore distinct from ordinary rock. */
 export function outcrops(map: MapData, height: (map: MapData, x: number, z: number) => number,
-  waterY: number, register: (mesh: THREE.InstancedMesh, index: number, x: number, z: number, radius: number) => void) {
+  waterY: number, register: (mesh: THREE.InstancedMesh, index: number, x: number, z: number, radius: number) => void,
+  oil: THREE.Group) {
   const group = new THREE.Group();
   const look = climateLook(map.climate), size = map.size;
   const ridges: number[] = [], beaches: number[] = [], fords: number[] = [];
@@ -78,12 +79,12 @@ export function outcrops(map: MapData, height: (map: MapData, x: number, z: numb
   const ores = map.deposits.filter(d => d.kind === DepositKind.Ore);
   const shape = cleftRock();
   const mat = new THREE.Matrix4(), tint = new THREE.Color();
-  function batch(name: string, count: number, ore = false) {
+  function batch(name: string, count: number, ore = false, parent = group) {
     const mesh = new THREE.InstancedMesh(shape, rockMaterial(look.snowPeaks, ore), count);
     mesh.name = name;
     mesh.castShadow = mesh.receiveShadow = true;
     mesh.count = 0;
-    if (count) group.add(mesh);
+    if (count) parent.add(mesh);
     return mesh;
   }
   function place(mesh: THREE.InstancedMesh, x: number, z: number, angle: number, w: number, h: number,
@@ -132,6 +133,21 @@ export function outcrops(map: MapData, height: (map: MapData, x: number, z: numb
       const y = Math.max(waterY, height(map, px, pz)) - r * .07;
       place(crossing, px, pz, hash2(i, j, 65) * 6.28, r, .51 * r, r * .8,
         '#cfc4ad', .76 + .49 * hash2(i, j, 66), y);
+    }
+  }
+  // Two uneven clusters of fractured shale at the seep, cleared by foundations.
+  const seeps = map.deposits.filter(d => d.kind === DepositKind.Oil && map.terrain[d.y * size + d.x] > Terrain.Shallows);
+  const shale = batch('Oil shale', seeps.length * 14, false, oil);
+  shale.castShadow = false;
+  for (const d of seeps) {
+    const start = hash2(d.x, d.y, 65) * 6.28;
+    for (let j = 0; j < 14; j++) {
+      const a = start + (j < 8 ? 0 : 2.74) + (hash2(d.x, j, 17) - .5) * 1.38;
+      const r = .72 + .35 * hash2(d.y, j, 24);
+      const x = d.x + .5 + Math.cos(a) * r, z = d.y + .5 + Math.sin(a) * r * .82;
+      const w = j % 4 ? .04 + hash2(d.x, j, 44) * .067 : .16 + hash2(d.y, j, 66) * .073;
+      place(shale, x, z, a + 1.4, w, w * .59, w * .68, look.rock, .47 + .43 * hash2(d.y, j, 31));
+      register(shale, shale.count - 1, x, z, w);
     }
   }
   const mineral = batch('Ore', ores.length * 9, true);

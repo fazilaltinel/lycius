@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { oilSurface } from './oil';
 import { outcrops } from './outcrops';
 import { woodland } from './woodland';
 import { DepositKind, SEA_LEVEL, Terrain } from '../data/terrain';
@@ -197,8 +198,12 @@ export function buildTerrain(map: MapData) {
   const trees = woodland(map, sampleHeight, clearing.register, wind);
   group.add(trees.group);
   group.add(understory(map, clearing, wind));
-  group.add(outcrops(map, sampleHeight, WATER_Y, clearing.register));
-  group.add(buildDeposits(map));
+  const oil = new THREE.Group();
+  oil.name = 'oil';
+  oil.visible = false;
+  group.add(oil);
+  group.add(outcrops(map, sampleHeight, WATER_Y, clearing.register, oil));
+  group.add(buildDeposits(map, oil, ground.geometry.getAttribute('position') as THREE.BufferAttribute, wind));
   return { group, ground, water, trees, clearing };
 }
 
@@ -333,13 +338,9 @@ function rareModel(kind: DepositKind): THREE.BufferGeometry | null {
   return mergeGeometries(parts)!;
 }
 
-function buildDeposits(map: MapData): THREE.Group {
+function buildDeposits(map: MapData, oil: THREE.Group, ground: THREE.BufferAttribute, time: { value: number }): THREE.Group {
   const group = new THREE.Group();
   const rares = map.deposits.filter((d) => d.kind >= DepositKind.Spices && d.kind <= DepositKind.Horses);
-  const wet = (d: { x: number; y: number }) => map.terrain[d.y * map.size + d.x] <= Terrain.Shallows;
-  const oils = map.deposits.filter((d) => d.kind === DepositKind.Oil && !wet(d));
-  const seaOils = map.deposits.filter((d) => d.kind === DepositKind.Oil && wet(d));
-
   const m = new THREE.Matrix4();
   const q = new THREE.Quaternion();
   const e = new THREE.Euler();
@@ -364,54 +365,20 @@ function buildDeposits(map: MapData): THREE.Group {
     group.add(mesh);
   }
 
-  // Oil: an irregular tar seep with a stained rim and a glossy surface.
-  // Hidden until the player reaches the Industrial age (see GameScene.setOilVisible).
-  const oil = new THREE.Group();
-  oil.name = 'oil';
-  oil.visible = false;
-  const seep = (seed: number) => {
-    const shape = new THREE.Shape();
-    const pts = 11;
-    for (let k = 0; k <= pts; k++) {
-      const a = (k / pts) * Math.PI * 2;
-      const r = 0.5 + hash2(seed, k % pts, 31) * 0.25;
-      const x = Math.cos(a) * r, y = Math.sin(a) * r;
-      if (k === 0) shape.moveTo(x, y); else shape.lineTo(x, y);
-    }
-    return new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2);
-  };
-  const rimMat = new THREE.MeshLambertMaterial({ color: '#5b4a39', polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-  const tarMat = new THREE.MeshPhongMaterial({ color: '#1f1b17', shininess: 140, specular: new THREE.Color('#9a8a6a'), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  for (const d of oils) {
-    const px = d.x + 0.5, pz = d.y + 0.5;
-    const y = sampleHeight(map, px, pz) + 0.06;
-    const rim = new THREE.Mesh(seep(d.x * 7 + d.y), rimMat);
-    rim.scale.set(1.5, 1, 1.3);
-    rim.position.set(px, y, pz);
-    const tar = new THREE.Mesh(seep(d.x * 13 + d.y * 3), tarMat);
-    tar.scale.set(1.05, 1, 0.9);
-    tar.position.set(px, y + 0.01, pz);
-    oil.add(rim, tar);
+  const sites = map.deposits.filter(d => d.kind === DepositKind.Oil)
+    .map(d => ({ x: d.x, y: d.y, wet: map.terrain[d.y * map.size + d.x] <= Terrain.Shallows }));
+  if (sites.length) oil.add(oilSurface(sites, map.size, ground, WATER_Y, time));
+  const seaOils = sites.filter(d => d.wet);
+  if (seaOils.length) {
+    const buoyGeo = mergeGeometries([
+      painted(new THREE.CylinderGeometry(0.09, 0.12, 0.2, 8).translate(0, 0.08, 0), '#c9503f'),
+      painted(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 4).translate(0, 0.32, 0), '#3a3f38'),
+      painted(new THREE.BoxGeometry(0.12, 0.08, 0.02).translate(0.06, 0.42, 0), '#e4d3b2'),
+    ])!;
+    const buoys = new THREE.InstancedMesh(buoyGeo, new THREE.MeshLambertMaterial({ vertexColors: true }), seaOils.length);
+    seaOils.forEach((d, i) => buoys.setMatrixAt(i, m.makeTranslation(d.x + 1.1, WATER_Y, d.y + .1)));
+    oil.add(buoys);
   }
-  // Offshore fields: a dark sheen on the water with a marker buoy.
-  const slickMat = new THREE.MeshPhongMaterial({ color: '#16130f', shininess: 160, specular: new THREE.Color('#b6a7d8'), transparent: true, opacity: 0.75, depthWrite: false });
-  const buoyGeo = mergeGeometries([
-    painted(new THREE.CylinderGeometry(0.09, 0.12, 0.2, 8).translate(0, 0.08, 0), '#c9503f'),
-    painted(new THREE.CylinderGeometry(0.02, 0.02, 0.3, 4).translate(0, 0.32, 0), '#3a3f38'),
-    painted(new THREE.BoxGeometry(0.12, 0.08, 0.02).translate(0.06, 0.42, 0), '#e4d3b2'),
-  ])!;
-  const buoyMat = new THREE.MeshLambertMaterial({ vertexColors: true });
-  for (const d of seaOils) {
-    const px = d.x + 0.5, pz = d.y + 0.5;
-    const slick = new THREE.Mesh(seep(d.x * 5 + d.y * 11), slickMat);
-    slick.scale.set(1.6, 1, 1.3);
-    slick.position.set(px, WATER_Y + 0.02, pz);
-    const buoy = new THREE.Mesh(buoyGeo, buoyMat);
-    buoy.position.set(px + 0.6, WATER_Y, pz - 0.4);
-    slick.renderOrder = 3;
-    oil.add(slick, buoy);
-  }
-  group.add(oil);
 
   // Fish: rings on the water and fins breaking the surface. Whales: a dark back and a blow.
   const fish = map.deposits.filter((d) => d.kind === DepositKind.Fish);
