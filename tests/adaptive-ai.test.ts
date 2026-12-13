@@ -20,6 +20,27 @@ function position(age = 6, mapType: 'anatolian-plateau' | 'two-continents' = 'an
 }
 
 describe('adaptive computer opponents', () => {
+  it('adapts the opening and unit preference to national strengths', () => {
+    const { w } = position(2);
+    const strategy = (nation: string) => {
+      w.players[0].setup.nation = nation;
+      const ai = new AiPlayer(w, 0, 'hard');
+      return { mix: ai['mix'](ai['view']()), start: ai['profile'].firstAttack };
+    };
+    const raider = strategy('kutaria'), engineer = strategy('hattora');
+    expect(raider.start).toBeLessThan(engineer.start);
+    expect(raider.mix.cavalry).toBeGreaterThan(engineer.mix.cavalry);
+    expect(engineer.mix.siege).toBeGreaterThan(raider.mix.siege);
+  });
+
+  it('buys food before industrial goods during a famine', () => {
+    const { ai, spawn, orders, issue, w } = position();
+    spawn(K.Market);
+    Object.assign(w.players[0].res, { wealth: w.prices[0], food: 0, metal: 0, timber: 500 });
+    ai['trade'](ai['view'](), issue);
+    expect(orders[0]).toEqual({ type: 'trade', resource: 'food', buy: true, lots: 1 });
+  });
+
   it('reserves openings at workplaces and uses the next available resource', () => {
     const { ai, issue, orders, w, spawn } = position(0);
     const farm = spawn(K.Farm), camp = spawn(K.WoodCamp, 0, 5);

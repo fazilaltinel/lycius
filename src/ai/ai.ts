@@ -1,3 +1,5 @@
+import { STRATEGIES } from '../data/strategies';
+import { nationOf } from '../data/nations';
 import { HUNTERS_PER_ANIMAL } from '../data/animals';
 import { AIR_DEFENSES, airDefenseFor, canAfford, Cost, counterDamage, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
@@ -90,7 +92,12 @@ export class AiPlayer {
   private colonyBlockedUntil = 0;
 
   constructor(private w: World, readonly player: number, readonly difficulty: Difficulty) {
-    this.profile = DIFFICULTY[difficulty];
+    const base = DIFFICULTY[difficulty];
+    const style = STRATEGIES[nationOf(w.players[player].setup.nation).id];
+    this.profile = difficulty === 'easy' ? base : {
+      ...base, firstAttack: base.firstAttack + style.openingSeconds,
+      citizensBase: base.citizensBase + style.workers,
+    };
     this.offset = (player * 3) % this.profile.think;
   }
 
@@ -354,16 +361,18 @@ export class AiPlayer {
     const keep = this.reserve as Record<string, number | undefined>;
     let need: TradeResource | null = null, worst = 0;
     let surplus: TradeResource | null = null, most = 0;
-    const rebuild = this.profile.counters && res.wealth < 150 && res.food < 100;
+    const emergency = this.profile.counters && (res.food < 100 || res.timber < 80);
+    const rebuild = emergency && res.wealth < 150;
     TRADE_RESOURCES.forEach((r, i) => {
       if (r === 'oil' && this.me.age < 5) return;
       const industrial = this.profile.counters && this.me.age >= 5;
       const buffer = industrial && r === 'metal' ? 650 : industrial && r === 'oil' ? 400 : 250;
       const want = Math.max(keep[r] ?? 0, buffer);
-      const short = want - res[r];
-      if (short > worst && res.wealth >= w.prices[i] + 50) { worst = short; need = r; }
+      const critical = emergency && ((r === 'food' && res.food < 100) || (r === 'timber' && res.timber < 80));
+      const short = want - res[r] + (critical ? 1000 : 0);
+      if (short > worst && res.wealth >= w.prices[i] + (critical ? 0 : 50)) { worst = short; need = r; }
       if (rebuild && r === 'food') return;
-      const extra = res[r] - (rebuild ? 300 : Math.max(3000, (keep[r] ?? 0) + 1500));
+      const extra = res[r] - (rebuild ? Math.max(300, (keep[r] ?? 0) + 100) : Math.max(3000, (keep[r] ?? 0) + 1500));
       if (extra > most && w.prices[i] >= 60) { most = extra; surplus = r; }
     });
     if (need) issue({ type: 'trade', resource: need, buy: true, lots: 1 });
@@ -759,6 +768,11 @@ export class AiPlayer {
         m.antiair = 6;
       }
     }
+    if (this.difficulty !== 'easy') {
+      const style = STRATEGIES[nationOf(this.me.setup.nation).id];
+      const line = this.me.age >= 5 ? style.modern : style.preference;
+      if (m[line] > 0) m[line] += style.weight;
+    }
     // Keep a small modern flak reserve, but only train interceptors after sighting aircraft.
     const e0 = this.w.ents;
     const air = v.enemyUnits.filter((u) => ENTITY_DEFS[e0.kind[u]].air && !e0.landed[u]).length;
@@ -945,6 +959,7 @@ export class AiPlayer {
   private airSupport(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     if ((tick + this.offset) % (4 * this.profile.think)) return;
     const e = this.w.ents;
+    const assigned = new Map<number, number>();
     const attacking = this.mode === 'attack' || this.mode === 'sail' || this.mode === 'load';
     const bases = v.buildings.filter(b => e.built[b] && e.kind[b] === EntityKind.Airbase);
     for (const u of v.army) {
@@ -954,6 +969,8 @@ export class AiPlayer {
       let target = -1, bestPriority = Infinity, bestDistance = Infinity;
       const consider = (t: number, priority: number) => {
         if (!this.w.canHit(u, t)) return;
+        // Spread flights across visible targets once enough damage is committed.
+        if ((assigned.get(t) ?? 0) >= e.hp[t]) priority += 3;
         const distance = this.dist2(u, e.x[t], e.y[t]);
         if (priority > bestPriority || (priority === bestPriority && distance >= bestDistance)) return;
         if (!d.heli) {
@@ -972,8 +989,16 @@ export class AiPlayer {
       }
       if (attacking && d.line === 'bomber' && this.mode === 'attack' && this.target >= 0 &&
           v.enemyBuildings.includes(this.target)) consider(this.target, 1);
-      if (target >= 0) issue({ type: 'attack', ids: [u], target });
-      else if (d.heli && attacking && !e.moving[u]) {
+      if (attacking && this.invasion && d.line === 'bomber') {
+        const beach = this.invasion;
+        for (const b of v.enemyBuildings) {
+          if (this.dist2(b, beach.x, beach.y) < (12 * FP) ** 2 && ENTITY_DEFS[e.kind[b]].attack) consider(b, 1);
+        }
+      }
+      if (target >= 0) {
+        issue({ type: 'attack', ids: [u], target });
+        assigned.set(target, (assigned.get(target) ?? 0) + (d.attack?.damage ?? 0));
+      } else if (d.heli && attacking && !e.moving[u]) {
         const front = this.invasion ?? { x: this.targetX, y: this.targetY };
         if (this.dist2(u, front.x, front.y) > (5 * FP) ** 2) issue({ type: 'attackMove', ids: [u], x: front.x, y: front.y });
       }
@@ -1326,7 +1351,9 @@ export class AiPlayer {
       const aboard = inv.units.filter((u) => e.alive[u] && e.hidden[u]).length;
       const alive = inv.units.filter((u) => e.alive[u]).length;
       if (!v.transports.length) { this.mode = 'build-up'; this.invasion = null; return true; }
-      if (aboard >= alive || tick - inv.started > 900) {
+      // A stranded tail should not keep a nearly full convoy waiting for 90 seconds.
+      const ready = this.profile.counters && tick - inv.started >= 250 && aboard * 5 >= alive * 4;
+      if (aboard >= alive || ready || tick - inv.started > 900) {
         for (const t of v.transports) if (w.cargo.get(t)?.length && mine(t)) issue({ type: 'unload', transport: t, x: inv.x, y: inv.y });
         if (this.profile.counters && v.fleet.length) issue({ type: 'attackMove', ids: v.fleet, x: inv.x, y: inv.y });
         this.mode = 'sail';
