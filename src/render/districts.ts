@@ -1,7 +1,8 @@
 import { hash2 } from '../sim/rng';
 import { BRAND } from '../data/palette';
 import { Halls, IRON, OAK, SHADE } from './halls';
-import { BOARD, GLASS, STONE, TEAM } from './masonry';
+import { RUNWAY_Z } from './flight';
+import { BOARD, GLASS, LAMP, STONE, TEAM } from './masonry';
 
 function yard(m: Halls, size = 2.85) {
   m.box(0, 0, -0.05, size, size, 0.1, m.age >= 6 ? '#878783' : '#aa916d', STONE);
@@ -228,15 +229,61 @@ function factory(m: Halls) {
 }
 
 function airbase(m: Halls) {
-  m.box(0, 0, -0.06, 2.94, 2.94, 0.08, '#777978');
-  for (let i = 0; i < 5; i++) m.box(-1.2 + i * 0.6, 0.93, 0.02, 0.04, 0.81, 0.012, BRAND.limestone);
-  m.box(0, 0.28, 0.02, 2.74, 0.042, 0.012, BRAND.bronze);
-  m.hall(-0.44, -0.71, 0.02, 1.83, 1.24, 0.71);
-  m.door(-0.44, -0.069, 0.02, 1.52, 0.58);
-  m.block(0.98, -0.81, 0.02, 0.43, 0.58, 1.1);
-  m.box(0.98, -0.81, 1.12, 0.66, 0.76, 0.29, '#38555b', GLASS);
-  m.box(0.98, -0.81, 1.41, 0.72, 0.82, 0.065, TEAM);
-  m.box(1.12, -0.89, 1.475, 0.027, 0.027, 0.34, IRON);
+  const early = m.age < 6, late = m.age === 7;
+  const line = early ? BRAND.limestone : '#dedbd0';
+  const mark = (x: number, z: number, w: number, d: number, paint: string, y = .027) => {
+    m.face([[x-w/2,y,z+d/2],[x+w/2,y,z+d/2],[x+w/2,y,z-d/2],[x-w/2,y,z-d/2]], paint);
+  };
+  m.box(0, 0, -.18, 2.94, 2.94, .2, early ? '#968362' : '#818486', STONE);
+  mark(0, RUNWAY_Z, 2.89, .57, early ? '#685e4b' : '#45494c');
+  for (let i = -3; i <= 3; i++) {
+    mark(i*.303, RUNWAY_Z, .159, .026, line, .032);
+    mark(i*.406, .45, .014, .71, BRAND.bronze);
+  }
+  for (const side of [-1, 1]) {
+    mark(0, RUNWAY_Z + side*.232, 2.8, .016, line, .032);
+    for (let i = -2; i <= 2; i++) mark(side*1.214, RUNWAY_Z + i*.077, .216, .038, line, .032);
+    for (let i = -3; i <= 3; i++) {
+      m.box(i*.446, RUNWAY_Z + side*.267, .028, .038, .032, .026, i === -3 ? '#77cfaa' : '#ffe0a0', LAMP);
+    }
+  }
+  // Sliding doors sit under a ribbed barrel roof. The early yard retains a pitched timber shed.
+  const wall = early ? OAK : late ? '#9ba5a7' : '#768180';
+  m.box(-.44,-.71,.02,1.84,1.24,.63,wall,BOARD);
+  m.box(-.44,-.079,.032,1.63,.032,.553,'#293438');
+  for (const side of [-1,1]) {
+    m.box(-.44+side*.625,-.049,.033,.378,.044,.53,wall,BOARD);
+    m.box(-.44+side*.625,-.021,.414,.356,.014,.099,'#486575',GLASS);
+    for (let j = 0; j < 3; j++) m.box(-.44+side*(.458+j*.16),-.012,.046,.016,.018,.499,IRON);
+  }
+  m.box(-.44,-.064,.582,1.89,.115,.069,TEAM);
+  if (early) m.slope(-.44,-.71,.65,1.96,1.37,.324,.085,1.37,m.p.roof,BOARD,OAK);
+  else {
+    const point = (i: number, z: number, rib = 0): [number, number, number] => {
+      const a = Math.PI*i/10;
+      return [-.44 - (.969+rib)*Math.cos(a), .65 + ((late ? .224 : .354)+rib)*Math.sin(a), z];
+    };
+    for (let i = 0; i < 10; i++) {
+      m.face([point(i,-.03),point(i+1,-.03),point(i+1,-1.39),point(i,-1.39)],late ? '#71818b' : IRON,BOARD);
+      m.face([[-.44,.65,-.032],point(i+1,-.032),point(i,-.032)],wall);
+      m.face([[-.44,.65,-1.389],point(i,-1.389),point(i+1,-1.389)],wall);
+      for (const z of [-.044,-.48,-.927,-1.343]) {
+        m.face([point(i,z,.012),point(i+1,z,.012),point(i+1,z-.032,.012),point(i,z-.032,.012)],m.p.trim);
+      }
+    }
+  }
+  const top = early ? .89 : late ? 1.27 : 1.11;
+  m.block(.984,-.8,.02,.407,.504,top);
+  m.box(.984,-.8,top,.734,.732,.069,IRON);
+  m.slope(.984,-.8,top+.069,.555,.568,.235,.684,.694,'#385766',GLASS);
+  for (let i = -1; i <= 1; i++) {
+    m.box(.984+i*.307,-.481,top+.058,.026,.054,.256,m.p.trim);
+    m.box(1.299,-.8+i*.312,top+.058,.046,.025,.256,m.p.trim);
+  }
+  m.box(.984,-.8,top+.304,.746,.75,.069,TEAM);
+  m.box(1.08,-.868,top+.373,.026,.026,.242,IRON);
+  m.box(1.08,-.868,top+.615,.046,.046,.052,'#f25b3e',LAMP);
+  if (late) m.round(.852,-.72,top+.372,.104,.094,m.p.trim,0,8);
 }
 
 /** Distinct working yards stay recognisable as the construction style changes. */

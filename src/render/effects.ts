@@ -171,6 +171,10 @@ export class Effects {
   constructor(private map: MapData, private ents: EntityRenderer) {
     this.dust = map.climate === 'snow' ? '#e1ebee' : map.climate === 'arid' ? '#d5b888' : '#bba688';
     this.debris = new Rubble(this.group, map);
+    ents.onAirSmoke = (x,y,z) => {
+      this.smoke.emit(Shape.Smoke,x,y,z,'#433f3c',.18,.85,.96,.78)?.move(.07,.48,.04);
+    };
+    ents.onAirImpact = (x,z) => this.explosion(x,z,.86);
     for (const b of this.batches) this.group.add(b.mesh);
   }
 

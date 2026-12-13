@@ -20,6 +20,7 @@ import { gait, MotionState, Pose } from './gait';
 import { CraftBank } from './craft';
 import { aircraftGeometry, arrangeAprons } from './aircraft';
 import { shipGeometry } from './ships';
+import { APRON_RISE, FlightState, spaceFlights, updateFlight } from './flight';
 import { TravelTrails } from './trails';
 import { tracked, transport } from './vehicles';
 import { HealthLines, HealthRings } from './healthbars';
@@ -40,7 +41,7 @@ function kitOr(parent: THREE.Object3D, build: (n: G[], t: G[]) => boolean, fallb
 
 
 /** Interpolated render view of one sim entity. */
-export interface RenderEnt extends MotionState {
+export interface RenderEnt extends MotionState, FlightState {
   id: number;
   kind: number;
   owner: number;
@@ -55,10 +56,6 @@ export interface RenderEnt extends MotionState {
   trail?: number;
   collapse?: number;
   plot?: number;
-  flight?: number;
-  orbit?: number;
-  bank?: number;
-  rotor?: number;
   /** Renderer-only parking assignments are refreshed from each snapshot. */
   apron?: RenderEnt;
   bays?: Set<number>; parkCount?: number; bay?: number;
@@ -322,9 +319,6 @@ function platformModel(parent: THREE.Object3D) {
 
 // ---------------------------------------------------------------- aircraft
 
-const ALT_PLANE = 4.6;
-const ALT_HELI = 2.6;
-
 function flakModel(parent: THREE.Object3D, sam: boolean) {
   const n: THREE.BufferGeometry[] = [];
   if (sam) {
@@ -410,6 +404,7 @@ export class EntityRenderer {
   private wrecks: RenderEnt[] = [];
   private airfields: RenderEnt[] = [];
   private parked: RenderEnt[] = [];
+  private airborne: RenderEnt[] = [];
   private view = new THREE.Frustum();
   private viewProjection = new THREE.Matrix4();
   private bounds = new THREE.Sphere();
@@ -433,6 +428,9 @@ export class EntityRenderer {
   private bars = new HealthLines(CAP);
   private barDt = 0;
 
+  /** The scene supplies pooled smoke and terrain impacts for visible aircraft. */
+  onAirSmoke?: (x: number, y: number, z: number) => void;
+  onAirImpact?: (x: number, z: number) => void;
   /** Called when an id now belongs to a different entity (so lists of ids can drop it). */
   onReplaced: (id: number) => void = () => {};
   /** Called once for every building that appears (to level the ground). */
@@ -623,8 +621,10 @@ export class EntityRenderer {
     if (!e || e.kind !== kind) return;
     this.removed.delete(id);
     const def = ENTITY_DEFS[kind];
-    if (def.air) return e;
-    if (def.naval && !def.building) {
+    if (def.air) {
+      if (e.landed || e.airY === undefined) return e;
+      e.rx = e.airX!; e.rz = e.airZ!;
+    } else if (def.naval && !def.building) {
       const offset = this.shipOffsets.get(id);
       e.rx += offset?.[0] ?? 0;
       e.rz += offset?.[1] ?? 0;
@@ -646,7 +646,7 @@ export class EntityRenderer {
     this.revision++;
     this.buildings.length = 0;
     this.removed.clear();
-    this.airfields.length = this.parked.length = 0;
+    this.airfields.length = this.parked.length = this.airborne.length = 0;
     for (let n = 0; n < count; n++) {
       const o = n * SNAP_STRIDE;
       const id = buf[o];
@@ -689,13 +689,17 @@ export class EntityRenderer {
       e.landed = (buf[o + 7] & 16) !== 0;
       if (e.kind === EntityKind.Airbase) this.airfields.push(e);
       else if (e.landed && ENTITY_DEFS[e.kind].air) this.parked.push(e);
-      else if (e.bay !== undefined) e.bay = undefined;
+      else if (ENTITY_DEFS[e.kind].air) {
+        e.bay = undefined;
+        if (e.owner === this.localPlayer || this.fog.visibleAt(e.x,e.z)) this.airborne.push(e);
+      }
       e.aux = buf[o + 8];
       e.maxHp = buf[o + 9] || ENTITY_DEFS[e.kind].hp;
       e.assim = buf[o + 10];
     }
     for (const id of this.ents.keys()) if (!seen.has(id)) this.removeModel(id);
     arrangeAprons(this.airfields, this.parked);
+    spaceFlights(this.airborne);
     this.lastSnapTime = now;
   }
 
@@ -784,7 +788,7 @@ export class EntityRenderer {
 
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const dt = Math.max(0, Math.min(100, now - this.lastDraw));
-    const helm = 1 - Math.exp(-dt * 0.009), ease = 1 - Math.exp(-dt * 0.005);
+    const helm = 1 - Math.exp(-dt * 0.009);
     const steering = 1 - Math.exp(-dt * 0.012), turning = 1 - Math.exp(-dt * 0.024);
     this.lastDraw = now;
     const a = Math.min(1, (now - this.lastSnapTime) / tickMs);
@@ -818,7 +822,16 @@ export class EntityRenderer {
       e.rx = e.px + (e.x - e.px) * a;
       e.rz = e.pz + (e.z - e.pz) * a;
       e.seen = e.owner === this.localPlayer || (e.kind === EntityKind.City ? this.fog.exploredAt(e.rx, e.rz) : this.fog.visibleAt(e.rx, e.rz));
-      if (!e.seen) { e.furrow = 0; e.trail = 0; this.selected.delete(e.id); continue; }
+      if (!e.seen) {
+        // Do not replay a hidden takeoff or landing when the aircraft comes back into view.
+        if (e.flight !== undefined) {
+          e.flight = e.orbit = e.throttle = e.facing = e.bank = undefined;
+          e.airX = e.airY = e.airZ = undefined;
+        }
+        e.furrow = 0; e.trail = 0;
+        this.selected.delete(e.id);
+        continue;
+      }
       const job = e.kind === EntityKind.Citizen && e.working && !e.attacking &&
         (e.task === Task.Build || e.task === Task.Gather) ? this.ents.get(e.aux) : undefined;
       const farming = job?.kind === EntityKind.Farm && e.task === Task.Gather;
@@ -856,37 +869,27 @@ export class EntityRenderer {
           this.models[e.kind]?.push(mat, tint);
         }
       } else if (def.air) {
-        const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
-        const flying = e.landed ? 0 : 1;
-        const orbit = still && !def.heli && !e.landed ? 1 : 0;
-        e.flight = THREE.MathUtils.lerp(e.flight ?? flying, flying, ease * 0.61);
-        e.orbit = THREE.MathUtils.lerp(e.orbit ?? orbit, orbit, ease);
-        const lift = e.flight;
-        const t = now * 0.001 * def.speed / 2.8 + e.id;
-        const apron = e.apron;
-        const ax = THREE.MathUtils.lerp(apron ? e.parkX! : e.rx, e.rx, lift) + Math.cos(t) * 1.4 * e.orbit;
-        const az = THREE.MathUtils.lerp(apron ? e.parkZ! : e.rz, e.rz, lift) + Math.sin(t) * 1.4 * e.orbit;
-        const desired = e.landed && apron ? 0 : orbit ? Math.PI - t : e.heading;
-        const previous = e.facing ?? desired;
-        const delta = desired - previous;
-        const turn = Math.atan2(Math.sin(delta), Math.cos(delta));
-        // Follow the tangent while circling. Ease into turns and level out over the apron.
-        e.facing = previous + turn * (orbit ? turning : steering);
-        const bank = orbit ? -0.33 : THREE.MathUtils.clamp(-turn * 0.48, -0.55, 0.55);
-        e.bank = THREE.MathUtils.lerp(e.bank ?? bank, bank, ease);
-        const hover = def.heli ? Math.sin(now / 500 + e.id) * 0.077 : 0;
-        const floor = apron && lift < .999 ? sampleHeight(this.map, apron.x, apron.z) : y;
-        y = THREE.MathUtils.lerp(floor + .064, Math.max(y, WATER_Y) + (def.heli ? ALT_HELI + hover : ALT_PLANE), lift);
-        q.setFromAxisAngle(up, e.facing);
-        q.multiply(tilt.setFromAxisAngle(zAxis, e.bank * lift));
-        const pitch = (flying - lift) * 0.21 - (def.heli && !still ? 0.118 * lift : 0);
-        q.multiply(tilt.setFromAxisAngle(xAxis, pitch));
-        const k = THREE.MathUtils.lerp(e.parkScale ?? 0.5, 1, lift);
-        if (lift > .999 && !e.landed) e.apron = undefined;
-        mat.compose(v.set(ax, y, az), q, scl.setScalar(k));
-        e.rotor = ((e.rotor ?? e.id) + dt * lift * (def.heli ? 0.018 : 0.023)) % (2 * Math.PI);
-        this.craft.push(e.kind, mat, this.colors[e.owner] ?? this.colors[0], t, e.rotor);
-        e.airX = ax; e.airY = y; e.airZ = az;
+        const floor = e.apron ? sampleHeight(this.map, e.apron.x, e.apron.z) : y;
+        updateFlight(e, now, dt, Math.max(y, WATER_Y), Math.max(floor, WATER_Y + .1));
+        y = e.airY!;
+        this.bounds.center.set(e.airX!, y, e.airZ!);
+        this.bounds.radius = 6;
+        if (!this.view.intersectsSphere(this.bounds)) continue;
+        q.setFromAxisAngle(up, e.facing!);
+        q.multiply(tilt.setFromAxisAngle(zAxis, e.bank!));
+        q.multiply(tilt.setFromAxisAngle(xAxis, e.pitch!));
+        mat.compose(v.set(e.airX!, y, e.airZ!), q, scl.setScalar(e.airScale!));
+        this.craft.push(e.kind, mat, this.colors[e.owner] ?? this.colors[0], now * .001, e.rotor!, e.gear);
+        if (this.fog.visibleAt(e.airX!, e.airZ!)) {
+          const surface = sampleHeight(this.map, e.airX!, e.airZ!);
+          const distance = camera.position.distanceToSquared(v);
+          const below = e.apron && e.flight! < .52 ? floor + APRON_RISE : Math.max(surface, WATER_Y);
+          this.trails.aircraft(e, below, surface < WATER_Y, distance);
+          if (!e.landed && distance < 65*65 && e.hp < e.maxHp * .45 && now >= (e.emissionAt ?? 0)) {
+            this.onAirSmoke?.(e.airX!,y+.18,e.airZ!);
+            e.emissionAt = now + (e.hp < e.maxHp * .23 ? 48 : 104);
+          }
+        }
       } else if (def.naval) {
         const time = now * 0.001 + e.id * 1.79;
         const underway = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) > 0.001;
@@ -983,7 +986,8 @@ export class EntityRenderer {
         const s = def.building ? (def.footprint * 0.62 + 0.5) / 0.4 : 1;
         // Aircraft get their ring on the ground beneath them.
         const rx = def.air && e.airX !== undefined ? e.airX : e.rx, rz = def.air && e.airZ !== undefined ? e.airZ : e.rz;
-        const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) : y;
+        const pad = e.apron && e.flight! < .52 ? APRON_RISE : 0;
+        const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) + pad : y;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), scl.set(s, 1, s));
         if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
         // Units: the ring is the health ring, sized to the body.
@@ -997,7 +1001,30 @@ export class EntityRenderer {
     // Buildings buckle into their foundations. Hulls list and slip below the waves.
     let remaining = 0;
     for (const e of this.wrecks) {
-      const building = ENTITY_DEFS[e.kind].building;
+      const def = ENTITY_DEFS[e.kind];
+      if (def.air) {
+        // Retain only the visible wreck, never a selectable entity or a reused simulation id.
+        const k = e.collapse = Math.min(1, e.collapse! + dt / (def.heli ? 780 : 1010));
+        const heading = e.facing ?? e.heading;
+        const drift = (def.heli ? .69 : 2.56) * k * (1.4 - .4*k);
+        const x = e.rx - Math.sin(heading)*drift, z = e.rz - Math.cos(heading)*drift;
+        if (!this.fog.visibleAt(x,z)) continue;
+        if (k === 1) { this.onAirImpact?.(x,z); continue; }
+        this.wrecks[remaining++] = e;
+        const ground = Math.max(sampleHeight(this.map,x,z), WATER_Y);
+        const y = THREE.MathUtils.lerp(e.airY!, ground, k*k);
+        if (now >= (e.emissionAt ?? 0)) {
+          this.onAirSmoke?.(x,y+.15,z);
+          e.emissionAt = now + 44;
+        }
+        q.setFromAxisAngle(up, heading + (def.heli ? k * 5 : 0));
+        q.multiply(tilt.setFromAxisAngle(xAxis, -k * 1.14));
+        q.multiply(tilt.setFromAxisAngle(zAxis, (e.bank ?? 0) + k * (e.id % 2 ? 2.8 : -2.8)));
+        mat.compose(v.set(x,y,z), q, scl.setScalar(e.airScale ?? 1));
+        this.craft.push(e.kind, mat, this.colors[e.owner] ?? this.colors[0], now*.001, (e.rotor ?? 0) + k*7, e.gear);
+        continue;
+      }
+      const building = def.building;
       const k = e.collapse = e.collapse! + dt / (building ? 840 : 1720);
       if (k >= 1 || !this.fog.visibleAt(e.rx, e.rz)) continue;
       this.wrecks[remaining++] = e;

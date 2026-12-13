@@ -8,7 +8,7 @@ export type Point = [number, number, number];
 /** The last three components describe the pivot or amplitude for each moving part. */
 export type Motion = [number, number, number, number];
 /** Material tags in a single mesh. Negative values reserve a panel for player livery. */
-export const TEAM = 'team', PLANK = 1, METAL = 2, GLASS = 3, CLOTH = 4;
+export const TEAM = 'team', PLANK = 1, METAL = 2, GLASS = 3, CLOTH = 4, ALLOY = 5, CANVAS = 6;
 const fixed: Motion = [0, 0, 0, 0];
 
 /** Builds hard-edged panels in one vertex buffer. No scene nodes for individual fittings. */
@@ -84,7 +84,7 @@ function movement(mat: THREE.Material, depth: boolean) {
   mat.onBeforeCompile = shader => {
     shader.vertexShader = `
       attribute vec4 motion;
-      attribute vec2 phase;
+      attribute vec3 phase;
       mat2 spin(float a) { return mat2(cos(a), sin(a), -sin(a), cos(a)); }
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       #include <begin_vertex>
@@ -101,6 +101,9 @@ function movement(mat: THREE.Material, depth: boolean) {
         transformed.xz = motion.yz + spin(phase.y) * (position.xz - motion.yz);
       } else if (motion.x == 5.) {
         transformed.yz = motion.yz + spin(phase.y * 2.) * (position.yz - motion.yz);
+      } else if (motion.x == 7.) {
+        // Retract to a point inside the belly, including in the shadow pass.
+        transformed = mix(motion.yzw, position, phase.z);
       } else if (motion.x == 6.) {
         float reach = abs(position.x) - motion.y;
         transformed.z += reach * .59 * sin(t * 4.6) * phase.y;
@@ -124,6 +127,16 @@ function movement(mat: THREE.Material, depth: boolean) {
         if (vPanel.w == 1.) diffuseColor.rgb *= .99 - .22 * planks + .22 * grain;
         if (vPanel.w == 2.) diffuseColor.rgb *= .96 + .13 * grain;
         if (vPanel.w == 4.) diffuseColor.rgb *= .94 + .14 * grain;
+        if (vPanel.w >= 5.) {
+          // Fade narrow seams before they shimmer at normal map zoom.
+          vec2 uv = vPanel.xz + vPanel.y * vec2(.26, .75);
+          vec2 cells = uv * (vPanel.w == 6. ? vec2(13., 3.) : vec2(4.8, 6.3));
+          vec2 px = max(fwidth(cells), vec2(.001));
+          vec2 line = 1. - smoothstep(vec2(0.), px + .025, abs(fract(cells) - .5));
+          line *= 1. - smoothstep(vec2(.11), vec2(.55), px);
+          float wear = texture2D(craftGrain, uv * 1.65).r - .5;
+          diffuseColor.rgb *= 1. + .21 * wear + .11 * grain - .23 * max(line.x, line.y);
+        }
         diffuseColor.rgb *= mix(.62, 1.03, smoothstep(-.08, .26, vPanel.y));
       `).replace('#include <envmap_fragment>', `
         #include <envmap_fragment>
@@ -132,7 +145,7 @@ function movement(mat: THREE.Material, depth: boolean) {
         if (vPanel.w == 3.) {
           vec3 ray = transformDirectionByInverseViewMatrix(reflect(-eye, normal), viewMatrix);
           outgoingLight += vec3(.19, .34, .47) * (.09 + .48 * rim + .41 * max(0., ray.y));
-        } else if (vPanel.w == 2.) outgoingLight += vec3(.072, .085, .098) * rim * rim;
+        } else if (vPanel.w == 2. || vPanel.w == 5.) outgoingLight += vec3(.072, .085, .098) * rim * rim;
       `);
   };
 }
@@ -174,7 +187,7 @@ export class CraftBank {
     for (const mesh of this.batches.values()) mesh.count = 0;
   }
 
-  push(kind: number, matrix: THREE.Matrix4, color: THREE.Color, time: number, motion: number) {
+  push(kind: number, matrix: THREE.Matrix4, color: THREE.Color, time: number, motion: number, gear = 0) {
     let mesh = this.batches.get(kind);
     if (!mesh) {
       let base = cache.get(kind);
@@ -185,7 +198,7 @@ export class CraftBank {
       const g = new THREE.BufferGeometry();
       for (const [name, attr] of Object.entries(base.attributes)) g.setAttribute(name, attr);
       g.setIndex(base.index);
-      g.setAttribute('phase', new THREE.InstancedBufferAttribute(new Float32Array(CAP * 2), 2));
+      g.setAttribute('phase', new THREE.InstancedBufferAttribute(new Float32Array(CAP * 3), 3));
       mesh = new CraftBatch(g, this.material, CAP);
       mesh.count = 0;
       mesh.castShadow = mesh.receiveShadow = true;
@@ -198,7 +211,7 @@ export class CraftBank {
     const i = mesh.count++;
     mesh.setMatrixAt(i, matrix);
     mesh.setColorAt(i, color);
-    mesh.geometry.attributes.phase.setXY(i, time, motion);
+    mesh.geometry.attributes.phase.setXYZ(i, time, motion, gear);
   }
 
   end() {

@@ -6,7 +6,7 @@ type Point = [number, number, number];
 /** Sentinel for fabric that takes its owner's colour. */
 export const TEAM = 'team';
 /** Channels of the shared surface texture, with zero reserved for plain paint. */
-export const STONE = 1, TILE = 2, BOARD = 3, GLASS = 4;
+export const STONE = 1, TILE = 2, BOARD = 3, GLASS = 4, LAMP = 5;
 
 // Pack four independent height/value patterns into one repeating, mipmapped texture.
 // A metre of roofing can repeat without sampling bricks at the edge of an atlas.
@@ -85,6 +85,7 @@ export function masonryMaterial(clock = { value: 0 }, snow = { value: 0 }) {
        vec3 sky = mix(vec3(.14,.19,.21), vec3(.68,.83,.91), smoothstep(-.72,.62,reflected.y));
        float pane = (.15 + .49 * glancing * glancing) * (.6 + detail.a * .58);
        outgoingLight = mix(outgoingLight, sky, weights.w * pane);
+       if (vFinish.z == 5.) outgoingLight += vColor.rgb * 1.4;
        outgoingLight += weights.y * reflectedLight.directDiffuse * (.32 * glancing * detail.g);`);
   };
   return mat;

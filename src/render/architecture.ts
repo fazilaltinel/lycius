@@ -6,6 +6,7 @@ import { serviceYard, landmark, site } from './landmarks';
 import { Chimneys } from './chimneys';
 import { city } from './city';
 import { districts } from './districts';
+import { APRON_RISE } from './flight';
 import { Halls } from './halls';
 import { CAP } from './kit';
 import { masonryMaterial } from './masonry';
@@ -116,6 +117,7 @@ export class Architecture {
         geo = m.geometry(variant === 1 && kind !== EntityKind.Dock, distant, damaged);
         // The road markings sit nearly 0.05 above terrain. Hide their ends under the plaza.
         if (kind === EntityKind.City && !stage) geo.translate(0, 0.035, 0);
+        if (kind === EntityKind.Airbase && !stage) geo.translate(0, APRON_RISE, 0);
         if (kind === EntityKind.OilPlatform && !stage) geo.translate(0, 0.5, 0);
         geometry.set(key, geo);
       }

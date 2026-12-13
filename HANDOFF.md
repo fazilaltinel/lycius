@@ -174,9 +174,11 @@ models-src/   raw model sources (gitignored, not shipped)
 
 ### Ships and aircraft
 
-- Open `/units.html` and choose Ships, Sail, Steam, Fighters, Bombers or Helicopters. Aircraft can be viewed in flight or parked.
+- Open `/units.html` and choose Ships, Sail, Steam, Fighters, Bombers or Helicopters. Aircraft have Moving, Parked and Crash modes. Helicopters also have Hover and Over water. Choose Airfields and Flight cycle to see the three aviation ages together.
 - `src/render/ships.ts` builds nine hulls and `aircraft.ts` builds eight airframes. `craft.ts` shares geometry between scenes and creates one instanced batch per type on first use. The colour and shadow passes animate sails, flags, oars, propellers and rotors together. Finishes reuse the landscape detail texture.
-- `entities.ts` eases heading, banking and altitude. `arrangeAprons` keeps parked aircraft in stable rows in front of the hangar and reuses empty spots. Selection follows the displayed aircraft. Simulation coordinates, commands and fuel rules are unchanged.
+- Aircraft use 874–1,814 triangles per model with framed glazing, canvas or alloy panels, engine housings and wheel or skid detail. The biplane keeps fixed wheels. Other planes retract the gear in both colour and depth passes.
+- `arrangeAprons` packs parked aircraft into stable bays behind the runway. `flight.ts` blends takeoff, climb, approach, touchdown and taxiing with the live flight path. It also handles turning, hover, rotor speed and small visual offsets between nearby wingmates. The runway sequence is compressed to fit the existing flight timing. There is no runway queue. Selection follows the displayed aircraft. Simulation coordinates, commands and fuel rules are unchanged.
+- `trails.ts` shares the wake and dust draw with altitude shadows, rotor wash, exhaust and short contrails. Heat shimmer distorts the exhaust texture locally. Smoke and impacts use the existing particle pools. Only a visible airborne death starts a falling wreck. The model remains in its original instanced batch until impact, outside the selectable unit list.
 
 ### Battlefield effects
 
@@ -190,7 +192,8 @@ These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.63–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–333 calls, 0.98–1.04 million triangles and 2.89–3.82 ms simulation time.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.65–0.69 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–334 calls, 0.91–0.96 million triangles and 3.04–3.46 ms simulation time.
+- **Aviation benchmark** used the same town setup with `age=7`. Six local jets received a move order 3.5 seconds after startup. Following the first at camera distance 16 gave 1,008–1,016 units including 72 aircraft, 60 fps, 233–242 calls, 0.60–0.61 million triangles and 2.60–4.24 ms simulation time. Speed briefly increased after sampling to check the return flight. All six jets returned to their bays.
 - **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 2.00 million triangles and 2.59–3.01 ms simulation time.
 - **Active engagement** with the town setup and the camera over the map centre at distance 26 reported 977–991 units, 60 fps, 282–288 calls, 0.83–0.91 million triangles and 2.02–3.35 ms simulation time.
 - **Medieval cavalry** used the town setup with `army=15&age=2&units=150` and camera distance 28 over the map centre. After 18.5 seconds of warmup it reported 785–844 units, 60 fps, 294–295 calls, 1.23–1.50 million triangles and 2.12–3.26 ms simulation time.
@@ -212,8 +215,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 - **Terrain and vegetation (complete locally).** See Landscape rendering and the local battle and forest benchmarks above.
 - **Living world (complete locally).** See Settlement activity and wildlife above.
 - **Ground units and animation (complete locally).** See Land units and motion and the medieval cavalry benchmark above.
-- **Dedicated aviation follow-up (next, awaiting approval).** Keep this as a separate pass after ground units, even though the first aircraft models are complete. Refine airframes, wings, engines, cockpit frames, landing gear, panels, weathering, age differences, helicopter bodies and rotors. Animate runway departures and arrivals, taxiing, climb, descent, turns, formations, hover, acceleration and altitude shadows. Add exhaust, subtle heat distortion, contrails, downwash on land and water, damage smoke and crashes. Refine runway markings and lights, hangars and control towers. Get separate approval for any changes to actual flight, fuel, movement or combat rules.
-- **Interface and player experience.** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
+- **Dedicated aviation follow-up (complete locally).** See Ships and aircraft and the aviation benchmark above. Get separate approval for changes to actual flight, fuel, movement or combat rules.
+- **Interface and player experience (next, awaiting approval).** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
 - **Gameplay and responsiveness.** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
 - **Optimization and release preparation.** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.
 

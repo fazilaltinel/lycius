@@ -88,6 +88,35 @@ describe('battlefield rendering', () => {
     expect(entities.ents.get(1)?.kind).toBe(K.Citizen);
   });
 
+  it.each([82, 50])('lands a visible aircraft wreck once on terrain of height %i', height => {
+    const { entities, effects, layer } = setup(height);
+    const camera = new THREE.OrthographicCamera(-12, 12, 12, -12, .1, 50);
+    camera.position.set(8, 17, 17);
+    camera.lookAt(8, 5, 8);
+    entities.applySnapshot(snapshot(K.JetFighter), 1, 0);
+    entities.update(100, 100, camera);
+    const e = entities.ents.get(1)!;
+    expect(e.airY).toBeGreaterThan(WATER_Y);
+    entities.applySnapshot(new Int32Array(), 0, 110);
+    effects.death(e.kind, e.x, e.z, e.id);
+    expect(entities.ents.size).toBe(0);
+    for (let i = 2; i <= 13; i++) {
+      entities.update(100*i, 100, camera);
+      effects.update(.1);
+      if (i === 6) {
+        expect(layer('Smoke').instanceCount).toBeGreaterThan(0);
+        expect(layer('Ground marks').instanceCount).toBe(0);
+      }
+    }
+    const marks = layer('Ground marks');
+    expect(marks.instanceCount).toBe(1);
+    expect(marks.attributes.params.getZ(0)).toBe(height === 50 ? Shape.Foam : Shape.Scorch);
+    effects.update(20);
+    entities.update(1500, 100, camera);
+    effects.update(.1);
+    expect(marks.instanceCount).toBe(0);
+  });
+
   it('only retains a visible removed model for the matching death event', () => {
     const { entities } = setup();
     entities.applySnapshot(snapshot(K.Market), 1, 0);

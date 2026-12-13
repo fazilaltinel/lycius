@@ -38,6 +38,9 @@
     import '@fontsource/barlow-condensed/600.css';
     import '@fontsource/cinzel/600.css';
     import * as THREE from 'three';
+    import { arrangeAprons } from './src/render/aircraft';
+    import { AGES } from './src/data/ages';
+    import { Effects } from './src/render/effects';
     import { EntityRenderer } from './src/render/entities';
     import { loadAssets } from './src/render/assets';
     import { DAYLIGHT } from './src/render/daylight';
@@ -61,6 +64,7 @@
       Fighters: [K.Biplane, K.Fighter, K.JetFighter],
       Bombers: [K.Bomber, K.HeavyBomber, K.StealthBomber],
       Helicopters: [K.Gunship, K.AttackHelicopter],
+      Airfields: [K.Airbase, K.Airbase, K.Airbase],
     };
     const [group, motion, view, team] = document.querySelectorAll('select');
     for (const name of Object.keys(groups)) group.add(new Option(name));
@@ -91,48 +95,116 @@
     ground.position.set(24, floor, 24);
     ground.receiveShadow = true;
     scene.add(ground, models.group, light, light.target, new THREE.HemisphereLight(preset.sky, preset.ground, preset.fill));
+    const effects = new Effects(map, models);
+    scene.add(effects.group);
     const labels = document.querySelector('footer');
     labels.before(renderer.domElement);
     let started = 0;
+    const emptySnapshot = new Int32Array();
+    function crashPreview(now) {
+      const t = (now - started) * .001;
+      if (t > 5.5) { refresh(); return; }
+      if (t < 2.3) {
+        for (const e of models.ents.values()) {
+          e.x = e.rx = e.startX + .88 * t;
+          e.px = e.x - .1;
+          if (t > .4) e.hp = e.maxHp * .19;
+        }
+      } else if (models.ents.size) {
+        // Exercise the normal snapshot removal and visible death path.
+        const flight = [...models.ents.values()];
+        models.applySnapshot(emptySnapshot, 0, now);
+        for (const e of flight) effects.death(e.kind, e.x, e.z, e.id);
+      }
+    }
+    const bases = [], aircraft = [];
+    function airfields(cycle) {
+      for (let i = 0; i < 3; i++) {
+        const base = models.ents.get(3+i);
+        bases.push(base);
+        base.owner = (+team.value+i) % PLAYER_COLORS.length;
+        models.playerAges[base.owner] = i+5;
+        for (let j = 0; j < 3; j++) {
+          const kind = j === 1 ? [K.Bomber,K.HeavyBomber,K.StealthBomber][i] : [K.Biplane,K.Fighter,K.JetFighter][i];
+          const id = 10 + i*3 + j;
+          const plane = { ...base, kind, id, hp: ENTITY_DEFS[kind].hp, landed: true };
+          models.ents.set(id, plane);
+          aircraft.push(plane);
+        }
+      }
+      arrangeAprons(bases, aircraft);
+      camera.position.set(24, floor + (view.value === '210' ? 20 : 9), 34);
+      camera.lookAt(24, floor + (cycle ? 2.1 : .49), 24);
+      camera.zoom = 6 / (cycle ? 15.6 : 10.4);
+      camera.updateProjectionMatrix();
+    }
+    function fly(now) {
+      for (let i = 0; i < 3; i++) {
+        const base = bases[i], plane = aircraft[3*i+2];
+        const t = ((now-started)*.001 + 9 - i*.46) % 9;
+        const a = (t - 2) * Math.PI / 2;
+        plane.landed = t < 1 || t >= 6;
+        if (plane.landed) plane.apron = base;
+        plane.x = base.x + (plane.landed ? 0 : 1.3*Math.cos(a));
+        plane.z = base.z + (plane.landed ? 0 : 1.14*Math.sin(a));
+        plane.pz = plane.z + .1;
+        plane.heading = Math.PI - a;
+      }
+    }
     function refresh() {
       const kinds = groups[group.value];
       const wide = group.selectedIndex >= 4;
       const ships = ENTITY_DEFS[kinds[0]].naval;
       const air = ENTITY_DEFS[kinds[0]].air;
-      const modes = air ? ['Moving', 'Parked'] : group.selectedIndex < 6 ?
+      const fields = group.value === 'Airfields';
+      const modes = fields ? ['Parked', 'Flight cycle'] : group.value === 'Helicopters' ?
+        ['Moving', 'Parked', 'Hover', 'Over water', 'Crash'] : air ? ['Moving', 'Parked', 'Crash'] : group.selectedIndex < 6 ?
         ['Idle', 'Walking', 'Running', 'Start and stop', 'Working', 'Attacking'] :
         ['Idle', 'Moving', 'Working', 'Attacking'];
       const current = motion.value;
       motion.replaceChildren(...modes.map(name => new Option(name, name)));
       if (modes.includes(current)) motion.value = current;
       started = performance.now();
+      effects.update(30);
       const parked = motion.value === 'Parked';
+      const crash = motion.value === 'Crash';
       const altitude = air ? parked ? .115 : ENTITY_DEFS[kinds[0]].heli ? 2.6 : 4.6 : 0;
-      map.height.fill(ships ? 50 : 112);
-      const y = ships ? WATER_Y : floor;
-      ground.position.y = y;
-      ground.material.color.set(ships ? '#38748b' : '#8b866c');
+      const water = ships || motion.value === 'Over water';
+      map.height.fill(water ? 50 : 112);
+      const y = water ? WATER_Y : floor;
+      ground.position.y = y + (air && parked ? .039 : 0);
+      ground.material.color.set(water ? '#38748b' : '#8b866c');
       light.target.position.y = y + altitude;
       light.position.y = y + altitude + preset.elevation / 10;
-      const width = ships ? 10.8 : air ? (parked ? 0.62 : 1) * (group.value === 'Bombers' ? 8.7 : group.value === 'Helicopters' ? 4.8 : 6.6) : wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
+      const hover = motion.value === 'Hover' || motion.value === 'Over water';
+      const width = crash ? 14.8 : fields ? 10.4 : hover ? 8.7 : ships ? 10.8 : air ? (parked ? 0.62 : 1) * (group.value === 'Bombers' ? 8.7 : group.value === 'Helicopters' ? 4.8 : 6.6) : wide ? Math.max(4.6, kinds.length * 2.1) : Math.max(4.5, kinds.length * 1.1);
       camera.zoom = 6 / width;
       camera.position.set(24, y + altitude + (view.value === '210' ? 20 : ships || air ? 8 : 3), 34);
       camera.lookAt(24, y + altitude + (air ? 0.13 : wide && group.selectedIndex < 6 ? 0.85 : 0.52), 24);
+      if (crash) {
+        camera.position.set(24, y+13, 32);
+        camera.lookAt(24, y+altitude*.51, 24);
+      } else if (hover) {
+        camera.position.set(24, y+13, 32);
+        camera.lookAt(24, y+1.36, 24);
+      }
       camera.updateProjectionMatrix();
       labels.replaceChildren();
       models.ents.clear();
+      bases.length = aircraft.length = 0;
       models.localPlayer = +team.value;
       models.playerAges[+team.value] = group.selectedIndex >= 6 ? 6 : 2;
       kinds.forEach((kind, i) => {
         const label = document.createElement('span');
-        label.textContent = ENTITY_DEFS[kind].name;
+        label.textContent = fields ? AGES[i+5].name : ENTITY_DEFS[kind].name;
         labels.append(label);
-        const x = 24 + width * ((i + 0.5) / kinds.length - 0.5);
+        const x = crash ? 21.8 + (i - (kinds.length-1)/2)*3.7 : 24 + width * ((i + 0.5) / kinds.length - 0.5);
         const id = 3 + i;
         models.ents.set(id, { kind, id, owner: +team.value, hp: ENTITY_DEFS[kind].hp, build: 1000,
-          x, rx: x, rz: 24, px: x, z: 24, pz: motion.value === 'Moving' ? 24.1 : 24, heading: Math.PI + view.value * Math.PI / 180,
+          x, startX: x, maxHp: ENTITY_DEFS[kind].hp, rx: x, rz: 24, px: x, z: 24, pz: motion.value === 'Moving' ? 24.1 : 24, heading: crash ? -Math.PI / 2 : Math.PI + view.value * Math.PI / 180,
           landed: parked, working: motion.value === 'Working', attacking: motion.value === 'Attacking' });
       });
+      if (fields) airfields(motion.value === 'Flight cycle');
     }
     refresh();
     document.querySelector('header').onchange = event => {
@@ -146,8 +218,11 @@
       last = now;
       const mode = motion.value;
       if (group.selectedIndex >= 6) {
+        if (mode === 'Flight cycle') fly(now);
+        if (mode === 'Crash') crashPreview(now);
         if (mode === 'Moving') for (const e of models.ents.values()) e.travel = now / 700;
         models.update(now, 1, camera);
+        effects.update(dt);
         renderer.render(scene, camera);
         return;
       }
