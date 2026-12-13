@@ -1,4 +1,5 @@
 /// <reference types="vitest/config" />
+import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, relative, sep } from 'node:path';
 import { MODELS, SKINNED } from './src/render/modelFiles.ts';
@@ -32,7 +33,19 @@ export default defineConfig({
   plugins: [{
     name: 'lycius-public-files',
     apply: 'build',
-    generateBundle() {
+    enforce: 'post',
+    generateBundle(_, bundle) {
+      // Use the actual output names, including workers and lazy chunks. A
+      // change to an unversioned model must also produce a new worker.
+      const revision = createHash('sha256');
+      const offline: string[] = [];
+      for (const fileName of Object.keys(bundle).sort()) {
+        if (/\.(js|css|woff2)$/.test(fileName)) offline.push('/' + fileName);
+        if (fileName === 'index.html') {
+          const page = bundle[fileName];
+          if (page.type === 'asset') revision.update(page.source);
+        }
+      }
       const models = new Set(Object.values(ANIMALS).map(a => `models/q/animals/${a.model}`));
       for (const pack of [MODELS, SKINNED]) {
         for (const [folder, names] of Object.entries(pack)) {
@@ -43,8 +56,18 @@ export default defineConfig({
         if (!path.isFile() || path.name.startsWith('.')) continue;
         const fileName = relative('public', join(path.parentPath, path.name)).split(sep).join('/');
         if (fileName.startsWith('models/') && /\.(glb|fbx)$/i.test(fileName) && !models.delete(fileName)) continue;
-        this.emitFile({ type: 'asset', fileName, source: readFileSync(join(path.parentPath, path.name)) });
+        if (fileName === 'sw.js') continue;
+        const source = readFileSync(join(path.parentPath, path.name));
+        this.emitFile({ type: 'asset', fileName, source });
+        if (fileName.startsWith('audio/') || fileName.endsWith('.txt')) continue;
+        if (fileName.startsWith('models/') || fileName === 'intro-poster.webp') offline.push('/' + fileName);
+        revision.update(fileName).update(source);
       }
+      const template = readFileSync('public/sw.js', 'utf8');
+      const files = JSON.stringify(offline.sort());
+      const version = revision.update(template).update(files).digest('hex').slice(0, 16);
+      const source = template.replace('__REVISION__', version).replace('/* BUILD_FILES */ []', files);
+      this.emitFile({ type: 'asset', fileName: 'sw.js', source });
       if (models.size) this.error(`Missing game models: ${[...models].join(', ')}`);
     },
   }],

@@ -200,7 +200,7 @@ export class GameScene {
     this.fog.update(dt);
     this.updateRoads();
     this.entities.update(now, tickMs, this.camera.cam);
-    this.animals.update(dt, now, tickMs);
+    this.animals.update(dt, now, tickMs, this.entities.view);
     this.markers.update(dt);
     this.effects.update(dt);
     this.renderer.render(this.scene, this.camera.cam);
@@ -244,7 +244,7 @@ export class GameScene {
     this.fog.update(dt);
     this.updateRoads();
     this.entities.update(now, tickMs, cam);
-    this.animals.update(dt, now, tickMs);
+    this.animals.update(dt, now, tickMs, this.entities.view);
     this.effects.update(dt);
     this.renderer.render(this.scene, cam);
   }

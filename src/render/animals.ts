@@ -10,12 +10,9 @@ import { MapData } from '../sim/mapgen';
 import { FogLayer } from './fog';
 import { sampleHeight } from './terrain';
 
-/** Farm-animal models recoloured as wild stock: [light, dark] coats. */
-const WILD_COAT: Record<string, [string, string]> = { 'Pig.fbx': ['#6b5747', '#3a2e25'] };
-
 /** Body length in tiles for each model. */
 const LENGTH: Record<string, number> = {
-  'Bull.glb': 1.1, 'Horse.glb': 1.05, 'Zebra.fbx': 1.0, 'Alpaca.glb': 0.75, 'Pig.fbx': 0.7, 'Sheep.fbx': 0.65, 'Deer.glb': 0.85, 'Stag.glb': 1.0,
+  'Bull.glb': 1.1, 'Horse.glb': 1.05, 'Zebra.glb': 1.0, 'Alpaca.glb': 0.75, 'Pig.glb': 0.7, 'Sheep.glb': 0.65, 'Deer.glb': 0.85, 'Stag.glb': 1.0,
 };
 
 interface Template { root: THREE.Object3D; clips: THREE.AnimationClip[]; scale: number }
@@ -49,6 +46,8 @@ export class AnimalLayer {
   private live = new Map<number, Live>();
   private pending: Int32Array | null = null;
   private stamp = 0;
+  // Leave space for the body and its shadow before skipping a herd member.
+  private bounds = new THREE.Sphere(new THREE.Vector3(), 3);
 
   constructor(private map: MapData, private fog: FogLayer) {}
 
@@ -63,39 +62,25 @@ export class AnimalLayer {
       try {
         const url = `/models/q/animals/${d.model}`;
         let root: THREE.Object3D;
-        if (d.model.endsWith('.glb')) {
-          // Cavalry already loaded the horse. Leave the original rig untouched.
-          const shared = skinnedOf(`q/animals/${d.model.slice(0, -4)}`);
-          if (shared) {
-            root = cloneSkinned(shared.scene);
-            root.animations = shared.clips;
-          } else {
-            const g = await gltf.loadAsync(url);
-            root = g.scene;
-            root.animations = g.animations;
-          }
+        // Cavalry already loaded the horse. Leave the original rig untouched.
+        const shared = skinnedOf(`q/animals/${d.model.slice(0, -4)}`);
+        if (shared) {
+          root = cloneSkinned(shared.scene);
+          root.animations = shared.clips;
         } else {
-          const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
-          root = await new FBXLoader().loadAsync(url);
+          const g = await gltf.loadAsync(url);
+          root = g.scene;
+          root.animations = g.animations;
         }
         root.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
           m.castShadow = true;
           m.frustumCulled = false;
-          const mats = Array.isArray(m.material) ? m.material : [m.material];
-          const coat = WILD_COAT[d.model];
-          m.material = mats.map((x) => {
-            const c = (x as THREE.MeshPhongMaterial).color.clone();
-            if (coat) {
-              const hsl = { h: 0, s: 0, l: 0 };
-              c.getHSL(hsl);
-              c.set(hsl.l > 0.45 ? coat[0] : coat[1]);
-            }
-            return new THREE.MeshLambertMaterial({ color: c });
+          const material = m.material as THREE.MeshStandardMaterial;
+          m.material = new THREE.MeshLambertMaterial({
+            color: material.color, vertexColors: material.vertexColors,
           });
-          if (mats.length === 1) m.material = (m.material as THREE.Material[])[0];
-          else mergeMaterialGroups(m);
         });
         const box = new THREE.Box3().setFromObject(root);
         const len = Math.max(box.max.z - box.min.z, box.max.x - box.min.x);
@@ -180,7 +165,7 @@ export class AnimalLayer {
     return { kind, obj, mixer, idle, graze, walk, px: x, pz: z, x, z, rx: x, rz: z, heading: (x * 3.1 + z) % (Math.PI * 2), t: 0, food: 1000, hunters: 0, seen: 0, died: 0, death };
   }
 
-  update(dt: number, now: number, tickMs: number) {
+  update(dt: number, now: number, tickMs: number, view: THREE.Frustum) {
     for (const [id, a] of this.live) {
       if (a.died) {
         a.mixer?.update(dt);
@@ -204,8 +189,14 @@ export class AnimalLayer {
       }
       a.obj.visible = this.fog.visibleAt(a.rx, a.rz);
       if (!a.obj.visible) continue;
+      const y = sampleHeight(this.map, a.rx, a.rz);
+      this.bounds.center.set(a.rx, y, a.rz);
+      if (!view.intersectsSphere(this.bounds)) {
+        a.obj.visible = false;
+        continue;
+      }
       const bob = moving && !a.walk ? Math.abs(Math.sin(now / 110)) * 0.05 : 0;
-      a.obj.position.set(a.rx, sampleHeight(this.map, a.rx, a.rz) + bob, a.rz);
+      a.obj.position.set(a.rx, y + bob, a.rz);
       a.obj.rotation.y = a.heading;
       if (a.mixer) {
         const w = moving ? 1 : 0;
@@ -239,36 +230,4 @@ export class AnimalLayer {
     const a = this.live.get(id);
     return a ? { kind: a.kind, food: a.food, hunters: a.hunters, x: a.rx, z: a.rz } : null;
   }
-}
-
-/**
- * Some animal models (the zebra has 264) come as hundreds of pieces of the same
- * few colours, and each piece is a draw call. Fold them into one group per colour.
- */
-function mergeMaterialGroups(m: THREE.Mesh) {
-  const mats = m.material as THREE.MeshLambertMaterial[];
-  const g = m.geometry;
-  if (!g.groups.length) return;
-  const unique: THREE.MeshLambertMaterial[] = [];
-  const slot = mats.map((mat) => {
-    const hex = mat.color.getHex();
-    let k = unique.findIndex((u) => u.color.getHex() === hex);
-    if (k < 0) { unique.push(mat); k = unique.length - 1; }
-    return k;
-  });
-  const index = g.index ? Array.from(g.index.array) : Array.from({ length: g.attributes.position.count }, (_, i) => i);
-  const buckets: number[][] = unique.map(() => []);
-  for (const grp of g.groups) {
-    const dst = buckets[slot[grp.materialIndex ?? 0]];
-    for (let i = grp.start; i < grp.start + grp.count; i++) dst.push(index[i]);
-  }
-  const merged: number[] = [];
-  g.clearGroups();
-  buckets.forEach((b, k) => {
-    if (!b.length) return;
-    g.addGroup(merged.length, b.length, k);
-    for (const i of b) merged.push(i);
-  });
-  g.setIndex(merged);
-  m.material = unique;
 }

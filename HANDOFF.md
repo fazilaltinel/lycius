@@ -221,17 +221,22 @@ models-src/   raw model sources (gitignored, not shipped)
 
 #### Local release checks
 
-- The production files total 10.89 MB across 129 files, down from 17.96 MB and 274 files on the previous revision. This is the size on disk, before HTTP compression. The largest JS chunk is 436 kB. Vite splits the core engine, renderer and model utilities so changes to the game can reuse cached engine files.
-- The build keeps the source packs in `public/` for development and ships the 27 referenced GLB and FBX files. Add new models to `src/render/models.json`, `SKINNED` in `src/render/modelFiles.ts` or the wildlife table as appropriate. Missing model files fail the build. Licences and palette textures are included.
-- The menu skips player input handlers and wildlife loading. Camera listeners detach on scene disposal. The first wildlife snapshot decides which species to load. Wild horses reuse the cavalry asset. Animated character batches are prepared when a kind first appears or upgrades. Health, selection, contact and pose buffers upload only their occupied ranges.
+- The production build is 9.89 MB across 128 files before HTTP compression. The largest JS chunk is 434 kB. The first successful offline installation stores 76 files (6.01 MB uncompressed). The browser can reuse cached engine chunks across updates.
+- The build ships 27 referenced GLBs and keeps the source packs available to artists in development. Add new models to `src/render/models.json`, `SKINNED` in `src/render/modelFiles.ts` or the wildlife table. Missing models fail the build. Licences and palette textures are included.
+- Rerun `node scripts/wildlife.mjs` then `node scripts/compress-models.mjs` to rebuild the boar, sheep and zebra. Three's FBX importer reports extra weights during conversion. The shipped rigs use the same four weights as the old runtime loader. The browser only loads GLBs. The three animals were visually checked on Syrian Desert seed 1 and Taurus Range seed 4. All ten source clips were compared at four times each. Peak sampled vertex error was below 0.05% of the largest distance from the model origin.
+- The menu skips player input handlers and wildlife loading. Camera listeners detach on disposal. Wild horses reuse the cavalry asset. Wildlife outside the camera and a three-tile margin skips animation and drawing. The first snapshot determines which animals the renderer decodes.
+- The eight-shot menu opens on a winter battle and averaged 59 fps in one local 1920×1080 browser check. The music was checked from the first click through subsequent clicks. The 1920×1080 still is about 335 kB. Five consecutive development starts of the large Hard match took 1.14–1.35 s to the first populated scene (median 1.18 s). These local iframe timings include setup and are sensitive to caching. Earlier isolated samples around one second do not establish a startup speedup.
+- At fixed 1600×900 with the starting camera the Hard match below ran with 939–992 units. After five seconds of warmup, 24 readings 2.5 seconds apart gave 18 at 60 fps, three at 58, two at 56 and one at 52. Simulation time was 2.80–4.78 ms. Wildlife culling reduced draw calls from 330–336 to 173–193 in the same setup. All five standard battle readings were 60 fps. The heavy case still dips below target.
+- Local production checks included a menu skirmish, cache upgrade, offline launch of a new desert map, a farm order, save, quit, replay and an offline mountain map reload on the final bundle. The automated suite includes determinism, replay, online commands, camera cut cleanup and production offline caching.
+- Earlier checks covered all eight ages, desktop Chrome, Firefox and Safari, and two local multiplayer clients on a local relay. Both clients showed matching hashes before disconnect and again at ticks 246 and 286 after rejoin. Repeat cross-browser checks on target hardware and use matching builds for multiplayer. The public relay and live site were outside the local release review. Earlier formation and AI changes can affect replays from older builds.
+
+#### Benchmark history
+
+Earlier measurements before the winter film and wildlife conversion follow.
+
 - In the local development browser the first menu shot requested 20 models (2.46 MB), previously 31 (5.32 MB). The first rendered shot took 720 ms versus 897 ms in one comparison. Direct start of the large match took 1,061 ms versus 978 ms. These are individual observations with uncontrolled caches. The network savings are clearer than the timing change.
 - With the starting camera, unique instance attributes in the scene totalled 11.56–11.57 MB, previously 24.43–24.44 MB. The first menu shot went from 22.11 MB to 9.24 MB. This counts the typed arrays of instanced meshes once per attribute, excluding texture memory, the rest of the heap and driver allocations.
 - At 1600×900 with shadows on and automatic resolution off, the Hard match below gave 20 samples at 60 fps, three at 58 and one at 56. The run used a five-second warmup and 24 readings 2.5 seconds apart. It had 939–992 units, 330–336 draw calls, 97 textures, 81–89 geometries and 1.48–2.92 ms simulation time. The tests were also running during part of this sample. The standard battle and the active engagement below each gave five readings at 60 fps. Sustained performance on other devices is unverified.
-- All eight ages rendered in the development browser at 1600×900 with a mix of 50%, 75% and 100% resolution and shadows on and off. These use existing graphics controls. The local production build ran an Information Age match in Chrome, Firefox and Safari. The game clock advanced and the canvas contained rendered pixels in each. The in-app browser also displayed an island match. Three.js warns about dropping extra skinning weights in some wildlife FBX files.
-- Two local production clients joined an invite-only room with one computer on a local relay. Both displayed identical hashes before disconnect and again at ticks 246 and 286 after a guest reload and rejoin. Both could quit to the menu. All 179 automated tests passed, including determinism, replay and online command tests. No gameplay, protocol or save-format changes in this optimization pass.
-- Before publication, review on the target devices and verify offline reloads and cached updates, including a new map that uses a previously unseen wildlife species. The public relay and live site were not part of these checks. Keep multiplayer clients on matching builds.
-
-#### Benchmark history
 
 With three Hard opponents at 1600×900, five local browser samples showed 60 fps, 1.96–2.30 ms simulation time and 332–335 draw calls for 988–992 units. This short opening check used `?players=4&army=6&age=5&brawl=1&seed=42&units=200&reveal=1&town=1&ai=hard`.
 
@@ -255,7 +260,7 @@ These are the targets and the latest measurements:
 - **Loading:** there's a loading bar in the menu.
 - **Offline support:** the service worker (`public/sw.js`) caches the game.
   - The page loads fresh when online, so updates show on the first visit, and from the cache when offline.
-  - Hashed build files are served from the cache. Models and icons are refreshed in the background. Audio is left alone.
+  - Vite generates a revision and file list in the production worker. Installation caches both workers, scripts, styles, WOFF2 fonts, all wildlife and other models, palettes, poster and menu assets together. Activation removes older Lycius caches. The streamed menu theme needs a connection or a browser media cache hit.
   - When an update to the offline support takes over, the menu reloads once (never during a game).
 
 ## Visual and gameplay roadmap
@@ -301,7 +306,7 @@ Keep this sequence across sessions. The completed local work covers environment 
   - **Open games:** a list on the Multiplayer screen; hosts can switch theirs to invite only.
   - **Desyncs:** the first one is repaired by everyone rebuilding from the turn history; a second one shows a warning.
   - **Not done yet:** chat in the interface (the server supports it).
-- **Deploying:** the local production build is a static site of 129 files totalling 10.89 MB. The largest file is the 3.29 MB music track.
+- **Deploying:** the local production build is a static site of 128 files totalling 9.89 MB. The largest file is the 3.29 MB music track.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
   - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06. The site is served only at **https://lycius.io** and `www.lycius.io`; the workers.dev and preview addresses are turned off in `wrangler.jsonc`.
   - The custom domain will be lycius.io.
@@ -309,7 +314,7 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 ### Known issues and loose ends
 
-- **Service worker:** it doesn't register on localhost inside the Claude app's Browser pane. On the live site (HTTPS) it registers and activates, as checked on 2026-12-06.
+- **Service worker** registers only on production builds. Use a localhost production preview and wait for installation before testing offline navigation. Some embedded browser environments disable service workers.
 - **AI duel test** (`tests/ai.test.ts`): it allows 60 minutes for two hard computers to finish a game. The result depends on the AI's metal economy and on nukes, so re-run it after any AI or balance change. A trace script that prints the state every few minutes was the quickest way to debug it.
 - **Live preview:** saving `src/main.ts` while the dev server runs reloads the page and restarts any game in progress.
 

@@ -406,7 +406,8 @@ export class EntityRenderer {
   private airfields: RenderEnt[] = [];
   private parked: RenderEnt[] = [];
   private airborne: RenderEnt[] = [];
-  private view = new THREE.Frustum();
+  /** Current camera frustum, shared with wildlife after the entity update. */
+  readonly view = new THREE.Frustum();
   private viewProjection = new THREE.Matrix4();
   private bounds = new THREE.Sphere();
   /** Animated people (baked poses); kinds without a look keep their hand-built model. */

@@ -42,7 +42,9 @@ Files live in `public/models/q/`. `scripts/quaternius.mjs` simplifies the trees
 (no normal maps, 256 px WebP textures), copies the chosen buildings under game
 names and trims the animals to the clips the game plays:
 `QUAT_DIR=/path/to/unzipped/packs node scripts/quaternius.mjs`.
-The animal FBX files are copied unchanged.
+The original FBX files stay in the source pack. `scripts/wildlife.mjs`
+converts the pig, sheep and zebra to GLB with vertex colours and four
+skinning weights per vertex. The pig is recoloured as a wild boar.
 
 ### Zsky, CC BY 3.0 (attribution required)
 

@@ -59,6 +59,24 @@ describe('battlefield rendering', () => {
     expect(map.height.every(v => v === 82)).toBe(true);
   });
 
+  it('clears the battle at a camera cut without firing delayed impacts in the town', () => {
+    const { effects, entities, layer } = setup();
+    entities.applySnapshot(snapshot(K.Citizen), 1, 0);
+    let impacts = 0;
+    effects.onImpact = () => { impacts++; };
+    effects.explosion(6, 7);
+    effects.shot('shell', 'cannon', 3, 2, 2, 1, 8, 100);
+    effects.update(.1);
+    expect(layer('Smoke').instanceCount).toBeGreaterThan(0);
+    effects.clearForCut();
+    effects.update(1);
+    expect(impacts).toBe(0);
+    expect(effects.group.children.some(m => m.visible)).toBe(false);
+    effects.plume(8, 5, 8, 'white', 1, 3);
+    effects.update(.1);
+    expect(layer('Smoke').instanceCount).toBe(1);
+  });
+
   it('leaves only foam and spray on water', () => {
     const { effects, layer } = setup(50);
     effects.explosion(6, 6);
