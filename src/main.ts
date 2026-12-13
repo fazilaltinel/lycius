@@ -19,7 +19,7 @@ import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from '.
 import { colorOf, setOwnerColors } from './data/players';
 import { GameScene } from './render/scene';
 import { WATER_Y } from './render/terrain';
-import { DepositKind, RARE_INCOME } from './data/terrain';
+import { DepositKind, RARE_INCOME, Terrain } from './data/terrain';
 import { BASE_PRICE, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from './data/market';
 import type { MapData } from './sim/mapgen';
 import { FP } from './sim/fixed';
@@ -740,7 +740,7 @@ function runCommand(id: string, shift = false) {
   } else if (id.startsWith('buy:') || id.startsWith('sell:')) {
     const [kind, resource] = id.split(':');
     send({ t: 'cmd', cmd: { type: 'trade', resource: resource as TradeResource, buy: kind === 'buy', lots: shift ? 5 : 1 } });
-    sound.play('order');
+    sound.acknowledge(selectedUnits()[0]?.kind, true);
   } else if (id.startsWith('train:')) {
     const base = Number(id.slice(6));
     const b = selectedEnts()[0];
@@ -903,7 +903,7 @@ function orderMove(x: number, z: number, queue: boolean) {
   const ids = selectedUnits().map((e) => e.id);
   if (!ids.length) return;
   send({ t: 'cmd', cmd: { type: 'move', ids, x: Math.round(x * FP), y: Math.round(z * FP), queue, formation: formationFor(ids) } });
-  sound.play('order');
+  sound.acknowledge(selectedUnits()[0]?.kind, true);
   scene!.markers.spawn(x, scene!.groundY(x, z), z, queue ? FX.moveQueued : FX.move);
 }
 
@@ -990,14 +990,14 @@ function orderAttack(target: RenderEnt) {
     const left = Math.ceil(peace);
     alertOnce('peace', 5000, `No attacks for another ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`, 'warn', target.rx, target.rz);
     send({ t: 'cmd', cmd: { type: 'move', ids: selectedUnits().map((u) => u.id), x: Math.round(target.rx * FP), y: Math.round(target.rz * FP) } });
-    sound.play('order');
+    sound.acknowledge(selectedUnits()[0]?.kind, true);
     return;
   }
   const sel = selectedUnits();
   const fighters = sel.filter((u) => ENTITY_DEFS[u.kind].attack).map((u) => u.id);
   const others = sel.filter((u) => !ENTITY_DEFS[u.kind].attack).map((u) => u.id);
   if (fighters.length) send({ t: 'cmd', cmd: { type: 'attack', ids: fighters, target: target.id } });
-  sound.play('order');
+  sound.acknowledge(selectedUnits()[0]?.kind, true);
   if (others.length) send({ t: 'cmd', cmd: { type: 'move', ids: others, x: Math.round(target.rx * FP), y: Math.round(target.rz * FP) } });
   s.markers.spawn(target.rx, s.groundY(target.rx, target.rz), target.rz, FX.attack);
 }
@@ -1188,7 +1188,7 @@ function setupInput() {
         else sel.add(hit.id);
       }
     }
-    if (sel.size) sound.play('select');
+    if (sel.size) sound.acknowledge(selectedEnts()[0]?.kind, false);
     refreshCommands();
   });
 
@@ -1259,6 +1259,23 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
 let prevFrame = performance.now();
 let fpsAcc = 0, fpsFrames = 0, fps = 0;
 let nextMapDraw = 0;
+let nextLandscape = 0;
+
+function sampleLandscape(s: GameScene) {
+  const { x, z } = s.camera.target;
+  const tile = Math.floor(z) * s.map.size + Math.floor(x);
+  let place: Parameters<typeof sound.landscape>[1] = 'open';
+  if (s.fog.exploredAt(x, z)) {
+    if (s.map.terrain[tile] <= Terrain.Beach) place = 'shore';
+    else if (s.map.forest[tile]) place = 'woods';
+    for (const b of s.entities.buildings) {
+      if (!b.seen || (b.rx - x) ** 2 + (b.rz - z) ** 2 > 64) continue;
+      if (b.kind === EntityKind.Factory) { place = 'works'; break; }
+      if (b.kind === EntityKind.City) place = 'town';
+    }
+  }
+  sound.landscape(me?.age ?? 0, place);
+}
 let mapView: { x: number; y: number }[] | null = null;
 const lastMapView = new Float64Array(8);
 function cameraChanged(x: number, y: number, z: number, targetY: number, width: number, bottom: number, top: number, revision: number) {
@@ -1356,6 +1373,10 @@ function frame(now: number) {
   if (fpsAcc >= 0.5) { fps = Math.round(fpsFrames / fpsAcc); fpsAcc = 0; fpsFrames = 0; }
   hud!.debug.textContent = settings.get().showFps ? `${fps} fps · sim ${simMs.toFixed(1)} ms/tick · ${s.entities.ents.size} entities · tick ${lastTick} · hash ${lastHash.toString(16).padStart(8, '0')}` : '';
   sound.setListener(s.camera.target.x, s.camera.target.z, 70);
+  if (now >= nextLandscape && !pauseMenu?.open) {
+    nextLandscape = now + 650;
+    sampleLandscape(s);
+  }
   requestAnimationFrame(frame);
 }
 

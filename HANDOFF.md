@@ -283,6 +283,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - Computer strategies now use national preferences on Moderate and above. Hard and Tough prioritize recovery from food or timber shortages, spread aircraft across visible targets and let a convoy sail after 25 seconds if at least four fifths of surviving passengers are aboard. These decisions change replays, with no new commands or persistent state.
 
+- Six mirrored Hard games at high resources split Kutaria versus Tauria, with Lydora winning twice against Hattora and Ankyria twice against Gordia on time. This is too small a sample to justify price changes. The game score now layers age-dependent rhythm over the pad and responds to nearby audible combat. The effects bus plays short unit acknowledgements and sampled camera ambience. No new audio downloads.
+
 ## Where things stand
 
 - **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.

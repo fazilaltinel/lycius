@@ -1,3 +1,4 @@
+import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { settings } from '../ui/settings';
 
 /**
@@ -21,6 +22,11 @@ class SoundEngine {
   /** Per-sound rate limit (ms), so a battle does not turn into noise. */
   private last = new Map<string, number>();
   private musicTimer = 0;
+  private age = 0;
+  private combatUntil = 0;
+  private atmosphere: 'shore' | 'woods' | 'town' | 'works' | 'open' = 'open';
+  private nextAmbience = 0;
+  private nextResponse = 0;
   /** Music wanted: the menu theme or the in-game pad. Starts once audio is unlocked. */
   private mode: 'menu' | 'game' = 'game';
   private playing: 'menu' | 'game' | null = null;
@@ -154,7 +160,62 @@ class SoundEngine {
   }
 
   setListener(x: number, z: number, range: number) {
-    this.listener = { x, z, range };
+    this.listener.x = x;
+    this.listener.z = z;
+    this.listener.range = range;
+  }
+
+  /** A short, nonverbal response. A group answers once, via its lead unit. */
+  acknowledge(kind: EntityKind | undefined, moving: boolean) {
+    const c = this.ctx;
+    if (!c || c.state !== 'running' || c.currentTime < this.nextResponse) return;
+    const d = kind === undefined ? undefined : ENTITY_DEFS[kind];
+    if (!d || d.building) return this.play(moving ? 'order' : 'select');
+    this.nextResponse = c.currentTime + .12;
+    const pitch = d.air ? 880 : d.naval ? 220 : d.builder ? 587 : d.armor === 'cavalry' ? 440 : 330;
+    const form = d.naval || d.air ? 'sine' : 'triangle';
+    const f = pitch * (moving ? .75 : 1);
+    tone(c, this.sfxBus, f, .15, form, .085);
+    tone(c, this.sfxBus, f * (moving ? 1.5 : 1.25), .19, form, .065, .075);
+    if (d.builder || d.armor === 'cavalry') burst(c, this.sfxBus, this.noise, .09, 'lowpass', 670, .14, .025);
+  }
+
+  /** The camera supplies only explored terrain and visible settlements. */
+  landscape(age: number, place: typeof this.atmosphere) {
+    this.age = age;
+    this.atmosphere = place;
+    const c = this.ctx;
+    if (!c || this.mode !== 'game' || c.state !== 'running' || document.hidden ||
+        c.currentTime < this.nextAmbience || c.currentTime < this.combatUntil) return;
+    this.nextAmbience = c.currentTime + 3.2 + Math.random() * 2;
+    const bus = this.sfxBus;
+    if (place === 'woods') {
+      const f = 1550 + Math.random() * 620;
+      tone(c, bus, f, .21, 'sine', .014, 0, f * 1.32);
+      tone(c, bus, f * 1.22, .27, 'sine', .011, .26, f * .9);
+    } else if (place === 'works') {
+      for (let i = 0; i < 3; i++) {
+        burst(c, bus, this.noise, .27, 'lowpass', 540, .065, i * .62);
+        tone(c, bus, 148, .32, 'triangle', .025, i * .62, 91);
+      }
+    } else if (place === 'town') {
+      tone(c, bus, 660, 1.8, 'sine', .014);
+      tone(c, bus, 990, 1.25, 'sine', .008, .012);
+    }
+    // A soft swell rather than a per-frame emitter. Loop the short noise bed under its envelope.
+    const src = c.createBufferSource(), filter = c.createBiquadFilter(), gain = c.createGain();
+    src.buffer = this.noise;
+    src.loop = true;
+    src.playbackRate.value = .68 + Math.random() * .28;
+    filter.type = 'bandpass';
+    filter.frequency.value = place === 'shore' ? 810 : place === 'woods' ? 1150 : 310;
+    const t = c.currentTime;
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(place === 'shore' ? .075 : .03, t + 1.2);
+    gain.gain.linearRampToValueAtTime(0, t + 3.7);
+    src.connect(filter).connect(gain).connect(bus);
+    src.start(t);
+    src.stop(t + 3.8);
   }
 
   /** Play a sound; with a position it is attenuated by distance from the camera. */
@@ -173,7 +234,13 @@ class SoundEngine {
     this.last.set(name, now);
     const out = ctx.createGain();
     out.gain.value = vol;
-    out.connect(this.sfxBus);
+    if (pos && ECHO.has(name)) {
+      this.combatUntil = ctx.currentTime + 9;
+      const pan = ctx.createStereoPanner();
+      pan.pan.value = Math.max(-.8, Math.min(.8, (pos.x - this.listener.x) / 28));
+      out.gain.value *= .9 + Math.random() * .1;
+      out.connect(pan).connect(this.sfxBus);
+    } else out.connect(this.sfxBus);
     // Distant fire is mostly echo: the dry part falls off faster than the wet.
     if (ECHO.has(name) && this.echoIn) {
       const wet = ctx.createGain();
@@ -213,6 +280,17 @@ class SoundEngine {
           o.start(t);
           o.stop(t + 9);
         }
+      }
+      const war = t < this.combatUntil;
+      // Hand drum, plucked strings and later a low pulse share the pad's harmony.
+      const beats = war ? 14 : this.age >= 5 ? 7 : 4;
+      const base = root * Math.pow(2, chord[0] / 12);
+      for (let i = 0; i < beats; i++) {
+        const delay = i * 7 / beats;
+        if (war || this.age >= 4) tone(ctx, out, base * .68, .34, 'sine', war ? .084 : .034, delay, 46);
+        const note = chord[(i + this.age) % chord.length];
+        if (!war || i % 2 === 0) tone(ctx, out, root * (this.age < 3 ? 3 : 2) * 2 ** (note / 12),
+          war ? .42 : 1.2, this.age >= 5 ? 'triangle' : 'sine', .022, delay + .08);
       }
       // Occasional high melody note.
       if (step % 2 === 0) {
