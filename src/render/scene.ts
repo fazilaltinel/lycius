@@ -35,6 +35,7 @@ export class GameScene {
   private hemi: THREE.HemisphereLight;
   private water: Water;
   private trees: ReturnType<typeof buildTerrain>['trees'];
+  private listeners = new AbortController();
   private clockStart = performance.now();
 
   /** `shared`: draw with an existing renderer (the menu film keeps one for several places). */
@@ -57,6 +58,7 @@ export class GameScene {
     this.water = water;
     this.trees = trees;
     this.scene.add(terrain);
+    this.oil = terrain.getObjectByName('oil');
 
     this.fog = new FogLayer(map.size, this.daylight.clouds);
     this.fog.applyAll(terrain);
@@ -85,10 +87,14 @@ export class GameScene {
     this.rally.visible = false;
     this.scene.add(this.rally);
 
-    this.camera = new RtsCamera(canvas, map.size);
+    const { signal } = this.listeners;
+    this.camera = new RtsCamera(shared ? null : canvas, map.size, signal);
     this.unwatch = settings.watch((s) => this.applySettings(s));
-    this.resize();
-    window.addEventListener('resize', () => this.resize());
+    // Backdrop resizes its shared renderer once for the active shot.
+    if (!shared) {
+      this.resize();
+      window.addEventListener('resize', () => this.resize(), { signal });
+    }
   }
 
   private unwatch: () => void;
@@ -103,7 +109,7 @@ export class GameScene {
   private applySettings(s: Settings) {
     this.camera.edgeScroll = s.edgeScroll;
     this.camera.panSpeed = s.panSpeed;
-    if (this.renderer.shadowMap.enabled !== s.shadows) {
+    if (this.sun.castShadow !== s.shadows || this.renderer.shadowMap.enabled !== s.shadows) {
       this.renderer.shadowMap.enabled = s.shadows;
       this.sun.castShadow = s.shadows;
       // Materials compile shadow code: rebuild them.
@@ -122,6 +128,7 @@ export class GameScene {
   }
 
   dispose() {
+    this.listeners.abort();
     this.unwatch();
   }
 
@@ -133,10 +140,10 @@ export class GameScene {
     hideRuins(this.scene, taken);
   }
 
+  private oil?: THREE.Object3D;
   /** Oil seeps appear once the player can use them (Industrial age). */
   setOilVisible(v: boolean) {
-    const oil = this.scene.getObjectByName('oil');
-    if (oil) oil.visible = v;
+    if (this.oil) this.oil.visible = v;
   }
 
   showRally(x: number | null, z = 0, color: string = FX.rally) {

@@ -21,16 +21,19 @@ export class RtsCamera {
   viewTop = 34;
   viewBottom = 164;
 
-  constructor(dom: HTMLElement, private mapSize: number) {
+  constructor(dom: HTMLElement | null, private mapSize: number, signal?: AbortSignal) {
     this.cam = new THREE.PerspectiveCamera(34, 1, 0.5, 600);
     this.target.set(mapSize / 2, 0, mapSize / 2);
 
+    // Cinematic views have their own camera and never accept player input.
+    if (!dom) return;
+    const options = { signal };
     window.addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement).tagName === 'INPUT') return;
       this.keys.add(e.key.toLowerCase());
-    });
-    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()));
-    window.addEventListener('blur', () => this.keys.clear());
+    }, options);
+    window.addEventListener('keyup', (e) => this.keys.delete(e.key.toLowerCase()), options);
+    window.addEventListener('blur', () => this.keys.clear(), options);
     // Track the pointer over the whole window (HUD bars included) for edge scrolling.
     window.addEventListener('mousemove', (e) => {
       this.mouse.x = e.clientX;
@@ -43,17 +46,17 @@ export class RtsCamera {
         this.target.z -= (e.clientY - this.drag.y) * k * 1.3;
         this.drag = { x: e.clientX, y: e.clientY };
       }
-    });
-    document.addEventListener('mouseleave', () => (this.mouse.inside = false));
+    }, options);
+    document.addEventListener('mouseleave', () => (this.mouse.inside = false), options);
     dom.addEventListener('mousedown', (e) => {
       if (e.button === 1) {
         e.preventDefault();
         this.drag = { x: e.clientX, y: e.clientY };
       }
-    });
+    }, options);
     window.addEventListener('mouseup', (e) => {
       if (e.button === 1) this.drag = null;
-    });
+    }, options);
     dom.addEventListener(
       'wheel',
       (e) => {
@@ -61,7 +64,7 @@ export class RtsCamera {
         this.dist *= e.deltaY > 0 ? 1.1 : 1 / 1.1;
         this.dist = Math.max(this.minDist, Math.min(this.maxDist, this.dist));
       },
-      { passive: false },
+      { passive: false, signal },
     );
   }
 

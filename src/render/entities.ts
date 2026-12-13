@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { FX } from '../data/palette';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import { BRONZE, CAP, DARK_WOOD, GUNMETAL, InstancedModel, IRON, KHAKI, model, OLIVE, part, SKIN, STONE, WOOD } from './kit';
+import { BRONZE, CAP, DARK_WOOD, GUNMETAL, instanceUpdates, InstancedModel, IRON, KHAKI, model, OLIVE, part, SKIN, STONE, WOOD } from './kit';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { PLAYER_COLORS, colorOf } from '../data/players';
 import { MapData } from '../sim/mapgen';
@@ -392,6 +392,7 @@ export class EntityRenderer {
   readonly group = new THREE.Group();
   readonly ents = new Map<number, RenderEnt>();
   private models: Record<number, InstancedModel>;
+  private batches: InstancedModel[];
   private lastDraw = 0;
   private road: Record<number, ReturnType<typeof transport>>;
   /** Capitals use the same city name list as the HUD. */
@@ -419,6 +420,8 @@ export class EntityRenderer {
   private rings = new HealthRings(CAP);
   private bigRings: THREE.InstancedMesh;
   private contacts: THREE.InstancedMesh;
+  private uploadContacts: (count: number) => void;
+  private uploadBuildingRings: (count: number) => void;
   private lastSnapTime = 0;
   private colors = PLAYER_COLORS.map((_, o) => new THREE.Color(colorOf(o).tint));
   private scaffold = new THREE.Color('#9b8f7a');
@@ -443,7 +446,7 @@ export class EntityRenderer {
     this.architecture = new Architecture(this.group, fog, map.climate === 'snow');
     this.craft = new CraftBank(this.group, fog, kind => ENTITY_DEFS[kind].air ? aircraftGeometry(kind) : shipGeometry(kind));
     this.trails = new TravelTrails(this.group, map.climate);
-    this.chars = new CharacterBank(this.group);
+    this.chars = new CharacterBank(this.group, fog);
     this.road = {
       [EntityKind.SupplyWagon]: transport(this.group, 'wagon'),
       [SUPPLY_TRUCK]: transport(this.group, 'truck'),
@@ -452,34 +455,11 @@ export class EntityRenderer {
     };
     this.models = {
       ...this.road,
-      [EntityKind.Citizen]: citizenModel(this.group),
-      [EntityKind.Scout]: scoutModel(this.group),
-      [EntityKind.Spearman]: footSoldier(this.group, 'spear'),
-      [EntityKind.Hoplite]: footSoldier(this.group, 'spear', 1),
-      [EntityKind.Pikeman]: footSoldier(this.group, 'spear', 2),
-      [EntityKind.Halberdier]: footSoldier(this.group, 'spear', 3),
-      [EntityKind.Bowman]: footSoldier(this.group, 'bow'),
-      [EntityKind.CompositeBowman]: footSoldier(this.group, 'bow', 1),
-      [EntityKind.Crossbowman]: footSoldier(this.group, 'bow', 2),
-      [EntityKind.Musketeer]: footSoldier(this.group, 'bow', 3),
-      [EntityKind.Rider]: riderModel(this.group),
-      [EntityKind.Horseman]: riderModel(this.group, 1),
-      [EntityKind.Knight]: riderModel(this.group, 2),
-      [EntityKind.Cuirassier]: riderModel(this.group, 3),
       [EntityKind.Catapult]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-catapult', 0, 0, 0.98, 0, 0.5, Math.PI / 2)
         && !!t.push(new THREE.BoxGeometry(0.45, 0.16, 0.02).translate(0, 0.42, 0.33)), catapultModel),
       [EntityKind.Trebuchet]: kitOr(this.group, (n, t) => fit(n, t, 'castle-kit/siege-trebuchet', 0, 0, 1.02, 0, 0.7, Math.PI / 2)
         && !!t.push(new THREE.BoxGeometry(0.6, 0.16, 0.02).translate(0, 0.3, 0.46)), trebuchetModel),
       [EntityKind.Bombard]: kitOr(this.group, (n, t) => fit(n, t, 'pp/bombard', 0, 0, 0.5, -1, 0.8, Math.PI), bombardModel),
-      [EntityKind.Fusilier]: modernSoldier(this.group, 'line', 4),
-      [EntityKind.Rifleman]: modernSoldier(this.group, 'line', 5),
-      [EntityKind.Infantry]: modernSoldier(this.group, 'line', 6),
-      [EntityKind.AssaultInfantry]: modernSoldier(this.group, 'line', 7),
-      [EntityKind.Grenadier]: modernSoldier(this.group, 'grenadier', 4),
-      [EntityKind.MachineGunner]: modernSoldier(this.group, 'mg', 5),
-      [EntityKind.AntiTank]: modernSoldier(this.group, 'at', 6),
-      [EntityKind.MissileTeam]: modernSoldier(this.group, 'missile', 7),
-      [EntityKind.Dragoon]: riderModel(this.group, 3),
       [EntityKind.Cannon]: kitOr(this.group, (n, t) => fit(n, t, 'pirate-kit/cannon-mobile', 0, 0, 0.6, 0, 0.9, 0)
         && !!t.push(new THREE.BoxGeometry(0.3, 0.05, 0.25).translate(0, 0.3, 0.35)), (p) => artilleryModel(p, 3)),
       [EntityKind.FieldGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/fieldgun', 0, 0, 0.66, -1, 0.98, 0), (p) => artilleryModel(p, 4)),
@@ -504,6 +484,36 @@ export class EntityRenderer {
       [EntityKind.AAGun]: kitOr(this.group, (n, t) => fit(n, t, 'pp/aagun', 0, 0, 0.8, -1, 0.8, Math.PI), (p) => flakModel(p, false)),
       [EntityKind.MobileSAM]: kitOr(this.group, (n, t) => fit(n, t, 'pp/sam', 0, 0, 0.85, -1, 0.85, Math.PI), (p) => flakModel(p, true)),
     };
+    // A loaded animated rig replaces the static fallback entirely.
+    const fallbacks: Record<number, () => InstancedModel> = {
+      [EntityKind.Citizen]: () => citizenModel(this.group),
+      [EntityKind.Scout]: () => scoutModel(this.group),
+      [EntityKind.Spearman]: () => footSoldier(this.group, 'spear'),
+      [EntityKind.Hoplite]: () => footSoldier(this.group, 'spear', 1),
+      [EntityKind.Pikeman]: () => footSoldier(this.group, 'spear', 2),
+      [EntityKind.Halberdier]: () => footSoldier(this.group, 'spear', 3),
+      [EntityKind.Bowman]: () => footSoldier(this.group, 'bow'),
+      [EntityKind.CompositeBowman]: () => footSoldier(this.group, 'bow', 1),
+      [EntityKind.Crossbowman]: () => footSoldier(this.group, 'bow', 2),
+      [EntityKind.Musketeer]: () => footSoldier(this.group, 'bow', 3),
+      [EntityKind.Rider]: () => riderModel(this.group),
+      [EntityKind.Horseman]: () => riderModel(this.group, 1),
+      [EntityKind.Knight]: () => riderModel(this.group, 2),
+      [EntityKind.Cuirassier]: () => riderModel(this.group, 3),
+      [EntityKind.Fusilier]: () => modernSoldier(this.group, 'line', 4),
+      [EntityKind.Rifleman]: () => modernSoldier(this.group, 'line', 5),
+      [EntityKind.Infantry]: () => modernSoldier(this.group, 'line', 6),
+      [EntityKind.AssaultInfantry]: () => modernSoldier(this.group, 'line', 7),
+      [EntityKind.Grenadier]: () => modernSoldier(this.group, 'grenadier', 4),
+      [EntityKind.MachineGunner]: () => modernSoldier(this.group, 'mg', 5),
+      [EntityKind.AntiTank]: () => modernSoldier(this.group, 'at', 6),
+      [EntityKind.MissileTeam]: () => modernSoldier(this.group, 'missile', 7),
+      [EntityKind.Dragoon]: () => riderModel(this.group, 3),
+    };
+    for (const [kind, make] of Object.entries(fallbacks)) {
+      if (!this.chars.available(+kind)) this.models[+kind] = make();
+    }
+    this.batches = Object.values(this.models);
     // Soft contact at feet and foundations, even when the sun is behind them.
     const disk = new THREE.CircleGeometry(0.5, 12).rotateX(-Math.PI / 2);
     const tint = new Float32Array(disk.attributes.position.count * 4);
@@ -527,6 +537,8 @@ export class EntityRenderer {
     this.bigRings.frustumCulled = false;
     this.bigRings.renderOrder = 2;
     this.group.add(this.bigRings);
+    this.uploadContacts = instanceUpdates(this.contacts);
+    this.uploadBuildingRings = instanceUpdates(this.bigRings);
   }
 
   private dockFacings = new Map<number, number>();
@@ -658,8 +670,10 @@ export class EntityRenderer {
       // entity (say a soldier where a razed market stood). Without this the old model would follow
       // the new unit around, or a new soldier would inherit the dead one's place and selection.
       if (e && e.gen !== buf[o + 11]) { this.removeModel(id); this.onReplaced(id); e = undefined; }
-      // Same entity, new kind: a unit upgraded in place.
-      else if (e && e.kind !== buf[o + 1]) e.kind = buf[o + 1];
+      if (!e || e.kind !== buf[o + 1]) {
+        this.chars.prepare(buf[o + 1]);
+        if (e) e.kind = buf[o + 1]; // Upgraded in place.
+      }
       if (!e) {
         if (ENTITY_DEFS[buf[o + 1]]?.building) this.onNewBuilding(buf[o + 1], buf[o + 3], buf[o + 4]);
         e = {
@@ -787,6 +801,20 @@ export class EntityRenderer {
     }
   }
 
+  private readonly transforms = {
+    mat: new THREE.Matrix4(),
+    q: new THREE.Quaternion(),
+    up: new THREE.Vector3(0, 1, 0),
+    v: new THREE.Vector3(),
+    one: new THREE.Vector3(1, 1, 1),
+    scl: new THREE.Vector3(),
+    // Land units are drawn a size up for readability, as in RoN.
+    unitScale: new THREE.Vector3(1.25, 1.25, 1.25),
+    tilt: new THREE.Quaternion(),
+    zAxis: new THREE.Vector3(0, 0, 1),
+    xAxis: new THREE.Vector3(1, 0, 0),
+  };
+
   update(now: number, tickMs: number, camera: THREE.Camera) {
     const dt = Math.max(0, Math.min(100, now - this.lastDraw));
     const helm = 1 - Math.exp(-dt * 0.009);
@@ -796,24 +824,13 @@ export class EntityRenderer {
     this.placeShips(a);
     camera.updateMatrixWorld();
     this.view.setFromProjectionMatrix(this.viewProjection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const m of Object.values(this.models)) m.begin();
+    for (const m of this.batches) m.begin();
     this.architecture.begin(now);
     this.activity?.begin(now);
     this.trails.begin(now);
     this.craft.begin();
     this.chars.begin();
-    const mat = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const up = new THREE.Vector3(0, 1, 0);
-    const v = new THREE.Vector3();
-    const one = new THREE.Vector3(1, 1, 1);
-    const scl = new THREE.Vector3();
-    // Land units are drawn a size up for readability, as in RoN.
-    const unitScale = new THREE.Vector3(1.25, 1.25, 1.25);
-    const tilt = new THREE.Quaternion();
-    const zAxis = new THREE.Vector3(0, 0, 1);
-    const xAxis = new THREE.Vector3(1, 0, 0);
-    let r = 0;
+    const { mat, q, up, v, one, scl, unitScale, tilt, zAxis, xAxis } = this.transforms;
     let br = 0;
     this.barDt = this.bars.begin(now);
     this.rings.begin(now);
@@ -990,13 +1007,15 @@ export class EntityRenderer {
         const pad = e.apron && e.flight! < .52 ? APRON_RISE : 0;
         const ry = def.air ? Math.max(sampleHeight(this.map, rx, rz), WATER_Y) + pad : y;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), scl.set(s, 1, s));
-        if (s > 1) { this.bigRings.setMatrixAt(br++, mat); continue; }
+        if (s > 1) {
+          if (br < this.bigRings.instanceMatrix.count) this.bigRings.setMatrixAt(br++, mat);
+          continue;
+        }
         // Units: the ring is the health ring, sized to the body.
         const k = def.radius > 0.45 ? def.radius / 0.4 : 1;
         mat.compose(v.set(rx, ry + 0.05, rz), q.identity(), scl.set(k, 1, k));
         const frac = Math.max(0, Math.min(1, e.hp / (e.maxHp || def.hp)));
         this.rings.push(mat, frac, this.bars.peek(e.id, frac), this.colors[e.owner] ?? this.colors[0]);
-        r++;
       }
     }
     // Buildings buckle into their foundations. Hulls list and slip below the waves.
@@ -1050,7 +1069,7 @@ export class EntityRenderer {
       }
     }
     this.wrecks.length = remaining;
-    for (const m of Object.values(this.models)) m.end();
+    for (const m of this.batches) m.end();
     this.architecture.end();
     this.trails.end();
     this.craft.end();
@@ -1058,9 +1077,7 @@ export class EntityRenderer {
     this.chars.end();
     this.updateBars(camera, now);
     this.rings.end();
-    this.contacts.instanceMatrix.needsUpdate = true;
-    void r;
-    this.bigRings.count = br;
-    this.bigRings.instanceMatrix.needsUpdate = true;
+    this.uploadContacts(this.contacts.count);
+    this.uploadBuildingRings(br);
   }
 }

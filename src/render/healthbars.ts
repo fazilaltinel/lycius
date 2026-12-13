@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { instanceUpdates } from './kit';
 import { BRAND, UI } from '../data/palette';
 
 /**
@@ -117,6 +118,7 @@ export class HealthLines {
   private material: THREE.ShaderMaterial;
   private trail = new Trail();
   private n = 0;
+  private upload: (count: number) => void;
   private lastTime = 0;
 
   constructor(cap: number) {
@@ -137,6 +139,7 @@ export class HealthLines {
     this.mesh.count = 0;
     this.mesh.renderOrder = 10;
     this.mesh.userData.noFog = true;
+    this.upload = instanceUpdates(this.mesh, this.bar, this.tint, this.size);
   }
 
   full(id: number) { this.trail.full(id); }
@@ -159,6 +162,7 @@ export class HealthLines {
 
   push(id: number, matrix: THREE.Matrix4, w: number, h: number, style: 0 | 1 | 2, frac: number, ticks: number, alpha: number, tint: THREE.Color, dt: number) {
     const lag = this.trail.at(id, frac, dt);
+    if (this.n >= this.mesh.instanceMatrix.count) return;
     const i = this.n++;
     this.mesh.setMatrixAt(i, matrix);
     this.bar.setXYZW(i, frac, lag, ticks, alpha);
@@ -167,9 +171,7 @@ export class HealthLines {
   }
 
   end(alive: (id: number) => boolean) {
-    this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.bar.needsUpdate = this.tint.needsUpdate = this.size.needsUpdate = true;
+    this.upload(this.n);
     this.trail.prune(alive, this.n * 4 + 256);
   }
 }
@@ -230,6 +232,7 @@ export class HealthRings {
   private tint: THREE.InstancedBufferAttribute;
   private material: THREE.ShaderMaterial;
   private n = 0;
+  private upload: (count: number) => void;
 
   constructor(cap: number, inner = 0.32, outer = 0.45) {
     const geo = new THREE.RingGeometry(inner, outer, 48).rotateX(-Math.PI / 2);
@@ -249,6 +252,7 @@ export class HealthRings {
     this.mesh.count = 0;
     this.mesh.renderOrder = 2;
     this.mesh.userData.noFog = true;
+    this.upload = instanceUpdates(this.mesh, this.ring, this.tint);
   }
 
   begin(now: number) {
@@ -257,6 +261,7 @@ export class HealthRings {
   }
 
   push(matrix: THREE.Matrix4, frac: number, lag: number, tint: THREE.Color) {
+    if (this.n >= this.mesh.instanceMatrix.count) return;
     const i = this.n++;
     this.mesh.setMatrixAt(i, matrix);
     this.ring.setXYZ(i, frac, lag, 0);
@@ -264,8 +269,6 @@ export class HealthRings {
   }
 
   end() {
-    this.mesh.count = this.n;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.ring.needsUpdate = this.tint.needsUpdate = true;
+    this.upload(this.n);
   }
 }

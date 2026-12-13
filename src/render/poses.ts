@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CAP } from './kit';
+import { CAP, instanceUpdates } from './kit';
 
 /** Body and coloured cloth at the same instant. Their topology stays fixed through the clip. */
 export interface PoseFrame { neutral: THREE.BufferGeometry; team: THREE.BufferGeometry }
@@ -153,7 +153,7 @@ export class PoseBatch {
   private meshes: THREE.InstancedMesh[] = [];
   private strides: THREE.InstancedBufferAttribute[] = [];
   private previous: THREE.InstancedBufferAttribute[] = [];
-  private updates = Array.from({ length: 8 }, () => ({ start: 0, count: 0 }));
+  private uploads: ((count: number) => void)[] = [];
 
   constructor(parent: THREE.Object3D, private atlas: PoseAtlas, horse = false) {
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
@@ -180,6 +180,7 @@ export class PoseBatch {
       mesh.customDepthMaterial = depth;
       parent.add(mesh);
       this.meshes.push(mesh);
+      this.uploads.push(instanceUpdates(mesh, mesh.instanceColor!, stride, previous));
     }
   }
 
@@ -206,19 +207,7 @@ export class PoseBatch {
   end() {
     for (let i = 0; i < 2; i++) {
       const m = this.meshes[i];
-      m.visible = m.count > 0;
-      if (!m.visible) continue;
-      this.upload(m.instanceMatrix, 4 * i, m.count);
-      this.upload(m.instanceColor!, 4 * i + 1, m.count);
-      this.upload(this.strides[i], 4 * i + 2, m.count);
-      this.upload(this.previous[i], 4 * i + 3, m.count);
+      this.uploads[i](m.count);
     }
-  }
-
-  private upload(buffer: THREE.InstancedBufferAttribute, index: number, count: number) {
-    const range = this.updates[index];
-    range.count = count * buffer.itemSize;
-    if (!buffer.updateRanges.length) buffer.updateRanges.push(range);
-    buffer.needsUpdate = true;
   }
 }

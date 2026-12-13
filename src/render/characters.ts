@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { EntityKind } from '../data/entities';
+import type { FogLayer } from './fog';
 import { skinnedOf } from './assets';
 import { uniform, Uniform } from './uniforms';
 import { MotionState, Pose, transition } from './gait';
@@ -257,45 +258,57 @@ export class CharacterBank {
   private riders?: PoseBatch;
   private source = new THREE.Vector4();
   private oldHand = new THREE.Vector3();
-  readonly ready: boolean;
+  private parts = new Map<string, PoseBatch>();
+  private prepared = new Set<EntityKind>();
+  private ready = !!skinnedOf('q/chars/anims') && !!skinnedOf('q/chars/ranger');
 
-  constructor(parent: THREE.Object3D) {
-    this.ready = !!skinnedOf('q/chars/anims') && !!skinnedOf('q/chars/ranger');
-    if (!this.ready) return;
-    const parts = new Map<string, PoseBatch>();
+  constructor(private parent: THREE.Object3D, private fog: FogLayer) {}
+
+  available(kind: EntityKind) {
+    const look = LOOKS[kind];
+    if (!this.ready || !look) return false;
+    const rig = RIGS[look.rig];
+    return !!skinnedOf(rig.src ?? `q/chars/${rig.body}`);
+  }
+
+  // Allocate batches on the first snapshot of each kind, including in-place
+  // upgrades. Unused ages need neither instance buffers nor animation atlases.
+  prepare(kind: EntityKind) {
+    if (this.prepared.has(kind) || !this.available(kind)) return;
+    this.prepared.add(kind);
+    const look = LOOKS[kind]!;
+    const group = new THREE.Group();
     const body = (key: string) => {
       if (this.bodies.has(key)) return;
-      const model = new PoseBatch(parent, this.rig(key).atlas!, key === 'horse');
+      const model = new PoseBatch(group, this.rig(key).atlas!, key === 'horse');
       this.bodies.set(key, model);
       this.all.push(model);
     };
-    const accessory = (look: Look, key: string, seated = false) => {
-      let batch = parts.get(key);
+    const accessory = (style: Look, key: string, seated = false) => {
+      let batch = this.parts.get(key);
       if (!batch) {
         let atlas = accessories.get(key);
         if (!atlas) {
-          atlas = this.bakeGear(look, seated);
+          atlas = this.bakeGear(style, seated);
           accessories.set(key, atlas);
         }
-        batch = new PoseBatch(parent, atlas);
+        batch = new PoseBatch(group, atlas);
         this.all.push(batch);
-        parts.set(key, batch);
+        this.parts.set(key, batch);
       }
       return batch;
     };
-    for (const [id, look] of Object.entries(LOOKS)) {
-      if (!look || !skinnedOf(RIGS[look.rig].src ?? `q/chars/${RIGS[look.rig].body}`)) continue;
-      body(look.rig);
-      if (look.rig === 'citizen' && skinnedOf('q/chars/peasantF')) body('citizenF');
-      if (look.mount) this.riders ??= accessory({ rig: 'horse', mount: true }, 'rider', true);
-      if (look.uniform || look.hand || look.head || look.shield) this.gear[Number(id) as EntityKind] = accessory(look, gearKey(look));
+    body(look.rig);
+    if (look.rig === 'citizen' && skinnedOf('q/chars/peasantF')) body('citizenF');
+    if (look.mount) this.riders ??= accessory({ rig: 'horse', mount: true }, 'rider', true);
+    if (look.uniform || look.hand || look.head || look.shield) this.gear[kind] = accessory(look, gearKey(look));
+    if (group.children.length) {
+      this.fog.applyAll(group);
+      this.parent.add(group);
     }
   }
 
-  has(kind: EntityKind) {
-    const look = LOOKS[kind];
-    return !!look && this.bodies.has(look.rig);
-  }
+  has(kind: EntityKind) { return this.prepared.has(kind); }
 
   begin() { for (const m of this.all) m.begin(); }
   end() { for (const m of this.all) m.end(); }

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // Models ship meshopt-compressed (scripts/compress-models.mjs).
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
-import MANIFEST from './models.json';
+import { MODELS, SKINNED } from './modelFiles';
 
 /**
  * Kenney CC0 model library. Each glTF is baked once at load time into flat,
@@ -137,18 +137,18 @@ function bake(pack: string, name: string, root: THREE.Object3D): Baked {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(n, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(new Array((p.length / 3) * 2).fill(0), 2));
+    g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array((p.length / 3) * 2), 2));
     if (c) g.setAttribute('color', new THREE.Float32BufferAttribute(c, 3));
     return g;
   };
   const box = new THREE.Box3();
-  const all = neutral.p.concat(team.p);
-  for (let i = 0; i < all.length; i += 3) box.expandByPoint(new THREE.Vector3(all[i], all[i + 1], all[i + 2]));
+  const point = new THREE.Vector3();
+  for (const points of [neutral.p, team.p]) {
+    for (let i = 0; i < points.length; i += 3) box.expandByPoint(point.fromArray(points, i));
+  }
   return { neutral: make(neutral.p, neutral.n, neutral.c), team: make(team.p, team.n), box };
 }
 
-/** Skinned, animated models kept whole (characters and their animation library). */
-export const SKINNED: Record<string, string[]> = { 'q/animals': ['Horse'], 'q/chars': ['peasant', 'peasantF', 'ranger', 'anims', 'baseM', 'baseF', 'hairM', 'hairF'] };
 const skinned = new Map<string, { scene: THREE.Object3D; clips: THREE.AnimationClip[] }>();
 export const skinnedOf = (key: string) => skinned.get(key);
 
@@ -157,7 +157,7 @@ export async function loadAssets(onProgress?: (done: number, total: number) => v
   if (ready) return;
   const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
   const jobs: [string, string][] = [];
-  for (const [pack, names] of Object.entries(MANIFEST)) for (const n of names) jobs.push([pack, n]);
+  for (const [pack, names] of Object.entries(MODELS)) for (const n of names) jobs.push([pack, n]);
   let done = 0;
   const sjobs: [string, string][] = [];
   for (const [pack, names] of Object.entries(SKINNED)) for (const n of names) sjobs.push([pack, n]);

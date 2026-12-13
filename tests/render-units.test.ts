@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { gait, MotionState, Pose, transition } from '../src/render/gait';
+import { HealthLines, HealthRings } from '../src/render/healthbars';
+import { RtsCamera } from '../src/render/camera';
 import { CAP } from '../src/render/kit';
 import { PoseAtlas, PoseBatch } from '../src/render/poses';
 import { transport } from '../src/render/vehicles';
@@ -134,4 +136,46 @@ it.each(['wagon', 'truck', 'scout', 'car'] as const)('keeps %s wheel pivots alig
   for (let i = 0; i < hub.count; i++) if (hub.getX(i)) axles.add(hub.getY(i));
   expect(axles.size).toBe(kind === 'truck' ? 3 : 2);
   expect(vehicle.neutral.customDepthMaterial).toBeDefined();
+});
+
+describe('rendering budget', () => {
+  it('limits health uploads to the visible prefix and skips empty frames', () => {
+    const bars = new HealthLines(8), rings = new HealthRings(8);
+    const matrix = new THREE.Matrix4(), color = new THREE.Color();
+    bars.begin(100);
+    rings.begin(100);
+    for (let i = 0; i < 2; i++) {
+      bars.push(i, matrix, 1, 1, 0, .5, 4, 1, color, .01);
+      rings.push(matrix, .5, .6, color);
+    }
+    bars.end(() => true);
+    rings.end();
+    for (const { mesh } of [bars, rings]) {
+      expect(mesh.count).toBe(2);
+      expect(mesh.instanceMatrix.updateRanges).toEqual([{ start: 0, count: 32 }]);
+      for (const a of Object.values(mesh.geometry.attributes)) {
+        if (a instanceof THREE.InstancedBufferAttribute) expect(a.updateRanges[0].count).toBe(2 * a.itemSize);
+      }
+      mesh.instanceMatrix.clearUpdateRanges();
+    }
+    bars.begin(120);
+    rings.begin(120);
+    bars.end(() => true);
+    rings.end();
+    for (const { mesh } of [bars, rings]) {
+      expect(mesh.visible).toBe(false);
+      expect(mesh.instanceMatrix.updateRanges).toHaveLength(0);
+    }
+    rings.begin(140);
+    rings.push(matrix, 1, 1, color);
+    rings.end();
+    expect(rings.mesh.visible).toBe(true);
+    expect(rings.mesh.instanceMatrix.updateRanges[0].count).toBe(16);
+  });
+
+  it('creates a cinematic camera without a document or player event handlers', () => {
+    const camera = new RtsCamera(null, 128);
+    camera.resize(1600, 900);
+    expect(camera.cam.aspect).toBeCloseTo(16 / 9);
+  });
 });

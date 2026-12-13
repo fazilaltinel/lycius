@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
+import { skinnedOf } from './assets';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 // Models ship meshopt-compressed (scripts/compress-models.mjs).
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
@@ -50,23 +50,34 @@ export class AnimalLayer {
   private pending: Int32Array | null = null;
   private stamp = 0;
 
-  constructor(private map: MapData, private fog: FogLayer) {
-    void this.load();
-  }
+  constructor(private map: MapData, private fog: FogLayer) {}
 
-  private async load() {
-    const fbx = new FBXLoader();
+  // Wildlife is generated once at map creation. A menu scene has no wildlife
+  // snapshot, and a match only needs the species in its first snapshot.
+  private async load(buf: Int32Array) {
+    const kinds = new Set<AnimalKind>();
+    for (let i = 1; i < buf.length; i += 6) kinds.add(buf[i]);
     const gltf = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
-    await Promise.all(Object.values(ANIMALS).map(async (d) => {
-      if (this.templates.has(d.model)) return;
+    await Promise.all(Array.from(kinds, async kind => {
+      const d = ANIMALS[kind];
       try {
         const url = `/models/q/animals/${d.model}`;
         let root: THREE.Object3D;
         if (d.model.endsWith('.glb')) {
-          const g = await gltf.loadAsync(url);
-          root = g.scene;
-          root.animations = g.animations;
-        } else root = await fbx.loadAsync(url);
+          // Cavalry already loaded the horse. Leave the original rig untouched.
+          const shared = skinnedOf(`q/animals/${d.model.slice(0, -4)}`);
+          if (shared) {
+            root = cloneSkinned(shared.scene);
+            root.animations = shared.clips;
+          } else {
+            const g = await gltf.loadAsync(url);
+            root = g.scene;
+            root.animations = g.animations;
+          }
+        } else {
+          const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
+          root = await new FBXLoader().loadAsync(url);
+        }
         root.traverse((o) => {
           const m = o as THREE.Mesh;
           if (!m.isMesh) return;
@@ -98,6 +109,12 @@ export class AnimalLayer {
 
   /** New sim snapshot: [index, kind, x, y, food‰, hunters] per live animal. */
   apply(buf: Int32Array, now: number) {
+    if (!this.pending) {
+      if (!buf.length) return;
+      this.pending = buf;
+      void this.load(buf);
+      return;
+    }
     this.pending = buf;
     if (!this.templates.size) return;
     this.stamp++;
