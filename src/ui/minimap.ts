@@ -1,6 +1,6 @@
 import { PLAYER_COLORS, colorOf } from '../data/players';
 import { UI } from '../data/palette';
-import { EntityKind } from '../data/entities';
+import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { MapData } from '../sim/mapgen';
 import { climateLook } from '../render/climate';
 import { RenderEnt } from '../render/entities';
@@ -30,6 +30,8 @@ export class Minimap {
     const s = map.size * this.px;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = s;
+    this.canvas.setAttribute('aria-label', 'Minimap');
+    this.canvas.title = 'Click or drag to look around. Right-click to move selected units.';
     parent.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
     this.base = document.createElement('canvas');
@@ -121,7 +123,7 @@ export class Minimap {
     this.fogCanvas.getContext('2d')!.putImageData(this.fogImg, 0, 0);
   }
 
-  draw(ents: Iterable<RenderEnt>, view: { x: number; y: number }[] | null) {
+  draw(ents: Iterable<RenderEnt>, view: { x: number; y: number }[] | null, selected: ReadonlySet<number>) {
     const ctx = this.ctx;
     const p = this.px;
     ctx.imageSmoothingEnabled = false;
@@ -132,23 +134,33 @@ export class Minimap {
     ctx.imageSmoothingEnabled = false;
     for (const e of ents) {
       if (!e.seen) continue;
-      const col = colorOf(e.owner).tint;
-      ctx.fillStyle = col;
-      if (e.kind === EntityKind.City) {
-        ctx.fillRect(e.rx * p - 5, e.rz * p - 5, 10, 10);
-        ctx.strokeStyle = UI.void;
-        ctx.lineWidth = 1;
-        ctx.strokeRect(e.rx * p - 5.5, e.rz * p - 5.5, 11, 11);
-      } else {
-        ctx.fillRect(e.rx * p - 1.5, e.rz * p - 1.5, 3, 3);
+      const x = Math.round(e.rx * p), y = Math.round(e.rz * p);
+      const city = e.kind === EntityKind.City;
+      const size = city ? 10 : ENTITY_DEFS[e.kind].building ? 5 : 3;
+      const half = size >> 1;
+      const active = selected.has(e.id);
+      if (city || active) {
+        ctx.fillStyle = UI.void;
+        ctx.fillRect(x - half - 2, y - half - 2, size + 4, size + 4);
+        ctx.fillStyle = active ? UI.text : UI.void;
+        ctx.fillRect(x - half - 1, y - half - 1, size + 2, size + 2);
+      }
+      ctx.fillStyle = colorOf(e.owner).tint;
+      ctx.fillRect(x - half, y - half, size, size);
+      if (city) {
+        ctx.fillStyle = UI.text;
+        ctx.fillRect(x - 2, y - 2, 4, 4);
       }
     }
     if (view) {
-      ctx.strokeStyle = UI.text;
-      ctx.lineWidth = 1.5;
       ctx.beginPath();
       view.forEach((v, i) => (i ? ctx.lineTo(v.x * p, v.y * p) : ctx.moveTo(v.x * p, v.y * p)));
       ctx.closePath();
+      ctx.strokeStyle = UI.void;
+      ctx.lineWidth = 3.5;
+      ctx.stroke();
+      ctx.strokeStyle = UI.text;
+      ctx.lineWidth = 1.75;
       ctx.stroke();
     }
   }

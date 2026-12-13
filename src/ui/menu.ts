@@ -11,7 +11,7 @@ import { StartResources } from '../data/resources';
 import { MapSize, MapType } from '../data/terrain';
 import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { Difficulty, GameSetup, PlayerSetup } from '../sim/world';
-import { ICONS } from './icons';
+import { ICONS, IconName } from './icons';
 import { el, segmented, select } from './controls';
 import { eliminationPick, MultiplayerScreen, PEACE_OPTIONS } from './mplobby';
 import { loadSeat } from '../net/seat';
@@ -78,15 +78,18 @@ export class MainMenu {
     (logo as HTMLImageElement).alt = 'Lycius';
     const tag = el('div', 'menu-tag', 'Build · Command · Conquer');
     const nav = el('nav', 'menu-nav');
-    const item = (label: string, sub: string, onClick: (() => void) | null) => {
-      const b = el('button', 'menu-item', `<span class="mi-label">${label}</span><span class="mi-sub">${sub}</span>`);
+    const item = (icon: IconName, label: string, sub: string, onClick?: () => void) => {
+      const b = el('button', 'menu-item', ICONS[icon]);
+      b.appendChild(el('span', 'mi-label', label));
+      const detail = el('span', 'mi-sub');
+      detail.textContent = sub;
+      b.appendChild(detail);
       if (onClick) b.addEventListener('click', onClick);
-      else b.disabled = true;
       nav.appendChild(b);
+      return b;
     };
-    const cont = el('button', 'menu-item', '<span class="mi-label">Continue</span><span class="mi-sub">&nbsp;</span>') as HTMLButtonElement;
+    const cont = item('clock', 'Continue', '');
     cont.style.display = 'none';
-    nav.appendChild(cont);
     void this.saves().then((list) => {
       const latest = continueSave(list);
       if (!latest) return;
@@ -94,13 +97,13 @@ export class MainMenu {
       cont.querySelector('.mi-sub')!.textContent = latest.summary;
       cont.addEventListener('click', () => this.onLoad(latest.id));
     });
-    item('Skirmish', 'Play against the computer', () => this.showSkirmish());
-    item('Load game', 'Saved and autosaved games', () => this.showLoad());
+    item('sword', 'Skirmish', 'Play against the computer', () => this.showSkirmish()).classList.add('featured');
+    item('archive', 'Load game', 'Saved and autosaved games', () => this.showLoad());
     const seat = loadSeat();
-    item('Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
-    item('How to play', 'Controls and the basics', () => this.showHelp());
-    item('Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
-    item('Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
+    item('pop', 'Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
+    item('knowledge', 'How to play', 'Controls and the basics', () => this.showHelp());
+    item('settings', 'Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
+    item('trophy', 'Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
     // The source, one click away (the game is open source).
     const source = el('a', 'menu-source', `${ICONS.github}<span>Contribute on GitHub</span>`) as HTMLAnchorElement;
     source.href = 'https://github.com/fazilaltinel/lycius';
@@ -112,7 +115,7 @@ export class MainMenu {
   // ------------------------------------------------------------ skirmish lobby
 
   private showSkirmish() {
-    this.panel.className = 'menu-panel lobby';
+    this.panel.className = 'menu-panel lobby setup';
     this.render();
   }
 
@@ -143,7 +146,8 @@ export class MainMenu {
     table.appendChild(hdr);
     this.slots.forEach((s, i) => {
       const row = el('div', 'slot');
-      const sw = el('span', 'swatch');
+      const sw = el('button', 'swatch');
+      sw.setAttribute('aria-label', 'Change player colour');
       sw.style.background = PLAYER_COLORS[s.color].tint;
       sw.title = PLAYER_COLORS[s.color].name;
       sw.addEventListener('click', () => { s.color = this.nextColor(s.color); this.render(); });
@@ -156,16 +160,19 @@ export class MainMenu {
         const want = nationOf(v).colorIndex;
         if (!this.slots.some((o) => o !== s && o.color === want)) s.color = want;
       });
+      pick.setAttribute('aria-label', 'Nation');
       pick.title = `${nationOf(s.nation).title}: ${NATION_BONUS[nationId(s.nation)].text}`;
       pick.addEventListener('change', () => this.render());
       nation.innerHTML = flagSvg(s.nation);
       nation.appendChild(pick);
       const team = select([1, 2, 3, 4].map((t) => [String(t), `Team ${t}`]), String(s.team), (v) => { s.team = Number(v); this.updatePreview(); });
+      team.setAttribute('aria-label', 'Team');
       const diff = s.ai
         ? select([['easy', 'Easy'], ['moderate', 'Moderate'], ['hard', 'Hard'], ['tough', 'Tough']], s.difficulty, (v) => { s.difficulty = v as Difficulty; })
         : el('span', 'muted', '—');
-      const rm = el('button', 'icon-btn', ICONS.stop);
-      rm.title = 'Remove';
+      if (s.ai) diff.setAttribute('aria-label', 'Difficulty');
+      const rm = el('button', 'icon-btn', ICONS.close);
+      rm.title = `Remove computer ${i}`;
       if (!s.ai) rm.style.visibility = 'hidden';
       rm.addEventListener('click', () => { this.slots.splice(i, 1); this.render(); });
       row.append(sw, name, nation, team, diff, rm);
@@ -199,6 +206,7 @@ export class MainMenu {
     set.appendChild(el('div', 'label', 'Game'));
     const grid = el('div', 'settings');
     const row = (label: string, ctrl: HTMLElement) => {
+      (ctrl.querySelector('select') ?? ctrl).setAttribute('aria-label', label);
       grid.append(el('span', 'set-label', label), ctrl);
     };
     // Map styles as in RoN: pick one, or let the seed choose.
@@ -220,19 +228,23 @@ export class MainMenu {
     row('Elimination', eliminationPick(this.settings.elimination, (v) => { this.settings.elimination = v as 'standard' | 'sudden' | 'cities'; }));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(this.settings.nukesAfter), (v) => { this.settings.nukesAfter = Number(v); }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
-    const body = el('div', 'game-body');
-    body.append(grid, this.preview.el);
-    set.appendChild(body);
-    p.appendChild(set);
+    set.appendChild(grid);
+    const preview = el('section', 'lobby-sec terrain-preview');
+    preview.append(el('div', 'label', 'Map preview'), this.preview.el);
+    p.append(set, preview);
     this.updatePreview();
 
     // Start
-    const teams = new Set(this.slots.map((s) => s.team));
     const foot = el('div', 'lobby-foot');
     // Only a reason the game cannot start is worth saying here.
-    const msg = el('span', 'muted', teams.size < 2 ? 'Put at least one player on another team.' : '');
+    const msg = el('span', 'note');
     const start = el('button', 'btn primary', '<span>Start game</span>') as HTMLButtonElement;
-    start.disabled = teams.size < 2;
+    const checkTeams = () => {
+      start.disabled = new Set(this.slots.map((s) => s.team)).size < 2;
+      msg.textContent = start.disabled ? 'Put at least one player on another team.' : '';
+    };
+    table.addEventListener('change', checkTeams);
+    checkTeams();
     start.addEventListener('click', () => {
       // The human always plays first (slot 0 is the local player).
       this.preview.dispose();

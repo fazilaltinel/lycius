@@ -555,8 +555,8 @@ export class EntityRenderer {
   }
 
   /** Idle citizens (for the HUD's idle button). No badge is drawn: working citizens animate, idle ones stand still. */
-  private updateIdle(_now: number) {
-    this.idleCitizens = [];
+  private updateIdle() {
+    this.idleCitizens.length = 0;
     for (const e of this.ents.values()) {
       if (e.owner !== this.localPlayer || e.kind !== EntityKind.Citizen) continue;
       const still = Math.abs(e.x - e.px) + Math.abs(e.z - e.pz) < 1e-3;
@@ -700,6 +700,7 @@ export class EntityRenderer {
     for (const id of this.ents.keys()) if (!seen.has(id)) this.removeModel(id);
     arrangeAprons(this.airfields, this.parked);
     spaceFlights(this.airborne);
+    this.updateIdle();
     this.lastSnapTime = now;
   }
 
@@ -1056,7 +1057,6 @@ export class EntityRenderer {
     if (this.streets) this.activity?.end(camera, this.view, this.streets);
     this.chars.end();
     this.updateBars(camera, now);
-    this.updateIdle(now);
     this.rings.end();
     this.contacts.instanceMatrix.needsUpdate = true;
     void r;

@@ -24,9 +24,12 @@ export function segmented(options: [string, string][], value: string, onChange: 
   const g = el('div', 'seg');
   for (const [v, label] of options) {
     const b = el('button', 'seg-btn' + (v === value ? ' on' : ''), label);
+    b.setAttribute('aria-pressed', String(v === value));
     b.addEventListener('click', () => {
-      g.querySelectorAll('.seg-btn').forEach((x) => x.classList.remove('on'));
-      b.classList.add('on');
+      g.querySelectorAll('.seg-btn').forEach((x) => {
+        x.classList.toggle('on', x === b);
+        x.setAttribute('aria-pressed', String(x === b));
+      });
       onChange(v);
     });
     g.appendChild(b);

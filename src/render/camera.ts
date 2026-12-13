@@ -35,7 +35,8 @@ export class RtsCamera {
     window.addEventListener('mousemove', (e) => {
       this.mouse.x = e.clientX;
       this.mouse.y = e.clientY;
-      this.mouse.inside = true;
+      // The minimap remains interactive when the rest of the bottom bar collapses.
+      this.mouse.inside = e.target === dom;
       if (this.drag) {
         const k = this.dist / 700;
         this.target.x -= (e.clientX - this.drag.x) * k;

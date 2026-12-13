@@ -3,10 +3,11 @@ import { AGES } from '../data/ages';
 import { canAfford, Cost, ENTITY_DEFS, EntityKind } from '../data/entities';
 import { nationOf } from '../data/nations';
 import { RESOURCE_LABEL, RESOURCES, ResourceBag, ResourceId } from '../data/resources';
-import { QueueSnap } from '../protocol';
-import { isTech, TECHS } from '../data/tech';
+import { PlayerSnap, QueueSnap } from '../protocol';
+import { isTech, LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECHS } from '../data/tech';
 import { RenderEnt } from '../render/entities';
 import { ICONS, IconName } from './icons';
+import { portrait } from './portraits';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: string) => {
   const e = document.createElement(tag);
@@ -99,6 +100,36 @@ const costHtml = (cost: Cost, res?: ResourceBag) =>
     })
     .join('');
 
+const SHORT_NAMES: Partial<Record<IconName, string>> = {
+  woodcamp: 'Wood camp', wonder: 'Wonders', rally: 'Rally point', platform: 'Platform',
+  formLine: 'Line', formBox: 'Box', formColumn: 'Column',
+};
+
+/** Short command captions, keeping full names in tooltips and accessible labels. */
+export function commandLabel(b: CommandButton): string {
+  if (b.id.startsWith('tech:')) {
+    const tech = TECHS[Number(b.id.slice(5))];
+    if (tech.type === 'line') return tech.line! + ' ' + tech.level;
+    if (tech.type === 'upgrade') return 'Upgrade';
+    if (tech.type === 'age') return tech.name;
+    return 'Shield';
+  }
+  if (b.id.startsWith('buy:') || b.id.startsWith('sell:')) return b.title.replace(' 100 ', ' ');
+  if (b.icon === 'wonder' && b.id !== 'special-menu') return b.title;
+  return SHORT_NAMES[b.icon] ?? b.title.replace(/^(Train|Build) /, '');
+}
+
+/** Quantities still needed for the command at the current prices. */
+export function missingResources(cost: Cost, res: ResourceBag): string {
+  const needs: string[] = [];
+  for (const r of RESOURCES) {
+    const missing = Math.ceil((cost[r] ?? 0) - res[r]);
+    if (missing > 0) needs.push(`${missing} ${RESOURCE_LABEL[r].toLowerCase()}`);
+  }
+  return needs.join(', ');
+}
+
+/** Snapshot-driven command and selection panels. */
 export class Hud {
   private resEls = new Map<ResourceId, HTMLElement>();
   private ageRoman: HTMLElement;
@@ -109,18 +140,27 @@ export class Hud {
   private peaceEl: HTMLElement;
   private capitalEl: HTMLElement;
   private doomEl: HTMLElement;
+  private bottom: HTMLElement;
   private portrait: HTMLElement;
+  private portraitKey = '';
+  private queueBar?: HTMLElement;
+  private queueLabel?: HTMLElement;
+  private queueProgress = -1;
+  onSelectKind: (kind: number) => void = () => {};
   private selBody: HTMLElement;
   private cmdGrid: HTMLElement;
   private tooltip: HTMLElement;
   private feedEl: HTMLElement;
   private hint: HTMLElement;
+  /** Both the height of the expanded panel and the side length of the minimap. */
+  readonly panelHeight: number;
   readonly minimapHost: HTMLElement;
   readonly selbox: HTMLElement;
   readonly debug: HTMLElement;
   private idleBtn: HTMLButtonElement;
   onIdle: () => void = () => {};
   private ttTimer = 0;
+  private tipKey = '';
   private ttTarget: HTMLElement | null = null;
   private cmdLatest = new Map<string, CommandButton>();
   private ttContent: (() => { title: string; key: string; desc: string; cost?: Cost; time?: number }) | null = null;
@@ -139,7 +179,7 @@ export class Hud {
   constructor(root: HTMLElement) {
     // --- top bar
     const top = el('div', 'topbar');
-    const brand = el('div', 'brand-cell', '<img src="/brand/lycius-mark.svg" alt="" /><span class="brand-name">LYCIUS<em>.io</em></span>');
+    const brand = el('div', 'brand-cell', '<img src="/brand/lycius-horizontal.svg" alt="Lycius" />');
     top.appendChild(brand);
     const list = el('div', 'res-list');
     for (const r of RESOURCES) {
@@ -201,7 +241,7 @@ export class Hud {
     root.appendChild(top);
 
     // --- bottom HUD
-    const bottom = el('div', 'bottom');
+    const bottom = this.bottom = el('div', 'bottom');
     this.minimapHost = el('div', 'minimap');
     const sel = el('div', 'selection');
     this.portrait = el('div', 'sel-portrait');
@@ -210,6 +250,7 @@ export class Hud {
     this.cmdGrid = el('div', 'commands');
     bottom.append(this.minimapHost, sel, this.cmdGrid);
     root.appendChild(bottom);
+    this.panelHeight = bottom.offsetHeight;
     for (const b of [top, bottom]) b.addEventListener('contextmenu', (e) => e.preventDefault());
 
     this.tooltip = el('div', 'tooltip');
@@ -218,6 +259,7 @@ export class Hud {
     this.debug = el('div', 'debug');
     this.hint = el('div', 'place-hint');
     this.idleBtn = el('button', 'idle-btn', `${ICONS.citizen}<span class="num">0</span><kbd>.</kbd>`) as HTMLButtonElement;
+    this.idleBtn.setAttribute('aria-label', 'Select next idle citizen');
     this.idleBtn.addEventListener('click', () => this.onIdle());
     this.attachTooltip(this.idleBtn, () => ({ title: 'Idle citizens', key: '.', desc: 'Citizens with nothing to do. Click to select the next one.' }));
     root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint, this.idleBtn);
@@ -258,6 +300,7 @@ export class Hud {
   }
 
   setAge(age: number) {
+    if (this.ageRoman.title === AGES[age].name) return;
     this.ageRoman.textContent = AGES[age].short;
     this.ageName.textContent = AGES[age].name;
     this.ageRoman.title = AGES[age].name;
@@ -320,42 +363,68 @@ export class Hud {
   /** Name and nation of a city, when the selected entity is one. */
   cityInfo: (id: number) => { name: string; capital: boolean; nation: string } | undefined = () => undefined;
 
-  setSelection(ents: RenderEnt[], queue: QueueSnap | null) {
-    const key = ents.map((e) => `${e.id}:${e.hp}:${e.build}:${e.aux}`).join(',') + '|' + (queue ? `${queue.kinds.join('.')}:${queue.progress}` : '');
-    if (key === this.lastSelKey) return;
-    this.lastSelKey = key;
-    this.portrait.innerHTML = '';
-    this.selBody.innerHTML = '';
-    if (ents.length === 0) {
-      this.portrait.style.visibility = 'hidden';
-      this.selBody.appendChild(el('div', 'empty-sel', 'Nothing selected'));
+  /** Keep the active cancel button mounted while production advances. */
+  private updateProgress(progress: number) {
+    if (this.queueProgress === progress) return;
+    this.queueProgress = progress;
+    if (this.queueBar) this.queueBar.style.width = `${progress / 10}%`;
+    if (this.queueLabel) this.queueLabel.textContent = `${Math.floor(progress / 10)}%`;
+  }
+
+  setSelection(ents: RenderEnt[], queue: QueueSnap | null, library?: PlayerSnap) {
+    const first = ents[0];
+    this.bottom.classList.toggle('empty', !first);
+    if (!first) {
+      this.lastSelKey = '';
       return;
     }
-    this.portrait.style.visibility = '';
-    const first = ents[0];
+    const age = this.playerAges[first.owner] ?? 0;
     const def = ENTITY_DEFS[first.kind];
-    const counts = new Map<number, number>();
-    ents.forEach((e) => counts.set(e.kind, (counts.get(e.kind) ?? 0) + 1));
-    const box = el('div', 'icon-box', ICONS[iconFor(first.kind)]);
-    const title = el('div');
-    const sub = ents.length === 1
-      ? def.building ? (first.build < 1000 ? 'Under construction' : 'Building') : 'Unit'
-      : [...counts].map(([k, n]) => `${n} ${ENTITY_DEFS[k].name}`).join(' · ');
-    const city = ents.length === 1 && first.kind === EntityKind.City ? this.cityInfo(first.id) : undefined;
-    title.append(
-      el('div', 'sel-title', city ? city.name : ents.length === 1 ? def.name : `${ents.length} selected`),
-      el('div', 'sel-sub', city ? `${city.capital ? 'Capital' : 'City'} · ${nationOf(city.nation).name}${first.build < 1000 ? ' · under construction' : ''}` : sub),
-    );
-    (title.lastChild as HTMLElement).title = city ? '' : sub;
-    this.portrait.append(box, title);
+    const group = ents.length > 1;
+    const city = !group && first.kind === EntityKind.City ? this.cityInfo(first.id) : undefined;
+    const portraitKey = [first.owner, first.kind, age, ents.length, city?.name, city?.capital, city?.nation, def.building && first.build < 1000].join(':');
+    if (portraitKey !== this.portraitKey) {
+      this.portraitKey = portraitKey;
+      const box = el('div', 'icon-box', portrait(first.kind, first.owner, age, iconFor(first.kind), group));
+      const title = el('div', 'sel-title');
+      title.textContent = group ? `${ents.length} selected` : city?.name ?? def.name;
+      const category = def.building ? 'Building' : def.air ? 'Aircraft' : def.naval ? 'Ship' : 'Unit';
+      const sub = group ? 'Group' : def.building && first.build < 1000 ? 'Under construction'
+        : city ? `${city.capital ? 'Capital' : 'City'} · ${nationOf(city.nation).name}` : `${category} · ${AGES[age].short}`;
+      this.portrait.replaceChildren(box, title, el('div', 'sel-sub', sub));
+    }
 
-    if (ents.length > 1) {
-      const grid = el('div', 'sel-grid');
-      for (const e of ents.slice(0, 36)) {
-        const d = ENTITY_DEFS[e.kind];
-        grid.appendChild(el('div', 'sel-unit', `${ICONS[iconFor(e.kind)]}<span class="hp"><i style="width:${(e.hp / (e.maxHp || d.hp)) * 100}%"></i></span>`));
+    const key = group ? ents.map(e => `${e.kind}:${e.hp}:${e.maxHp}`).join(',')
+      : [first.id, portraitKey, first.hp, first.maxHp, first.build, first.aux, first.task, first.attacking,
+        first.landed, first.assim, queue?.kinds.join('.'), library && LIBRARY_LINES.map(l => library.levels[l]).join('.'),
+        library?.researching.join('.')].join('|');
+    if (key === this.lastSelKey) {
+      if (queue) this.updateProgress(queue.progress);
+      return;
+    }
+    this.lastSelKey = key;
+    this.queueProgress = -1;
+    this.queueLabel = this.queueBar = undefined;
+    this.selBody.replaceChildren();
+    if (group) {
+      const counts = new Map<number, { count: number; hp: number; max: number }>();
+      for (const e of ents) {
+        const total = counts.get(e.kind) ?? { count: 0, hp: 0, max: 0 };
+        total.count++;
+        total.hp += e.hp;
+        total.max += e.maxHp || ENTITY_DEFS[e.kind].hp;
+        counts.set(e.kind, total);
       }
-      this.selBody.appendChild(grid);
+      const grid = el('div', 'sel-grid');
+      for (const [kind, total] of counts) {
+        const name = ENTITY_DEFS[kind].name;
+        const btn = el('button', 'sel-unit', `${ICONS[iconFor(kind)]}<span class="num">${total.count}</span><span>${name}</span>
+          <span class="hp"><i style="width:${100 * total.hp / total.max}%"></i></span>`);
+        btn.title = `Select only ${name} · ${total.hp} / ${total.max} HP`;
+        btn.addEventListener('click', () => this.onSelectKind(kind));
+        grid.appendChild(btn);
+      }
+      this.selBody.append(el('div', 'label', 'Select by type'), grid);
       return;
     }
 
@@ -393,6 +462,24 @@ export class Hud {
     stat('Sight', String(def.sight));
     this.selBody.appendChild(stats);
 
+    if (library) {
+      const lines = el('div', 'research');
+      for (const line of LIBRARY_LINES) {
+        const level = library.levels[line];
+        const next = lineTechId(line, level + 1);
+        const busy = library.researching.includes(next);
+        const track = el('div', 'track', `<span>${line}</span><b>${level}/${MAX_LINE_LEVEL}</b>`);
+        const ticks = el('div', 'ticks');
+        for (let i = 0; i < MAX_LINE_LEVEL; i++) {
+          ticks.appendChild(el('i', i < level ? 'done' : busy && i === level ? 'active' : ''));
+        }
+        track.appendChild(ticks);
+        track.title = level === MAX_LINE_LEVEL ? 'Complete' : `${busy ? 'Researching' : 'Next'} · ${TECHS[next].name}`;
+        lines.appendChild(track);
+      }
+      this.selBody.appendChild(lines);
+    }
+
     if (def.building && first.build < 1000) {
       const pb = el('div', 'progress', `<i style="width:${first.build / 10}%"></i>`);
       this.selBody.appendChild(pb);
@@ -400,14 +487,21 @@ export class Hud {
 
     if (queue && queue.kinds.length) {
       const row = el('div', 'queue');
+      const current = queue.kinds[0];
+      const name = isTech(current) ? TECHS[current].name : ENTITY_DEFS[current].name;
+      this.queueLabel = el('b', 'num');
+      row.append(el('span', 'queue-name', name), this.queueLabel);
       queue.kinds.forEach((k, i) => {
         const item = el('button', 'q-item', `${ICONS[iconFor(k)]}${i === 0 ? `<span class="q-bar"><i style="width:${queue.progress / 10}%"></i></span>` : ''}`);
+        if (i === 0) this.queueBar = item.querySelector('i')!;
+        item.setAttribute('aria-label', 'Cancel ' + (isTech(k) ? TECHS[k].name : ENTITY_DEFS[k].name));
         item.addEventListener('click', () => this.onCancelTrain(queue.building, i));
         this.attachTooltip(item, () => ({ title: isTech(k) ? TECHS[k].name : ENTITY_DEFS[k].name, key: '', desc: 'Click to cancel and refund.' }));
         row.appendChild(item);
       });
       this.selBody.appendChild(row);
-    } else {
+      this.updateProgress(queue.progress);
+    } else if (!library) {
       const desc = el('div', 'sel-desc', def.desc);
       this.selBody.appendChild(desc);
     }
@@ -416,21 +510,39 @@ export class Hud {
   setCommands(buttons: CommandButton[], armed?: string) {
     // Tooltips read the latest version of their button (prices and costs change while hovering).
     this.cmdLatest = new Map(buttons.map((b) => [b.id, b]));
-    const key = buttons.map((b) => `${b.id}:${b.enabled}:${b.badge ?? ''}:${b.on ? 1 : 0}`).join('|') + '#' + (armed ?? '');
+    const key = buttons.map((b) => `${b.id}:${b.key}:${b.title}:${b.enabled}:${b.badge ?? ''}:${b.on ? 1 : 0}`).join('|') + '#' + (armed ?? '');
     this.buttons = buttons;
     if (key === this.lastCmdKey) return;
     this.lastCmdKey = key;
-    this.cmdGrid.innerHTML = '';
-    for (const gk of GRID_KEYS) {
+    this.cmdGrid.replaceChildren();
+    this.bottom.classList.toggle('no-commands', !buttons.length);
+    for (const [i, gk] of GRID_KEYS.entries()) {
       const b = buttons.find((x) => x.key === gk);
-      const btn = el('button', 'cmd' + (b ? '' : ' empty') + (b && (armed === b.id || b.on) ? ' armed' : ''));
-      if (b) {
-        btn.dataset.id = b.id;
-        btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;
-        btn.disabled = !b.enabled;
-        btn.addEventListener('click', () => b.enabled && this.onCommand(b.id));
-        this.attachTooltip(btn, () => { const c = this.cmdLatest.get(b.id) ?? b; return { title: c.title, key: gk, desc: c.desc, cost: c.cost, time: c.time }; });
+      if (!b) continue;
+      const active = armed === b.id || b.on;
+      const btn = el('button', active ? 'cmd armed' : 'cmd');
+      btn.style.gridArea = `${Math.floor(i / 5) + 1} / ${1 + i % 5}`;
+      btn.dataset.id = b.id;
+      btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;
+      const caption = el('span', 'caption');
+      caption.textContent = commandLabel(b);
+      btn.appendChild(caption);
+      const tech = b.id.startsWith('tech:') ? TECHS[Number(b.id.slice(5))] : undefined;
+      if (tech?.type === 'age') {
+        btn.classList.add('advance');
+        btn.style.gridColumn = '1 / -1';
+        btn.appendChild(el('span', 'duration num', `${ICONS.clock}${b.time}s`));
+      } else if (tech?.type === 'line' || tech?.type === 'shield') {
+        btn.classList.add('study');
+        btn.style.gridRow = '2 / 4';
+        btn.appendChild(el('span', 'study-name', b.title));
       }
+      btn.setAttribute('aria-label', b.title);
+      btn.setAttribute('aria-keyshortcuts', gk);
+      btn.setAttribute('aria-disabled', String(!b.enabled));
+      if (b.on !== undefined) btn.setAttribute('aria-pressed', String(b.on));
+      btn.addEventListener('click', () => b.enabled && this.onCommand(b.id));
+      this.attachTooltip(btn, () => this.cmdLatest.get(b.id) ?? b);
       this.cmdGrid.appendChild(btn);
     }
     this.refreshAffordability();
@@ -460,8 +572,10 @@ export class Hud {
     if (!text) { this.hint.classList.remove('show'); return; }
     if (this.hint.textContent !== text) this.hint.textContent = text;
     this.hint.classList.toggle('bad', !ok);
-    this.hint.style.left = `${x + 18}px`;
-    this.hint.style.top = `${y + 14}px`;
+    const flip = x > window.innerWidth - 300;
+    this.hint.style.left = `${x + (flip ? -18 : 18)}px`;
+    this.hint.style.transform = flip ? 'translateX(-100%)' : '';
+    this.hint.style.top = `${y > window.innerHeight - 70 ? y - 46 : y + 14}px`;
     this.hint.classList.add('show');
   }
 
@@ -478,14 +592,20 @@ export class Hud {
   private renderTooltip() {
     const c = this.ttContent!();
     const target = this.ttTarget!;
+    if (!target.isConnected) { this.hideTooltip(); return; }
+    const needs = c.cost && this.econ ? missingResources(c.cost, this.econ.res) : '';
     const meta = [
       c.cost && Object.keys(c.cost).length ? `<div class="tt-cost">${costHtml(c.cost, this.econ?.res)}${c.time ? `<span class="cost">${ICONS.clock}<span class="num">${c.time}s</span></span>` : ''}</div>` : '',
+      needs ? `<div class="tt-needed">Still needed · ${needs}</div>` : '',
     ].join('');
+    const key = c.title + c.desc + c.key + meta;
+    if (this.tipKey === key) return;
+    this.tipKey = key;
     this.tooltip.innerHTML = `<div class="tt-head"><span class="tt-title"></span>${c.key ? `<kbd class="label">${c.key}</kbd>` : ''}</div>${meta}<div class="tt-desc"></div>`;
     this.tooltip.querySelector('.tt-title')!.textContent = c.title;
     this.tooltip.querySelector('.tt-desc')!.textContent = c.desc;
     const r = target.getBoundingClientRect();
-    const tw = 260;
+    const tw = this.tooltip.offsetWidth;
     const left = Math.min(window.innerWidth - tw - 8, Math.max(8, r.left));
     this.tooltip.style.left = `${left}px`;
     const th = this.tooltip.offsetHeight;
@@ -493,20 +613,27 @@ export class Hud {
   }
 
   private attachTooltip(target: HTMLElement, content: () => { title: string; key: string; desc: string; cost?: Cost; time?: number }) {
-    target.addEventListener('mouseenter', () => {
+    const show = () => {
       clearTimeout(this.ttTimer);
       this.ttTimer = window.setTimeout(() => {
+        this.tipKey = '';
         this.ttTarget = target;
         this.ttContent = content;
         this.tooltip.classList.add('show');
         this.renderTooltip();
-      }, 300);
-    });
-    target.addEventListener('mouseleave', () => {
-      clearTimeout(this.ttTimer);
-      this.ttTarget = null;
-      this.tooltip.classList.remove('show');
-    });
+      }, 240);
+    };
+    target.addEventListener('mouseenter', show);
+    target.addEventListener('mouseleave', () => this.hideTooltip());
+    target.addEventListener('focus', () => { if (target.matches(':focus-visible')) show(); });
+    target.addEventListener('blur', () => this.hideTooltip());
+  }
+
+  private hideTooltip() {
+    clearTimeout(this.ttTimer);
+    this.ttTarget = null;
+    this.ttContent = null;
+    this.tooltip.classList.remove('show');
   }
 }
 

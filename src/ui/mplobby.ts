@@ -402,7 +402,7 @@ export class MultiplayerScreen {
     const c = this.client!;
     const isHost = r.host === r.you;
     const st = roomSettings(r.settings);
-    p.className = 'menu-panel lobby';
+    p.className = 'menu-panel lobby setup';
     p.innerHTML = '';
     const head = this.head('Online game');
     const codeBox = el('button', 'mp-room-code', `<span>Code</span><b>${r.code}</b>`);
@@ -437,8 +437,10 @@ export class MultiplayerScreen {
           }
         });
       }
-      const label = `${s.name}${i === r.host ? ' <em>host</em>' : ''}${mine ? ' <em>you</em>' : ''}`;
-      const name = el('span', 'slot-name', label);
+      const name = el('span', 'slot-name');
+      name.textContent = s.name;
+      if (i === r.host) name.append(' ', el('em', '', 'host'));
+      if (mine) name.append(' ', el('em', '', 'you'));
       const nation = el('span', 'slot-nation');
       const nat = nationId(s.nation || NATIONS[i % NATIONS.length].id);
       nation.innerHTML = flagSvg(nat);
@@ -455,7 +457,7 @@ export class MultiplayerScreen {
       } else {
         status = el('span', s.ready || i === r.host ? 'mp-ready' : 'muted', i === r.host ? 'Host' : s.ready ? 'Ready' : 'Not ready');
       }
-      const rm = el('button', 'icon-btn', ICONS.stop);
+      const rm = el('button', 'icon-btn', ICONS.close);
       rm.title = 'Remove';
       if (!(isHost && s.kind === 'ai')) rm.style.visibility = 'hidden';
       rm.addEventListener('click', () => c.send({ t: 'removeSlot', index: i }));
@@ -502,10 +504,10 @@ export class MultiplayerScreen {
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(st.nukesAfter), (v) => change({ nukesAfter: Number(v) })));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(st.timeLimit), (v) => change({ timeLimit: Number(v) })));
     if (!isHost) grid.querySelectorAll('select, button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
-    const body = el('div', 'game-body');
-    body.append(grid, this.preview.el);
-    set.appendChild(body);
-    p.appendChild(set);
+    set.appendChild(grid);
+    const preview = el('section', 'lobby-sec terrain-preview');
+    preview.append(el('div', 'label', 'Map preview'), this.preview.el);
+    p.append(set, preview);
     this.preview.show(st.mapType === RANDOM_MAP ? null : { seed: st.seed, size: st.mapSize, type: st.mapType, players: r.slots.length, teams: r.slots.map((s) => s.team) });
 
     // Ready and start

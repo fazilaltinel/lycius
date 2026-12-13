@@ -186,6 +186,12 @@ models-src/   raw model sources (gitignored, not shipped)
 - `src/render/particles.ts` reuses the landscape texture on instanced quads for smoke, fire, sparks, spray and ground marks. `effects.ts` recycles projectiles and fragments. A land explosion needs at most five draws for its effects, shared across simultaneous impacts. Particle limits bound the workload during large battles.
 - `entities.ts` keeps the last visible model for the current snapshot's death events. Up to 48 collapsing buildings and sinking hulls can finish their animation in the original batches after leaving selection and the minimap. Aircraft effects follow the displayed position. These animations have no simulation state.
 
+### Command interface
+
+- The home menu keeps the animated backdrop. Skirmish and online rooms share a responsive setup layout with players, match settings and map preview. Changing teams rechecks the skirmish start condition immediately.
+- `refreshCommands()` in `src/main.ts` updates selection, production and rally feedback on snapshots and input. Idle citizens and population also update on snapshots. With no selection the lower panel collapses to the minimap and the playable view expands. The minimap paints up to 24 times per second, independently of click and drag handling.
+- `src/ui/hud.ts` shows hotkeys, resource shortfalls, named library research, current levels, queued progress and clickable unit-type totals. Selecting a type narrows the current group. `src/ui/portraits.ts` draws team-coloured SVG illustrations and insignia. Simulation rules, costs and commands are unchanged.
+
 ### Performance
 
 These are the targets and the latest measurements:
@@ -193,6 +199,7 @@ These are the targets and the latest measurements:
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
 - **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.65–0.69 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–334 calls, 0.91–0.96 million triangles and 3.04–3.46 ms simulation time.
+- **Interface benchmark** repeated the town test above in a local browser with rendering fixed at 1600×900. The previous revision recorded five samples at 60 fps. The updated interface recorded 60, 60, 60, 60 and 34 fps, then 50, 56, 54, 52 and 58 fps in a repeat. Across the two updated runs there were 984–992 units, 323–336 calls and 2.03–3.15 ms per simulation tick. Adaptive runs also varied on both revisions. Sustained 60 fps remains unverified. Profile in a clean browser before release.
 - **Aviation benchmark** used the same town setup with `age=7`. Six local jets received a move order 3.5 seconds after startup. Following the first at camera distance 16 gave 1,008–1,016 units including 72 aircraft, 60 fps, 233–242 calls, 0.60–0.61 million triangles and 2.60–4.24 ms simulation time. Speed briefly increased after sampling to check the return flight. All six jets returned to their bays.
 - **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 2.00 million triangles and 2.59–3.01 ms simulation time.
 - **Active engagement** with the town setup and the camera over the map centre at distance 26 reported 977–991 units, 60 fps, 282–288 calls, 0.83–0.91 million triangles and 2.02–3.35 ms simulation time.
@@ -216,8 +223,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 - **Living world (complete locally).** See Settlement activity and wildlife above.
 - **Ground units and animation (complete locally).** See Land units and motion and the medieval cavalry benchmark above.
 - **Dedicated aviation follow-up (complete locally).** See Ships and aircraft and the aviation benchmark above. Get separate approval for changes to actual flight, fuel, movement or combat rules.
-- **Interface and player experience (next, awaiting approval).** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
-- **Gameplay and responsiveness.** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
+- **Interface and player experience (implemented locally).** See Command interface and the interface benchmark above. Verify an online room with multiple clients before release.
+- **Gameplay and responsiveness (next, awaiting approval).** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
 - **Optimization and release preparation.** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.
 
 ## Where things stand

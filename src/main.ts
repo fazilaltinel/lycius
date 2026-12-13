@@ -24,7 +24,7 @@ import { BASE_PRICE, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from
 import type { MapData } from './sim/mapgen';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
-import { CommandButton, Hud, iconFor, KIND_ICON } from './ui/hud';
+import { CommandButton, Hud, iconFor, KIND_ICON, missingResources } from './ui/hud';
 import type { IconName } from './ui/icons';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
@@ -216,6 +216,8 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     if (me.age >= 5) visible.push('oil');
     hud.setEconomy(me, visible);
     hud.setAge(me.age);
+    hud.setPopulation(me.pop, me.popCap);
+    hud.setIdle(scene.entities.idleCitizens.length);
     scene.setOilVisible(me.age >= 5);
     scene.setRuinsTaken(m.ruins);
     prices = m.prices;
@@ -456,6 +458,11 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   scene.entities.localPlayer = LOCAL;
   hud.onCommand = (id) => runCommand(id, shiftDown);
   hud.onIdle = () => selectNextIdle();
+  hud.onSelectKind = (kind) => {
+    const { selected, ents } = scene!.entities;
+    for (const id of selected) if (ents.get(id)?.kind !== kind) selected.delete(id);
+    disarm();
+  };
   hud.onCancelTrain = (building, index) => send({ t: 'cmd', cmd: { type: 'cancelTrain', building, index } });
   pauseMenu = new PauseMenu(uiRoot, !!online, {
     resume: () => {},
@@ -496,6 +503,8 @@ function selectedUnits(): RenderEnt[] {
 
 function refreshCommands() {
   const sel = selectedEnts();
+  const single = sel.length === 1 ? sel[0] : undefined;
+  const q = single ? queues.find((x) => x.building === single.id) ?? null : null;
   const units = sel.filter((e) => e.owner === LOCAL && !ENTITY_DEFS[e.kind].building);
   const buttons: CommandButton[] = [];
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
@@ -569,7 +578,6 @@ function refreshCommands() {
   } else if (sel.length === 1 && sel[0].owner === LOCAL && ENTITY_DEFS[sel[0].kind].building) {
     const b = sel[0];
     const def = ENTITY_DEFS[b.kind];
-    const q = queues.find((x) => x.building === b.id);
     // Market: buy (top row) and sell (second row) 100 at a time for wealth, at shared prices.
     if (b.kind === EntityKind.Market && b.build >= 1000 && me) {
       const embargo = me.embargo > 0;
@@ -651,6 +659,12 @@ function refreshCommands() {
       if (me.age >= 6 && !me.techs.includes(MISSILE_SHIELD)) buttons.push(techButton(MISSILE_SHIELD, 'G'));
     }
   }
+  // Selection and queue details change on snapshots and input, never on interpolated frames.
+  const library = single?.kind === EntityKind.Library && single.owner === LOCAL && single.build >= 1000;
+  hud!.setSelection(sel, q, library && me ? me : undefined);
+  scene!.camera.viewBottom = sel.length ? hud!.panelHeight : 0;
+  if (q?.rally && single?.owner === LOCAL) scene!.showRally(q.rally[0] / FP, q.rally[1] / FP, colorOf(LOCAL).tint);
+  else scene!.showRally(null);
   hud!.setCommands(buttons, armed ?? (placing ? `place:${placing}` : undefined));
 }
 
@@ -680,7 +694,7 @@ function runCommand(id: string, shift = false) {
   } else if (id.startsWith('place:')) {
     const kind = Number(id.slice(6)) as EntityKind;
     if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
-      hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)} for a ${ENTITY_DEFS[kind].name.toLowerCase()}`, 'warn');
+      hud!.feed(`Still needed for ${ENTITY_DEFS[kind].name} · ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
       return;
     }
     placing = kind;
@@ -693,7 +707,7 @@ function runCommand(id: string, shift = false) {
     const b = selectedEnts()[0];
     if (!b || !me) return;
     const cost = techCost(TECHS[tech], me.levels.science);
-    if (!canAfford(me.res, cost)) { hud!.feed(`Not enough ${missing(cost)}`, 'warn'); return; }
+    if (!canAfford(me.res, cost)) { hud!.feed(`Still needed · ${missing(cost)}`, 'warn'); return; }
     send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind: tech, count: 1 } });
   } else if (id.startsWith('buy:') || id.startsWith('sell:')) {
     const [kind, resource] = id.split(':');
@@ -706,7 +720,7 @@ function runCommand(id: string, shift = false) {
     const line = me ? lineAt(base, me.age) : ENTITY_DEFS[base].line;
     const kind = line && me ? me.tiers[line] : base;
     if (me && !canAfford(me.res, ENTITY_DEFS[kind].cost)) {
-      hud!.feed(`Not enough ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
+      hud!.feed(`Still needed · ${missing(ENTITY_DEFS[kind].cost)}`, 'warn');
       return;
     }
     send({ t: 'cmd', cmd: { type: 'train', building: b.id, kind: base, count: shift ? 5 : 1 } });
@@ -732,8 +746,7 @@ function techButton(tech: number, key: string): CommandButton {
 }
 
 function missing(cost: Partial<Record<ResourceId, number>>): string {
-  const short = Object.entries(cost).filter(([k, v]) => me!.res[k as ResourceId] < (v as number)).map(([k]) => RESOURCE_LABEL[k as ResourceId].toLowerCase());
-  return short.join(' and ');
+  return missingResources(cost, me!.res);
 }
 
 function s_hideGhost() {
@@ -778,7 +791,7 @@ function placementAt(): { x: number; y: number; ok: boolean; reason?: string } |
   const res = checkPlacement(placementCtx, LOCAL, placing, x, y);
   let ok = res.ok;
   let reason = res.reason;
-  if (ok && me && !canAfford(me.res, ENTITY_DEFS[placing].cost)) { ok = false; reason = `Not enough ${missing(ENTITY_DEFS[placing].cost)}`; }
+  if (ok && me && !canAfford(me.res, ENTITY_DEFS[placing].cost)) { ok = false; reason = `Still needed · ${missing(ENTITY_DEFS[placing].cost)}`; }
   if (ok && placing === EntityKind.City && me) {
     const cities = [...scene!.entities.ents.values()].filter((e) => e.owner === LOCAL && e.kind === EntityKind.City).length;
     if (cities >= me.cityLimit) { ok = false; reason = `City limit reached (${me.cityLimit}). Civic research raises it.`; }
@@ -805,6 +818,7 @@ function updateCursor() {
   if (!scene) return;
   if (armed) { setCursor('target'); return; }
   if (placing !== null) { setCursor('none'); return; }
+  if (!scene.entities.selected.size) { setCursor('none'); return; }
   const sel = selectedEnts().filter((e) => e.owner === LOCAL);
   if (!sel.length) { setCursor('none'); return; }
   const hit = pickEntity(mouse.x, mouse.y);
@@ -860,7 +874,8 @@ function selectSameKindOnScreen(kind: number, owner: number, add: boolean) {
   for (const ent of s.entities.ents.values()) {
     if (ent.kind !== kind || ent.owner !== owner || !ent.seen) continue;
     const p = s.toScreen(ent.rx, s.groundY(ent.rx, ent.rz), ent.rz);
-    if (p.visible && p.x >= 0 && p.x <= window.innerWidth && p.y >= 34 && p.y <= window.innerHeight - 164) s.entities.selected.add(ent.id);
+    if (p.visible && p.x >= 0 && p.x <= window.innerWidth && p.y >= s.camera.viewTop && p.y <= window.innerHeight - s.camera.viewBottom &&
+        (p.x >= hud!.panelHeight || p.y <= window.innerHeight - hud!.panelHeight)) s.entities.selected.add(ent.id);
   }
 }
 
@@ -1185,6 +1200,7 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
 
 let prevFrame = performance.now();
 let fpsAcc = 0, fpsFrames = 0, fps = 0;
+let nextMapDraw = 0;
 /** Market prices per lot of 100 (TRADE_RESOURCES order), from the last snapshot. */
 let prices: number[] = TRADE_RESOURCES.map(() => BASE_PRICE);
 /** Ruins (deposit indices) already collected. */
@@ -1254,24 +1270,16 @@ function frame(now: number) {
   cityLabels?.update(s.camera.cam, s.entities.ents.values(), s.groundY, cityInfo, LOCAL);
 
   updateCursor();
-  const sel = selectedEnts();
-  const q = sel.length === 1 ? queues.find((x) => x.building === sel[0].id) ?? null : null;
-  hud!.setSelection(sel, q);
-  // Rally flag for a single selected building of yours.
-  if (q && q.rally && sel[0].owner === LOCAL) s.showRally(q.rally[0] / FP, q.rally[1] / FP, colorOf(LOCAL).tint);
-  else s.showRally(null);
-  let pop = 0;
-  for (const e of s.entities.ents.values()) if (e.owner === LOCAL && !ENTITY_DEFS[e.kind].building) pop++;
-  hud!.setPopulation(me ? me.pop : pop, me?.popCap);
-  hud!.setIdle(s.entities.idleCitizens.length);
-
-  // Camera footprint on the minimap (area above the bottom HUD).
-  const hudH = parseInt(getComputedStyle(document.documentElement).getPropertyValue("--bottom-h")) || 164;
-  const corners = [
-    [0, 34], [window.innerWidth, 34], [window.innerWidth, window.innerHeight - hudH], [0, window.innerHeight - hudH],
-  ].map(([x, y]) => s.pickGround(x, y));
-  const view = corners.every(Boolean) ? corners.map((p) => ({ x: p!.x, y: p!.z })) : null;
-  minimap!.draw(s.entities.ents.values(), view);
+  // Orders and camera input remain immediate. At this scale a map pixel spans about a tile.
+  if (now >= nextMapDraw) {
+    nextMapDraw = now + 1000 / 24;
+    const { viewTop, viewBottom } = s.camera;
+    const bottom = window.innerHeight - viewBottom;
+    const right = window.innerWidth;
+    const corners = [s.pickGround(0, viewTop), s.pickGround(right, viewTop), s.pickGround(right, bottom), s.pickGround(0, bottom)];
+    const view = corners.every(Boolean) ? corners.map(p => ({ x: p!.x, y: p!.z })) : null;
+    minimap!.draw(s.entities.ents.values(), view, s.entities.selected);
+  }
 
   updateMapTip(now);
   fpsAcc += dt; fpsFrames++;
