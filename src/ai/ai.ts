@@ -1,5 +1,5 @@
 import { HUNTERS_PER_ANIMAL } from '../data/animals';
-import { AIR_DEFENSES, airDefenseFor, canAfford, Cost, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
+import { AIR_DEFENSES, airDefenseFor, canAfford, Cost, counterDamage, ENTITY_DEFS, EntityKind, lineAt, UnitLine, WONDERS } from '../data/entities';
 import { DepositKind } from '../data/terrain';
 import { TRADE_RESOURCES, TradeResource } from '../data/market';
 import { LIBRARY_LINES, LibraryLine, lineTechId, MAX_LINE_LEVEL, TECH_BASE } from '../data/tech';
@@ -115,6 +115,10 @@ export class AiPlayer {
     this.research(v, issue);
     this.trainArmy(v, issue);
     this.command(v, tick, issue);
+    // A retreat or boarding order must win over a last-second target change.
+    if (this.profile.counters && (this.mode === 'attack' || this.mode === 'defend')) {
+      this.engagements(v, issue);
+    }
   }
 
   // ---------------------------------------------------------------- perception
@@ -155,7 +159,7 @@ export class AiPlayer {
         const t = Math.floor(e.y[i] / FP) * S + Math.floor(e.x[i] / FP);
         // Units are seen only while visible; buildings are remembered once explored.
         if (def.building) { if (this.profile.fullVision || exp[t]) v.enemyBuildings.push(i); }
-        else if (this.profile.fullVision || vis[t]) v.enemyUnits.push(i);
+        else if (!e.hidden[i] && (this.profile.fullVision || vis[t])) v.enemyUnits.push(i);
       }
     }
     return v;
@@ -219,13 +223,23 @@ export class AiPlayer {
     // Who works where.
     const assigned: Record<string, number> = { food: 0, timber: 0, metal: 0, knowledge: 0, wealth: 0, oil: 0 };
     const byRes: Record<string, number[]> = { food: [], timber: [], metal: [], knowledge: [], wealth: [], oil: [] };
+    // Reserve slots locally until the worker commands arrive next tick.
+    const staffed = new Map<number, number>();
+    const hunters = new Map<number, number>();
     const idle: number[] = [];
     for (const c of v.citizens) {
       if (e.task[c] === 2 /* Gather */ && e.target[c] >= 0) {
         const g = ENTITY_DEFS[e.kind[e.target[c]]].gather;
-        if (g) { assigned[g.resource]++; byRes[g.resource].push(c); }
-      } else if (e.task[c] === 3 /* Hunt */) { assigned.food++; byRes.food.push(c); }
-      else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
+        if (g) {
+          assigned[g.resource]++;
+          byRes[g.resource].push(c);
+          staffed.set(e.target[c], (staffed.get(e.target[c]) ?? 0) + 1);
+        }
+      } else if (e.task[c] === 3 /* Hunt */) {
+        assigned.food++;
+        byRes.food.push(c);
+        hunters.set(e.target[c], (hunters.get(e.target[c]) ?? 0) + 1);
+      } else if (e.task[c] === 0 && !e.moving[c]) idle.push(c);
     }
     const total = v.citizens.length;
     const useful = (r: string) => {
@@ -243,41 +257,54 @@ export class AiPlayer {
     const res = me.res as unknown as Record<string, number>;
     const keep = this.reserve as Record<string, number | undefined>;
     const scarce = Object.keys(GATHER_WEIGHT).some((r) => base(r) && res[r] < 200);
-    const weight = (r: string) => (scarce && res[r] >= Math.max(3000, keep[r] ?? 0) ? 0 : base(r));
-    const wsum = Object.keys(GATHER_WEIGHT).reduce((s, r) => s + weight(r), 0);
+    const adapt = this.profile.counters;
+    const resources = Object.keys(GATHER_WEIGHT);
+    const weights: Record<string, number> = {};
+    let wsum = 0;
+    for (const r of resources) {
+      const shortage = adapt && res[r] < Math.max(120, keep[r] ?? 0);
+      const surplus = scarce && res[r] >= Math.max(3000, keep[r] ?? 0);
+      weights[r] = surplus ? 0 : base(r) * (shortage ? 2 : 1);
+      wsum += weights[r];
+    }
 
     this.needGather = null;
     for (const c of idle) {
-      let bestR = '', bestDef = -1e9;
-      for (const r of Object.keys(GATHER_WEIGHT)) {
-        if (!weight(r) || assigned[r] >= useful(r)) continue;
-        const def = (weight(r) * (total + 1)) / wsum - assigned[r];
-        if (def > bestDef) { bestDef = def; bestR = r; }
+      const here = this.regionAt(e.x[c], e.y[c]);
+      let bestR = '', bestGap = -Infinity, best = -1, animal = -1;
+      for (const r of resources) {
+        if (!weights[r] || assigned[r] >= useful(r)) continue;
+        const gap = weights[r] * (total + 1) - assigned[r] * wsum;
+        if (gap > bestGap) { bestGap = gap; bestR = r; }
       }
       if (!bestR) continue;
-      // Food: hunt a herd near home first (quick food while it lasts).
-      if (bestR === 'food') {
-        const prey = this.preyNear(v);
-        if (prey >= 0) {
-          issue({ type: 'hunt', ids: [c], animal: prey });
-          assigned.food++;
-          continue;
-        }
+      if (bestR === 'food') animal = this.preyNear(v, hunters);
+      if (animal >= 0) {
+        issue({ type: 'hunt', ids: [c], animal });
+        hunters.set(animal, (hunters.get(animal) ?? 0) + 1);
+        assigned.food++;
+        continue;
       }
-      // Nearest building of that resource with a free slot.
-      const kind = GATHER_BUILDING[bestR];
-      let best = -1, bd = Infinity;
-      const here = this.regionAt(e.x[c], e.y[c]);
+      // If the ideal workplace is full, keep building towards it while the
+      // citizen earns the next most useful resource on this same island.
+      let gap = -Infinity, distance = Infinity, chosen = '';
       for (const b of v.buildings) {
-        if (e.kind[b] !== kind || !e.built[b] || w.freeSlot(b) < 0) continue;
-        if (this.regionAt(e.x[b], e.y[b]) !== here) continue; // no walking across the sea
+        const g = ENTITY_DEFS[e.kind[b]].gather;
+        if (!g || g.auto || !e.built[b]) continue;
+        const r = g.resource;
+        if (e.kind[b] !== GATHER_BUILDING[r] || (!adapt && r !== bestR)) continue;
+        if (!weights[r] || assigned[r] >= useful(r) || (staffed.get(b) ?? 0) >= g.slots) continue;
+        const score = weights[r] * (total + 1) - assigned[r] * wsum;
         const d = this.dist2(c, e.x[b], e.y[b]);
-        if (d < bd) { bd = d; best = b; }
+        if (score < gap || (score === gap && d >= distance) || this.regionAt(e.x[b], e.y[b]) !== here) continue;
+        gap = score; distance = d; best = b; chosen = r;
       }
+      if (chosen !== bestR && !this.needGather) this.needGather = bestR;
       if (best >= 0) {
         issue({ type: 'work', ids: [c], target: best });
-        assigned[bestR]++;
-      } else if (!this.needGather) this.needGather = bestR;
+        assigned[chosen]++;
+        staffed.set(best, (staffed.get(best) ?? 0) + 1);
+      }
     }
     // Workers beyond a gather cap are wasted: free a couple so they get reassigned next time.
     if (!idle.length) {
@@ -294,21 +321,20 @@ export class AiPlayer {
       // two workers from the one furthest above its share. Without this, a town with no food
       // workers and no food to train new citizens never recovers.
       if (!freed) {
-        const share = (r: string) => (weight(r) * total) / wsum;
         let need = '', needGap = 0, extra = '', extraGap = 0;
         for (const r of Object.keys(GATHER_WEIGHT)) {
-          if (!weight(r)) continue;
-          const gap = share(r) - assigned[r];
+          if (!weights[r] && !adapt) continue;
+          const gap = weights[r] * total - assigned[r] * wsum;
           if (gap > needGap && assigned[r] < useful(r)) { needGap = gap; need = r; }
           if (-gap > extraGap && byRes[r].length) { extraGap = -gap; extra = r; }
         }
-        if (need && extra && needGap >= 2 && extraGap >= 1) issue({ type: 'stop', ids: byRes[extra].slice(-2) });
+        if (need && extra && needGap >= 2 * wsum && extraGap >= wsum) issue({ type: 'stop', ids: byRes[extra].slice(-2) });
       }
     }
     // Any gather building short of workers while others idle? Also queue a new one if all are full.
     if (!this.needGather) {
       for (const r of me.age >= 5 ? ['food', 'timber', 'metal', 'oil'] : ['food', 'timber', 'metal']) {
-        if (!weight(r)) continue;
+        if (!weights[r]) continue;
         const kind = GATHER_BUILDING[r];
         const slotsFree = v.buildings.some((b) => e.kind[b] === kind && (!e.built[b] || w.freeSlot(b) >= 0));
         if (!slotsFree && assigned[r] < useful(r)) { this.needGather = r; break; }
@@ -328,12 +354,16 @@ export class AiPlayer {
     const keep = this.reserve as Record<string, number | undefined>;
     let need: TradeResource | null = null, worst = 0;
     let surplus: TradeResource | null = null, most = 0;
+    const rebuild = this.profile.counters && res.wealth < 150 && res.food < 100;
     TRADE_RESOURCES.forEach((r, i) => {
       if (r === 'oil' && this.me.age < 5) return;
-      const want = Math.max(keep[r] ?? 0, 250);
+      const industrial = this.profile.counters && this.me.age >= 5;
+      const buffer = industrial && r === 'metal' ? 650 : industrial && r === 'oil' ? 400 : 250;
+      const want = Math.max(keep[r] ?? 0, buffer);
       const short = want - res[r];
       if (short > worst && res.wealth >= w.prices[i] + 50) { worst = short; need = r; }
-      const extra = res[r] - Math.max(3000, (keep[r] ?? 0) + 1500);
+      if (rebuild && r === 'food') return;
+      const extra = res[r] - (rebuild ? 300 : Math.max(3000, (keep[r] ?? 0) + 1500));
       if (extra > most && w.prices[i] >= 60) { most = extra; surplus = r; }
     });
     if (need) issue({ type: 'trade', resource: need, buy: true, lots: 1 });
@@ -341,14 +371,12 @@ export class AiPlayer {
   }
 
   /** A visible animal within reach of one of our cities that still has room for a hunter, or -1. */
-  private preyNear(v: ReturnType<AiPlayer['view']>): number {
+  private preyNear(v: ReturnType<AiPlayer['view']>, pending: Map<number, number>): number {
     const w = this.w;
     const e = w.ents;
-    const taken = new Map<number, number>();
-    for (const c of v.citizens) if (e.task[c] === 3) taken.set(e.target[c], (taken.get(e.target[c]) ?? 0) + 1);
     let best = -1, bd = (16 * FP) ** 2;
     w.wild.animals.forEach((a, i) => {
-      if (!a.alive || (taken.get(i) ?? 0) >= HUNTERS_PER_ANIMAL) return;
+      if (!a.alive || (pending.get(i) ?? 0) >= HUNTERS_PER_ANIMAL) return;
       if (!w.vis.isVisible(this.player, Math.floor(a.x / FP), Math.floor(a.y / FP))) return;
       for (const city of v.cities) {
         const dx = a.x - e.x[city], dy = a.y - e.y[city], d = dx * dx + dy * dy;
@@ -400,6 +428,13 @@ export class AiPlayer {
     // what every late army and missile needs, and nothing else turns into it.
     const mines = v.buildings.filter((b) => e.kind[b] === EntityKind.Mine).length;
     if (me.res.metal < 400 && me.rawRates.metal < me.caps.metal && mines < v.cities.length * 2 && place(EntityKind.Mine)) return;
+    // On rich starts, establish production before spending every construction
+    // cycle on new cities. Use existing age gates and leave opening gatherers first.
+    if (this.profile.counters && me.age >= 5 && v.cities.length >= 2) {
+      for (const kind of [EntityKind.Barracks, EntityKind.Library, EntityKind.Factory, EntityKind.Airbase]) {
+        if (!v.buildings.some(b => e.kind[b] === kind) && place(kind)) return;
+      }
+    }
     // 2. Expand, as in RoN: a new city whenever the limit allows (on a small island, colonize instead).
     if (v.cities.length < me.cityLimit && (me.age >= 1 || w.tick > 3000) && !building.some((b) => e.kind[b] === EntityKind.City)) {
       const small = w.grid.regionSize(this.regionAt(e.x[v.cities[0]], e.y[v.cities[0]])) < 2500;
@@ -419,7 +454,8 @@ export class AiPlayer {
       break;
     }
     // 3. A wonder when rich (keeps a cushion for the army).
-    if (!building.some((b) => ENTITY_DEFS[e.kind[b]].wonder)) {
+    const needArmy = this.profile.counters && me.age >= 5 && (v.army.length < this.waveSize() || me.res.metal < 1500);
+    if (!needArmy && !building.some((b) => ENTITY_DEFS[e.kind[b]].wonder)) {
       const owned = v.buildings.filter((b) => ENTITY_DEFS[e.kind[b]].wonder).length;
       if (owned < 1 + Math.floor(me.age / 2)) {
         for (const k of WONDERS) {
@@ -590,7 +626,7 @@ export class AiPlayer {
     const home = this.onLandOf(v, e.x[dock], e.y[dock]);
     const settlers = this.pickWorkers(home, 2);
     if (settlers.length < 1) return;
-    const escort = v.army.filter((u) => !e.hidden[u] && this.regionAt(e.x[u], e.y[u]) === this.regionAt(e.x[dock], e.y[dock])).slice(0, 3);
+    const escort = v.army.filter((u) => !ENTITY_DEFS[e.kind[u]].air && !e.hidden[u] && this.regionAt(e.x[u], e.y[u]) === this.regionAt(e.x[dock], e.y[dock])).slice(0, 3);
     issue({ type: 'unload', transport: boat, x: e.x[dock], y: e.y[dock] });
     issue({ type: 'board', ids: [...settlers, ...escort], transport: boat });
     this.colony = { x: target[0], y: target[1], settlers, escort, transport: boat, stage: 'muster', since: tick };
@@ -714,19 +750,48 @@ export class AiPlayer {
     if (this.me.age < 1) m.siege = 0;
     // Armor takes over from horses in the Industrial age.
     if (this.me.age >= 5) { m.armor = 38; m.cavalry = 0; m.siege = 12; m.bomber = 5; }
-    if (this.me.age >= 6) { m.heli = 9; }
-    // Fighters and flak only answer enemy aircraft; otherwise they would sit idle.
+    if (this.me.age >= 6) {
+      m.heli = 9;
+      if (this.profile.counters) {
+        m.armor = 50;
+        m.ranged = 38;
+        m.heli = 15;
+        m.antiair = 6;
+      }
+    }
+    // Keep a small modern flak reserve, but only train interceptors after sighting aircraft.
     const e0 = this.w.ents;
-    const air = v.enemyUnits.filter((u) => ENTITY_DEFS[e0.kind[u]].air).length;
-    if (air >= 2 && this.me.age >= 5) { m.antiair += 14; m.fighter += 10; }
-    if (!this.profile.counters || v.enemyUnits.length < 4) return m;
-    const e = this.w.ents;
-    const n = { infantry: 0, ranged: 0, cavalry: 0 } as Record<string, number>;
-    for (const u of v.enemyUnits) n[ENTITY_DEFS[e.kind[u]].armor] = (n[ENTITY_DEFS[e.kind[u]].armor] ?? 0) + 1;
-    const t = v.enemyUnits.length;
+    const air = v.enemyUnits.filter((u) => ENTITY_DEFS[e0.kind[u]].air && !e0.landed[u]).length;
+    if (air >= (this.profile.counters ? 1 : 2) && this.me.age >= 5) { m.antiair += 14; m.fighter += 10; }
+    if (!this.profile.counters) return m;
+    const n = { infantry: 0, ranged: 0, cavalry: 0, armor: 0, siege: 0 };
+    let t = 0;
+    for (const u of v.enemyUnits) {
+      const d = ENTITY_DEFS[e0.kind[u]];
+      if (!d.attack || d.builder || d.air || d.naval) continue;
+      const armor = d.armor;
+      if (armor === 'infantry' || armor === 'ranged' || armor === 'cavalry' || armor === 'armor' || armor === 'siege') {
+        n[armor]++;
+        t++;
+      }
+    }
+    if (t < 3) return m;
     if (n.cavalry * 100 > t * 35) m.heavy += 25;
-    if (n.ranged * 100 > t * 35) { if (this.me.age >= 5) m.armor += 25; else m.cavalry += 25; }
-    if (n.infantry * 100 > t * 40) m.ranged += 20;
+    if ((n.ranged + n.siege) * 3 > t) {
+      if (this.me.age >= 5) m.armor += 25;
+      else m.cavalry += 25;
+    }
+    // The ranged line switches from infantry support to anti-armor in late ages.
+    const bonus = ENTITY_DEFS[this.me.tiers.ranged].bonus;
+    if (n.infantry * 100 > t * 40) {
+      if ((bonus?.infantry ?? 150) >= 100) m.ranged += 20;
+      else m.armor += 20;
+    }
+    if (n.armor * 4 >= t && this.me.age >= 5) {
+      if ((bonus?.armor ?? 0) >= 200) m.ranged += 40;
+      else m.armor += 20;
+      if (this.me.age >= 6) m.heli += 26;
+    }
     return m;
   }
 
@@ -735,9 +800,25 @@ export class AiPlayer {
     const e = w.ents;
     if (w.population(this.player) >= w.popCap(this.player)) return;
     const mix = this.mix(v);
+    // On a normal start, a constant stream of archers can consume every log
+    // before the first library is affordable. Keep a small opening guard.
+    const defend = this.profile.counters && v.army.length < this.waveSize() &&
+      (this.mode === 'defend' || w.tick >= (this.profile.firstAttack - 90) * 10);
+    const saveTimber = this.profile.counters && !defend && v.army.length >= 5 &&
+      !v.buildings.some(b => e.kind[b] === EntityKind.Library);
     const have: Record<UnitLine, number> = { heavy: 0, ranged: 0, cavalry: 0, siege: 0, armor: 0, naval: 0, fighter: 0, bomber: 0, heli: 0, antiair: 0 };
     for (const u of v.army) { const l = ENTITY_DEFS[e.kind[u]].line; if (l) have[l]++; }
-    const total = v.army.length + 1;
+    let total = v.army.length + 1;
+    if (this.profile.counters) {
+      for (const b of v.buildings) {
+        const q = w.trainQueues.get(b);
+        if (!q) continue;
+        for (const k of q) {
+          const line = ENTITY_DEFS[k]?.line;
+          if (line && line !== 'naval') { have[line]++; total++; }
+        }
+      }
+    }
     const msum = Object.values(mix).reduce((a, b) => a + b, 0);
     const home = this.rallyPoint(v);
     for (const b of v.buildings) {
@@ -774,20 +855,26 @@ export class AiPlayer {
       }
       if (this.profile.armyCap && v.army.length >= this.profile.armyCap) continue;
       // The line this building makes that is furthest below its share.
-      let best: EntityKind | null = null, bestGap = -1e9;
+      let best: EntityKind | null = null, bestGap = -Infinity;
       for (const base of def.trains) {
         const line = lineAt(base, this.me.age);
         if (!line) continue; // missiles and transports are handled elsewhere
         const kind = this.me.tiers[line];
         if ((ENTITY_DEFS[kind].minAge ?? 0) > this.me.age || !mix[line]) continue;
-        const gap = (mix[line] * total) / msum - have[line];
+        if (saveTimber && ENTITY_DEFS[kind].cost.timber && this.me.res.timber < 250) continue;
+        const cost = ENTITY_DEFS[kind].cost;
+        if (this.profile.counters && !(defend ? this.afford(cost) : this.affordSpare(cost))) continue;
+        const gap = mix[line] * total - have[line] * msum;
+        // Specialist production must leave room for the troops that take cities.
+        if (this.profile.counters && gap < -2 * msum && (line === 'siege' || line === 'antiair' || ENTITY_DEFS[kind].air)) continue;
         if (gap > bestGap) { bestGap = gap; best = base; }
       }
       if (best === null) continue;
-      const kind = this.me.tiers[ENTITY_DEFS[best].line!];
-      if (!this.affordSpare(ENTITY_DEFS[kind].cost)) continue;
+      const line = lineAt(best, this.me.age)!;
+      const kind = this.me.tiers[line];
+      if (!this.profile.counters && !this.affordSpare(ENTITY_DEFS[kind].cost)) continue;
       issue({ type: 'train', building: b, kind: best, count: 2 });
-      have[ENTITY_DEFS[best].line!] += 2;
+      have[line] += 2;
     }
   }
 
@@ -822,11 +909,130 @@ export class AiPlayer {
     return Math.max(1, n);
   }
 
+  /** Redirect units already fighting to visible counters in reach. Budget one
+   * volley per target so a whole army doesn't waste its turn on a single unit. */
+  private engagements(v: ReturnType<AiPlayer['view']>, issue: (c: Command) => void) {
+    if (!v.enemyUnits.length) return;
+    const e = this.w.ents;
+    const committed = new Map<number, number>();
+    const groups = new Map<number, number[]>();
+    for (const u of v.army) {
+      const def = ENTITY_DEFS[e.kind[u]];
+      if (e.hidden[u] || def.air || e.attackTarget[u] < 0 || def.armor === 'siege' || e.moving[u]) continue;
+      const reach = Math.round(def.attack!.range * FP) + e.radius[u];
+      let best = -1, bestDamage = 0, bestScore = -Infinity;
+      for (const t of v.enemyUnits) {
+        const dx = e.x[u] - e.x[t], r = reach + e.radius[t];
+        if (dx > r || dx < -r || this.dist2(u, e.x[t], e.y[t]) > r * r) continue;
+        const foe = ENTITY_DEFS[e.kind[t]];
+        if (!foe.attack || foe.builder || !this.w.canHit(u, t)) continue;
+        const hp = e.hp[t] - (committed.get(t) ?? 0);
+        if (hp <= 0) continue;
+        const damage = counterDamage(def, foe);
+        const score = Math.trunc(1024 * damage / Math.max(hp, damage)) + (t === e.attackTarget[u] ? 32 : 0);
+        if (score > bestScore) { bestScore = score; best = t; bestDamage = damage; }
+      }
+      if (best < 0) continue;
+      committed.set(best, (committed.get(best) ?? 0) + bestDamage);
+      if (best === e.attackTarget[u]) continue;
+      if (!groups.has(best)) groups.set(best, []);
+      groups.get(best)!.push(u);
+    }
+    for (const [target, ids] of groups) issue({ type: 'attack', ids, target });
+  }
+
+  /** Fly separate missions so returning planes are never sent to rally or board a ship. */
+  private airSupport(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
+    if ((tick + this.offset) % (4 * this.profile.think)) return;
+    const e = this.w.ents;
+    const attacking = this.mode === 'attack' || this.mode === 'sail' || this.mode === 'load';
+    const bases = v.buildings.filter(b => e.built[b] && e.kind[b] === EntityKind.Airbase);
+    for (const u of v.army) {
+      const d = ENTITY_DEFS[e.kind[u]];
+      if (!d.air || e.returning[u] || e.hidden[u] || e.attackTarget[u] >= 0) continue;
+      if (!d.heli && (!bases.length || (e.landed[u] && e.fuel[u] < (d.fuel ?? 0) * 8))) continue;
+      let target = -1, bestPriority = Infinity, bestDistance = Infinity;
+      const consider = (t: number, priority: number) => {
+        if (!this.w.canHit(u, t)) return;
+        const distance = this.dist2(u, e.x[t], e.y[t]);
+        if (priority > bestPriority || (priority === bestPriority && distance >= bestDistance)) return;
+        if (!d.heli) {
+          let home = Infinity;
+          for (const base of bases) home = Math.min(home, this.dist2(t, e.x[base], e.y[base]));
+          if (isqrt(distance) + isqrt(home) > (e.fuel[u] - 45) * e.speed[u]) return;
+        }
+        bestPriority = priority; bestDistance = distance; target = t;
+      };
+      for (const t of v.enemyUnits) {
+        const enemy = ENTITY_DEFS[e.kind[t]];
+        if ((!enemy.attack && !enemy.capacity) || (!attacking && !this.homeSide(t, v))) continue;
+        if (d.line === 'fighter' && enemy.air) consider(t, 0);
+        if (d.heli && !enemy.air) consider(t, enemy.armor === 'armor' ? 0 : 1);
+        if (d.line === 'bomber' && enemy.naval) consider(t, enemy.capacity ? 0 : 1);
+      }
+      if (attacking && d.line === 'bomber' && this.mode === 'attack' && this.target >= 0 &&
+          v.enemyBuildings.includes(this.target)) consider(this.target, 1);
+      if (target >= 0) issue({ type: 'attack', ids: [u], target });
+      else if (d.heli && attacking && !e.moving[u]) {
+        const front = this.invasion ?? { x: this.targetX, y: this.targetY };
+        if (this.dist2(u, front.x, front.y) > (5 * FP) ** 2) issue({ type: 'attackMove', ids: [u], x: front.x, y: front.y });
+      }
+    }
+  }
+
+  /** Respond to actual incursions at each city. A lone scout cannot recall a whole expedition. */
+  private defendCities(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
+    const w = this.w, e = w.ents;
+    const threats = new Map<number, { city: number; group: number[] }>();
+    for (const u of v.enemyUnits) {
+      const d = ENTITY_DEFS[e.kind[u]];
+      if (!d.attack || d.builder || d.naval || e.landed[u]) continue;
+      if (w.territory.ownerAt(Math.floor(e.x[u] / FP), Math.floor(e.y[u] / FP)) !== this.player) continue;
+      let city = -1, best = Infinity;
+      for (const c of v.cities) {
+        const dist = this.dist2(u, e.x[c], e.y[c]);
+        if (dist < best) { best = dist; city = c; }
+      }
+      // A passing aircraft must not mask a ground incursion in the same city.
+      const key = city * 2 + (d.air ? 1 : 0);
+      if (!threats.has(key)) threats.set(key, { city, group: [] });
+      threats.get(key)!.group.push(u);
+    }
+    if (!threats.size) return false;
+    const used = new Set<number>();
+    for (const { city, group } of threats.values()) {
+      const dist = (u: number) => this.dist2(u, e.x[city], e.y[city]);
+      const target = group.sort((a, b) => dist(a) - dist(b) || a - b)[0];
+      const region = this.regionAt(e.x[city], e.y[city]);
+      const local = v.army.filter(u => !used.has(u) && !e.hidden[u] && w.canHit(u, target) &&
+        this.regionAt(e.x[u], e.y[u]) === region &&
+        (this.mode !== 'attack' || dist(u) < (28 * FP) ** 2 || group.length >= 8));
+      const squad = local.sort((a, b) => dist(a) - dist(b) || a - b).slice(0, 4 + group.length * 3);
+      for (const u of squad) used.add(u);
+      if (squad.length && (this.mode === 'build-up' || (tick + this.offset) % (5 * this.profile.think) === 0)) {
+        issue({ type: 'attackMove', ids: squad, x: e.x[target], y: e.y[target] });
+      }
+    }
+    if (!used.size) return false;
+    // Keep pressure on the opponent while the reserve deals with smaller raids.
+    if (this.mode === 'attack' && used.size * 2 < v.army.length) {
+      v.army = v.army.filter(u => !used.has(u));
+      return false;
+    }
+    this.mode = 'defend';
+    return true;
+  }
+
   private command(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void) {
     const w = this.w;
     const e = w.ents;
     // No attacks yet: keep building up.
     if (w.peaceTicksLeft()) { this.mode = 'build-up'; return; }
+    const all = v;
+    if (this.profile.counters) {
+      this.airSupport(v, tick, issue);
+      v = { ...v, army: v.army.filter(u => !ENTITY_DEFS[e.kind[u]].air) };
+    }
     this.supply(v, issue);
     // Our capital has fallen: everything goes into retaking it before the countdown ends.
     const lost = w.capitalLost[this.player];
@@ -846,12 +1052,13 @@ export class AiPlayer {
       }
       return;
     }
-    this.nuclear(v, tick, issue);
+    this.nuclear(all, tick, issue);
     if (this.naval(v, tick, issue)) return;
     if (!v.army.length) { this.mode = 'build-up'; return; }
 
     // Defend: enemies inside our borders come first.
-    const intruders = v.enemyUnits.filter((u) => w.territory.ownerAt(Math.floor(e.x[u] / FP), Math.floor(e.y[u] / FP)) === this.player);
+    if (this.profile.counters && this.defendCities(v, tick, issue)) return;
+    const intruders = this.profile.counters ? [] : v.enemyUnits.filter((u) => w.territory.ownerAt(Math.floor(e.x[u] / FP), Math.floor(e.y[u] / FP)) === this.player);
     if (intruders.length) {
       let cx = 0, cy = 0;
       for (const u of intruders) { cx += e.x[u]; cy += e.y[u]; }
@@ -870,10 +1077,21 @@ export class AiPlayer {
     if (this.mode === 'defend') this.mode = 'build-up';
 
     if (this.mode === 'build-up') {
+      // Do not march into a larger force already in sight. A growing army
+      // can regroup at home until it has reinforcements or the threat passes.
+      const enemy = this.profile.counters ? v.enemyUnits.filter(u => {
+        const d = ENTITY_DEFS[e.kind[u]];
+        return d.attack && !d.naval && !d.air;
+      }).length : 0;
       // An army that has stopped growing (say the land has run out of ore) goes with what it has.
       if (v.army.length > this.armyPeak) { this.armyPeak = v.army.length; this.armyPeakAt = tick; }
       const stalled = v.army.length * 3 >= this.waveSize() * 2 && tick - this.armyPeakAt > 1800;
       if (tick < this.profile.firstAttack * 10 || (v.army.length < this.waveSize() && !stalled)) return;
+      if (!stalled && enemy * 4 > v.army.length * 5 && w.population(this.player) < w.popCap(this.player) - 5) return;
+      // The Industrial advance refits cavalry in the field. Finish that research
+      // before leaving home, while still responding to incursions above.
+      if (this.profile.counters && this.me.age === 4 && v.buildings.some(b =>
+        e.kind[b] === EntityKind.Library && w.trainQueues.get(b)?.[0] === TECH_BASE + 5)) return;
       if (!this.pickTarget(v)) {
         if (this.needsNavy(v)) this.launchInvasion(v, tick, issue);
         return;
@@ -916,8 +1134,10 @@ export class AiPlayer {
       this.mode = 'build-up';
       return;
     }
-    // Attacking: retreat when the wave is spent (only possible at home).
-    if (tRegion === homeRegion && v.army.length * 100 < this.waveStrength * 20) {
+    // Pull the remains of a losing wave together before the next attempt.
+    const regroup = this.profile.counters && v.army.length * 2 < this.waveStrength &&
+      v.enemyUnits.filter(u => ENTITY_DEFS[e.kind[u]].attack && !ENTITY_DEFS[e.kind[u]].naval).length > v.army.length;
+    if (tRegion === homeRegion && (regroup || v.army.length * 100 < this.waveStrength * 20)) {
       const home = this.rallyPoint(v);
       issue({ type: 'move', ids: v.army, x: home.x, y: home.y });
       this.mode = 'build-up';
@@ -940,7 +1160,7 @@ export class AiPlayer {
       return;
     }
     // Re-issue now and then so stragglers and reinforcements join in.
-    if (done || tick - this.lastOrder > 200) {
+    if (done || tick - this.lastOrder > (this.profile.counters ? 80 : 200)) {
       const near = v.army.filter((u) => this.dist2(u, this.targetX, this.targetY) < 14 * 14 * FP * FP);
       const city = this.target >= 0 && e.kind[this.target] === EntityKind.City;
       // At the city: infantry and cavalry go for the capture, the rest sweep the area.
@@ -950,7 +1170,9 @@ export class AiPlayer {
         const enemiesNear = v.enemyUnits.some((u) => !!ENTITY_DEFS[e.kind[u]].attack && !ENTITY_DEFS[e.kind[u]].builder && this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP);
         if (capturers.length && !enemiesNear) issue({ type: 'attack', ids: capturers, target: this.target });
       }
-      issue({ type: 'attackMove', ids: v.army.filter((u) => !near.includes(u) || !city), x: this.targetX, y: this.targetY });
+      const reinforcements = v.army.filter(u => (!city || !near.includes(u)) &&
+        (done || !this.profile.counters || e.attackTarget[u] < 0));
+      if (reinforcements.length) issue({ type: 'attackMove', ids: reinforcements, x: this.targetX, y: this.targetY });
       this.lastOrder = tick;
     }
   }
@@ -1106,6 +1328,7 @@ export class AiPlayer {
       if (!v.transports.length) { this.mode = 'build-up'; this.invasion = null; return true; }
       if (aboard >= alive || tick - inv.started > 900) {
         for (const t of v.transports) if (w.cargo.get(t)?.length && mine(t)) issue({ type: 'unload', transport: t, x: inv.x, y: inv.y });
+        if (this.profile.counters && v.fleet.length) issue({ type: 'attackMove', ids: v.fleet, x: inv.x, y: inv.y });
         this.mode = 'sail';
         this.lastOrder = tick;
       }
@@ -1150,8 +1373,8 @@ export class AiPlayer {
   }
 
   /**
-   * Start an amphibious wave once there are boats for it and an escort. The warships sail for the
-   * beach at once, so they get there ahead of the slower loading transports and clear it.
+   * Start an amphibious wave once there are boats for it and an escort. On higher
+   * difficulties the escort waits for the transports to load before sailing.
    */
   private launchInvasion(v: ReturnType<AiPlayer['view']>, tick: number, issue: (c: Command) => void): boolean {
     const w = this.w;
@@ -1192,7 +1415,10 @@ export class AiPlayer {
       const chunk = units.slice(i * cap, (i + 1) * cap);
       if (chunk.length) issue({ type: 'board', ids: chunk, transport: t });
     });
-    if (v.fleet.length) issue({ type: 'attackMove', ids: v.fleet, x: this.beach.x, y: this.beach.y });
+    if (v.fleet.length) {
+      const rally = this.profile.counters ? { x: e.x[idleT[0]], y: e.y[idleT[0]] } : this.beach;
+      issue({ type: 'attackMove', ids: v.fleet, x: rally.x, y: rally.y });
+    }
     this.invasion = { x: this.beach.x, y: this.beach.y, units, ashore: [], started: tick };
     this.armyPeak = 0;
     this.mode = 'load';
