@@ -193,6 +193,9 @@ models-src/   raw model sources (gitignored, not shipped)
 - `refreshCommands()` in `src/main.ts` updates selection, production and rally feedback on snapshots and input. Idle citizens and population also update on snapshots. With no selection the lower panel collapses to the minimap and the playable view expands. The minimap paints up to 24 times per second, independently of click and drag handling.
 - `src/ui/hud.ts` shows hotkeys, resource shortfalls, named library research, current levels, queued progress and clickable unit-type totals. Selecting a type narrows the current group. `src/ui/portraits.ts` draws team-coloured SVG illustrations and insignia. Simulation rules, costs and commands are unchanged.
 
+- Citizen construction uses three rows. Q–Y cover production of resources, trade and research. A–H train units. Z, X, C, V and B cover City, Wonders, air defence, missile silo and Stop or Back. Wonders are ordered by minimum age. Production panels put the next tier below each unit with double chevrons. Market trades pair Buy above Sell. Disabled placeholders for unimplemented unit orders are omitted.
+- Resource and command icons in `src/ui/icons.ts` share the 24-pixel grid and use filled silhouettes with cutouts. Short captions wrap on narrow screens. Tooltips keep the full command and cost.
+
 ### Unit orders and feedback
 
 - Ctrl+1–9 assigns a group, Shift+1–9 adds to it and the number or its HUD button recalls it. Recall twice to centre. Buttons show surviving members. Esc or the order hint cancels targeting. Shift+right-click also queues moves on the minimap. J centres on the last reported attack, marked briefly on the minimap.

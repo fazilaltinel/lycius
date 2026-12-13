@@ -610,11 +610,14 @@ const BODY_RADIUS: Partial<Record<EntityKind, number>> = {
 };
 for (const [k, r] of Object.entries(BODY_RADIUS)) if (ENTITY_DEFS[Number(k) as EntityKind]) ENTITY_DEFS[Number(k) as EntityKind].radius = r!;
 
-/** Buildings a citizen can construct, in command-grid order. */
-export const CITIZEN_BUILDS: EntityKind[] = [
-  EntityKind.Farm, EntityKind.WoodCamp, EntityKind.Mine, EntityKind.City,
-  EntityKind.Barracks, EntityKind.Stable, EntityKind.SiegeWorks,
-  EntityKind.Library, EntityKind.Market, EntityKind.Factory, EntityKind.OilWell, EntityKind.Dock, EntityKind.Airbase,
+/** Citizen shortcuts stay fixed as buildings unlock. The remaining slots hold
+ * wonders, age-specific air defence and Stop or Back. */
+export const CITIZEN_BUILDS: [string, EntityKind][] = [
+  ['Q', EntityKind.Farm], ['W', EntityKind.WoodCamp], ['E', EntityKind.Mine],
+  ['R', EntityKind.OilWell], ['T', EntityKind.Market], ['Y', EntityKind.Library],
+  ['A', EntityKind.Barracks], ['S', EntityKind.Stable], ['D', EntityKind.SiegeWorks],
+  ['F', EntityKind.Factory], ['G', EntityKind.Dock], ['H', EntityKind.Airbase],
+  ['Z', EntityKind.City], ['V', EntityKind.MissileSilo],
 ];
 
 /**

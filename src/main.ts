@@ -24,7 +24,7 @@ import { BASE_PRICE, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from
 import type { MapData } from './sim/mapgen';
 import { FP } from './sim/fixed';
 import { GameSetup, SimEvent, TICK_HZ } from './sim/world';
-import { CommandButton, Hud, iconFor, KIND_ICON, missingResources } from './ui/hud';
+import { CommandButton, Hud, iconFor, missingResources } from './ui/hud';
 import type { IconName } from './ui/icons';
 import { Minimap } from './ui/minimap';
 import { MainMenu } from './ui/menu';
@@ -138,7 +138,7 @@ const groups = new Map<number, number[]>();
 let lastAttack: { x: number; z: number } | null = null;
 let lastGroupKey = { n: -1, t: 0 };
 /** Command card page for citizens. */
-let menu: 'root' | 'build' | 'special' = 'root';
+let menu: 'root' | 'build' | 'wonders' = 'root';
 let doomsday = 0;
 let doomsdayLimit = 10;
 let lastEmbargo = 0;
@@ -467,6 +467,7 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   hud.onGroup = (n) => handleGroupKey(n, false, false);
   hud.onDisarm = disarm;
   hud.onSelectKind = (kind) => {
+    menu = 'root';
     const { selected, ents } = scene!.entities;
     for (const id of selected) if (ents.get(id)?.kind !== kind) selected.delete(id);
     disarm();
@@ -517,54 +518,48 @@ function refreshCommands() {
   const buttons: CommandButton[] = [];
   const hasCitizen = units.some((u) => u.kind === EntityKind.Citizen);
   if (!hasCitizen) menu = 'root';
-  if (units.length && menu === 'special') {
+  if (units.length && menu === 'wonders') {
     const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F'];
     WONDERS.forEach((k, i) => {
       const d = ENTITY_DEFS[k];
       const locked = (d.minAge ?? 0) > (me?.age ?? 0);
       const taken = [...scene!.entities.ents.values()].some((e) => e.kind === k);
       buttons.push({
-        id: `place:${k}`, key: keys[i], icon: 'wonder', title: d.name,
+        id: `place:${k}`, key: keys[i], icon: iconFor(k), title: d.name,
         desc: taken ? `Already standing somewhere in the world. ${d.desc}` : locked ? `Requires the ${AGES[d.minAge!].name}. Wonder: ${d.desc}` : `Wonder: ${d.desc} One per world; worth 500 score.`,
         enabled: !locked && !taken, cost: d.cost, time: d.time,
       });
     });
-    const silo = ENTITY_DEFS[EntityKind.MissileSilo];
-    const siloLocked = (silo.minAge ?? 0) > (me?.age ?? 0);
-    buttons.push({ id: `place:${EntityKind.MissileSilo}`, key: 'G', icon: 'silo', title: silo.name, desc: siloLocked ? `Requires the ${AGES[silo.minAge!].name}. ${silo.desc}` : silo.desc, enabled: !siloLocked, cost: silo.cost, time: silo.time });
+    buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to the build menu.', enabled: true });
+  } else if (units.length && (menu === 'build' || units.every((u) => u.kind === EntityKind.Citizen))) {
+    // Citizens show what they can build straight away (move with right-click).
+    const onlyCitizens = units.every((u) => u.kind === EntityKind.Citizen);
+    CITIZEN_BUILDS.forEach(([key, k]) => {
+      const d = ENTITY_DEFS[k];
+      const locked = (d.minAge ?? 0) > (me?.age ?? 0);
+      buttons.push({
+        id: `place:${k}`, key, icon: iconFor(k), title: d.name,
+        desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : d.desc,
+        enabled: !locked, cost: d.cost, time: d.time,
+      });
+    });
     // Fixed air defence: the age's own emplacement (flak gun, then radar, then SAM).
     const adKind = airDefenseFor(me?.age ?? 0) ?? EntityKind.AirDefenseGun;
     const ad = ENTITY_DEFS[adKind];
     const adLocked = airDefenseFor(me?.age ?? 0) === null;
     const owned = [...scene!.entities.ents.values()].filter((e) => e.owner === LOCAL && AIR_DEFENSES.includes(e.kind)).length;
     buttons.push({
-      id: `place:${adKind}`, key: 'Z', icon: 'airdef', title: ad.name,
+      id: `place:${adKind}`, key: 'C', icon: iconFor(adKind), title: ad.name,
       desc: adLocked ? `Requires the ${AGES[ad.minAge!].name}. ${ad.desc}` : `${ad.desc} Range ${ad.attack!.range} tiles. Each one you own makes the next dearer.`,
       enabled: !adLocked, cost: { timber: 120 + 25 * owned, metal: 120 + 25 * owned }, time: ad.time,
     });
-    buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to the build menu.', enabled: true });
-  } else if (units.length && (menu === 'build' || units.every((u) => u.kind === EntityKind.Citizen))) {
-    // Citizens show what they can build straight away (move with right-click).
-    const onlyCitizens = units.every((u) => u.kind === EntityKind.Citizen);
-    const keys = ['Q', 'W', 'E', 'R', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V'];
-    CITIZEN_BUILDS.forEach((k, i) => {
-      const d = ENTITY_DEFS[k];
-      const locked = (d.minAge ?? 0) > (me?.age ?? 0);
-      buttons.push({
-        id: `place:${k}`, key: keys[i], icon: KIND_ICON[k], title: d.name,
-        desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : d.desc,
-        enabled: !locked, cost: d.cost, time: d.time,
-      });
-    });
-    buttons.push({ id: 'special-menu', key: 'T', icon: 'wonder', title: 'Wonders and defences', desc: 'Wonders (one of each per world), the missile silo and air defences.', enabled: true });
+    buttons.push({ id: 'wonders-menu', key: 'X', icon: 'wonder', title: 'Wonders', desc: 'View the eight wonders in age order. Each can be built once per world.', enabled: true });
     if (onlyCitizens) buttons.push({ id: 'stop', key: 'B', icon: 'stop', title: 'Stop', desc: 'Halt all current orders. Right-click the ground to move, a building to build or work there.', enabled: true });
     else buttons.push({ id: 'back', key: 'B', icon: 'back', title: 'Back', desc: 'Return to unit commands.', enabled: true });
   } else if (units.length) {
     buttons.push(
       { id: 'move', key: 'Q', icon: 'move', title: 'Move', desc: 'Move to a location. Right-click does the same; Shift queues waypoints.', enabled: true },
       { id: 'attack', key: 'W', icon: 'attack', title: 'Attack move', desc: 'Move and fight every enemy met on the way. Right-click an enemy to attack it.', enabled: units.some((u) => !!ENTITY_DEFS[u.kind].attack) },
-      { id: 'patrol', key: 'E', icon: 'patrol', title: 'Patrol', desc: 'Walk between two points and engage enemies.', enabled: false },
-      { id: 'garrison', key: 'R', icon: 'garrison', title: 'Garrison', desc: 'Enter a building for protection.', enabled: false },
       { id: 'stop', key: 'S', icon: 'stop', title: 'Stop', desc: 'Halt all current orders.', enabled: true },
     );
     // Formations for a land army.
@@ -578,7 +573,7 @@ function refreshCommands() {
       for (const [f, key, icon, title, desc] of forms) buttons.push({ id: `form:${f ?? 'loose'}`, key, icon, title, desc, enabled: true, on: formation === f });
     }
     if (units.some((u) => ENTITY_DEFS[u.kind].capacity)) {
-      buttons.push({ id: 'unload', key: 'D', icon: 'unload', title: 'Unload', desc: 'Sail to the shore you click and land everyone aboard. Right-clicking land with a transport does the same.', enabled: true });
+      buttons.push({ id: 'unload', key: 'E', icon: 'unload', title: 'Unload', desc: 'Sail to the shore you click and land everyone aboard. Right-clicking land with a transport does the same.', enabled: true });
     }
     if (hasCitizen) {
       buttons.push({ id: 'build-menu', key: 'B', icon: 'build', title: 'Build', desc: 'Farms, woodcutter\'s camps, mines and cities. Right-click one of your buildings to work there.', enabled: true });
@@ -640,7 +635,7 @@ function refreshCommands() {
           if (next && TECHS[3000 + next.kind]?.at === b.kind) buttons.push(techButton(3000 + next.kind, upKeys[i]));
         }
       });
-      buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
+      if (b.kind !== EntityKind.MissileSilo) buttons.push({ id: 'rally', key: 'T', icon: 'rally', title: 'Set rally point', desc: 'New units walk here. Rally onto a farm, camp or mine to put new citizens to work. Right-click also sets it.', enabled: true });
     }
     if (b.build >= 1000 && b.kind === EntityKind.Dock && b.owner === LOCAL && me) {
       const pf = ENTITY_DEFS[EntityKind.OilPlatform];
@@ -714,11 +709,11 @@ function runCommand(id: string, shift = false) {
   } else if (id === 'build-menu') {
     menu = 'build';
     refreshCommands();
-  } else if (id === 'special-menu') {
-    menu = 'special';
+  } else if (id === 'wonders-menu') {
+    menu = 'wonders';
     refreshCommands();
   } else if (id === 'back') {
-    menu = menu === 'special' ? 'build' : 'root';
+    menu = menu === 'wonders' ? 'build' : 'root';
     cancelPlacing();
   } else if (id.startsWith('form:')) {
     const f = id.slice(5);
@@ -1206,7 +1201,7 @@ function setupInput() {
     if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, select, textarea'))) return;
     if (e.key === 'Escape') {
       if (placing !== null || armed) { disarm(); return; }
-      if (menu === 'special') { runCommand('back'); return; }
+      if (menu === 'wonders') { runCommand('back'); return; }
       if (menu === 'build') { menu = 'root'; refreshCommands(); return; }
       s.entities.selected.clear();
       refreshCommands();

@@ -18,6 +18,10 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, html?: 
 
 const fmt = (n: number) => (n >= 100000 ? `${Math.floor(n / 1000)}k` : n.toLocaleString('en-US'));
 
+// Citizen buildings occupy six columns. The final Stop or Back key spans two.
+/** Physical key order on the six-column construction page. */
+export const BUILD_KEYS = Array.from('QWERTYASDFGHZXCVB');
+/** Standard keyboard order for the five-column command panel. */
 export const GRID_KEYS = ['Q', 'W', 'E', 'R', 'T', 'A', 'S', 'D', 'F', 'G', 'Z', 'X', 'C', 'V', 'B'];
 
 export interface CommandButton {
@@ -51,10 +55,10 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.Bowman]: 'bowman',
   [EntityKind.Rider]: 'rider',
   [EntityKind.Catapult]: 'catapult',
-  [EntityKind.Library]: 'knowledge',
-  [EntityKind.Market]: 'wealth',
+  [EntityKind.Library]: 'library',
+  [EntityKind.Market]: 'market',
   [EntityKind.Factory]: 'factory',
-  [EntityKind.OilWell]: 'oil',
+  [EntityKind.OilWell]: 'oilwell',
   [EntityKind.Dock]: 'dock',
   [EntityKind.Transport]: 'transport',
   [EntityKind.FishingBoat]: 'fishboat',
@@ -63,6 +67,35 @@ export const KIND_ICON: Record<number, IconName> = {
   [EntityKind.MissileSilo]: 'silo',
   [EntityKind.Nuke]: 'nuke',
   [EntityKind.Rocket]: 'rocket',
+  [EntityKind.JetFighter]: 'jet',
+  [EntityKind.Biplane]: 'biplane',
+  [EntityKind.StealthBomber]: 'stealth',
+  [EntityKind.Bombard]: 'gun',
+  [EntityKind.Cannon]: 'gun',
+  [EntityKind.FieldGun]: 'gun',
+  [EntityKind.Howitzer]: 'gun',
+  [EntityKind.RocketArtillery]: 'gun',
+  [EntityKind.ArmoredCar]: 'armored',
+  [EntityKind.Fusilier]: 'soldier',
+  [EntityKind.Rifleman]: 'soldier',
+  [EntityKind.Infantry]: 'soldier',
+  [EntityKind.AssaultInfantry]: 'soldier',
+  [EntityKind.Musketeer]: 'soldier',
+  [EntityKind.Grenadier]: 'support',
+  [EntityKind.MachineGunner]: 'support',
+  [EntityKind.AntiTank]: 'support',
+  [EntityKind.MissileTeam]: 'support',
+  [EntityKind.Ironclad]: 'cruiser',
+  [EntityKind.Destroyer]: 'cruiser',
+  [EntityKind.Cruiser]: 'cruiser',
+  [EntityKind.Pyramids]: 'wonder',
+  [EntityKind.GreatLibrary]: 'library',
+  [EntityKind.LibertyStatue]: 'statue',
+  [EntityKind.RoyalPalace]: 'palace',
+  [EntityKind.SpaceProgram]: 'space',
+  [EntityKind.GreatWall]: 'wall',
+  [EntityKind.Colossus]: 'colossus',
+  [EntityKind.ForbiddenCity]: 'pagoda',
   [EntityKind.AirDefenseGun]: 'airdef',
   [EntityKind.RadarAirDefense]: 'airdef',
   [EntityKind.SamSite]: 'airdef',
@@ -78,10 +111,9 @@ export function iconFor(id: number): IconName {
     if (t.type === 'age') return 'age';
     if (t.type === 'line') return RESEARCH_ICON[t.line!];
     if (t.type === 'shield') return 'shield';
-    return LINE_ICON[t.unitLine!];
+    return iconFor(t.to!);
   }
   const d = ENTITY_DEFS[id];
-  if (d?.wonder) return 'wonder';
   return KIND_ICON[id] ?? (d?.line ? LINE_ICON[d.line] : 'alert');
 }
 
@@ -110,12 +142,13 @@ export function commandLabel(b: CommandButton): string {
   if (b.id.startsWith('tech:')) {
     const tech = TECHS[Number(b.id.slice(5))];
     if (tech.type === 'line') return tech.line! + ' ' + tech.level;
-    if (tech.type === 'upgrade') return 'Upgrade';
+    if (tech.type === 'upgrade') return ENTITY_DEFS[tech.to!].name;
     if (tech.type === 'age') return tech.name;
     return 'Shield';
   }
   if (b.id.startsWith('buy:') || b.id.startsWith('sell:')) return b.title.replace(' 100 ', ' ');
-  if (b.icon === 'wonder' && b.id !== 'special-menu') return b.title;
+  if (b.icon === 'airdef') return 'Air defence';
+  if (b.id.startsWith('place:') && ENTITY_DEFS[Number(b.id.slice(6))]?.wonder) return b.title;
   return SHORT_NAMES[b.icon] ?? b.title.replace(/^(Train|Build) /, '');
 }
 
@@ -550,19 +583,25 @@ export class Hud {
     }
     this.cmdGrid.replaceChildren();
     this.bottom.classList.toggle('no-commands', !buttons.length);
-    for (const [i, gk] of GRID_KEYS.entries()) {
+    const building = buttons.some(b => b.id === 'wonders-menu');
+    const columns = building ? 6 : 5;
+    this.cmdGrid.classList.toggle('construction', building);
+    for (const [i, gk] of (building ? BUILD_KEYS : GRID_KEYS).entries()) {
       const b = buttons.find((x) => x.key === gk);
       if (!b) continue;
       const active = armed === b.id || b.on;
       const btn = el('button', active ? 'cmd armed' : 'cmd');
-      btn.style.gridArea = `${Math.floor(i / 5) + 1} / ${1 + i % 5}`;
+      btn.style.gridArea = `${Math.floor(i / columns) + 1} / ${1 + i % columns}`;
+      if (building && gk === 'B') btn.style.gridColumn = '5 / -1';
       btn.dataset.id = b.id;
       btn.innerHTML = `<kbd>${gk}</kbd>${ICONS[b.icon]}${b.badge ? `<span class="badge num">${b.badge}</span>` : ''}`;
       const caption = el('span', 'caption');
       caption.textContent = commandLabel(b);
       btn.appendChild(caption);
       const tech = b.id.startsWith('tech:') ? TECHS[Number(b.id.slice(5))] : undefined;
-      if (tech?.type === 'age') {
+      if (tech?.type === 'upgrade') {
+        btn.appendChild(el('span', 'rank', ICONS.upgrade));
+      } else if (tech?.type === 'age') {
         btn.classList.add('advance');
         btn.style.gridColumn = '1 / -1';
         btn.appendChild(el('span', 'duration num', `${ICONS.clock}${b.time}s`));

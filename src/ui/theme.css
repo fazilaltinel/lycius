@@ -96,7 +96,7 @@ html, body {
   border-right: var(--hair);
   position: relative;
 }
-.res svg { width: 18px; height: 18px; flex: none; }
+.res svg { width: 20px; height: 20px; flex: none; }
 .res .num { font-size: var(--fs-md); color: var(--text); }
 .res .rate { font-family: var(--font-ui); font-size: var(--fs-sm); color: var(--dim); margin-left: auto; }
 .res[data-r='food'] svg { color: var(--res-food); }
@@ -223,9 +223,15 @@ html, body {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; padding: 1px 3px; min-width: 0;
   transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease);
 }
-.cmd svg { width: 20px; height: 20px; color: var(--accent); }
+.commands.construction { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.bottom:has(.construction) { grid-template-columns: var(--bottom-h) minmax(0, 1fr) clamp(414px, 41vw, 594px); }
+.cmd svg { width: 24px; height: 24px; color: var(--accent); }
+.cmd .rank { position: absolute; top: 5px; right: 6px; }
+.cmd .rank svg { width: 11px; height: 13px; }
+.cmd[aria-disabled="true"] svg { --limestone: var(--muted); }
 .cmd kbd { position: absolute; top: 3px; left: 3px; color: var(--text-2); }
-.caption { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 500 var(--fs-sm)/1.1 var(--font-ui); }
+.caption { max-width: 100%; flex: none; text-wrap: balance; font: 500 var(--fs-sm)/1 var(--font-ui); }
+.cmd > svg { min-height: 0; }
 .caption::first-letter { text-transform: uppercase; }
 .cmd.advance { flex-direction: row; gap: 12px; justify-content: start; padding-left: 28px; }
 .advance .caption { font-size: var(--fs-md); }
@@ -248,11 +254,13 @@ html, body {
 }
 @media (max-width: 930px) {
   .bottom { grid-template-columns: var(--bottom-h) minmax(0, 1fr) 310px; }
+  .bottom:has(.construction) { grid-template-columns: var(--bottom-h) minmax(0, 1fr) 366px; }
   .selection { grid-template-columns: 1fr; grid-template-rows: auto minmax(0,1fr); }
   .sel-portrait { flex-direction: row; justify-content: start; padding: 8px 10px 0; }
   .icon-box, .sel-sub { display: none; }
   .research { grid-template-columns: repeat(2, 1fr); }
-  .cmd svg { width: 17px; }
+  .cmd svg { width: 21px; }
+  .cmd .caption { font-size: 12px; }
 }
 
 /* ---------- tooltip ---------- */
