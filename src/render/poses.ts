@@ -41,6 +41,7 @@ export class PoseAtlas {
   constructor(poses: PoseFrame[][]) {
     const frames = poses.flat();
     const first = frames[0];
+    const surfaces: number[] = [], coarse: number[] = [];
     const ids: number[] = [], masks: number[] = [], colors: number[] = [], indices: number[] = [];
     for (const part of ['neutral', 'team'] as const) {
       const g = first[part];
@@ -53,6 +54,7 @@ export class PoseAtlas {
         if (slot === undefined) {
           slot = ids.length;
           ids.push(v);
+          surfaces.push(g.attributes.surface?.getX(v) ?? 0);
           masks.push(+(part === 'team'));
           map.set(v, slot);
           if (c && part === 'neutral') colors.push(c.getX(v), c.getY(v), c.getZ(v));
@@ -62,6 +64,7 @@ export class PoseAtlas {
           }
         }
         indices.push(slot);
+        if (!(surfaces[slot] & 2)) coarse.push(slot);
       }
     }
     this.rows = Math.ceil(ids.length / WIDTH);
@@ -88,8 +91,9 @@ export class PoseAtlas {
     this.geometry.setAttribute('position', new THREE.Float32BufferAttribute(rest, 3));
     this.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     this.geometry.setAttribute('cloth', new THREE.Float32BufferAttribute(masks, 1));
+    this.geometry.setAttribute('polish', new THREE.Uint8BufferAttribute(surfaces.map(s => s & 1), 1));
     this.geometry.setIndex(indices);
-    const far = reduced(indices, rest, walk, masks);
+    const far = reduced(coarse, rest, walk, masks);
     this.distant = ids.length < 65535 ? new THREE.Uint16BufferAttribute(far, 1) : new THREE.Uint32BufferAttribute(far, 1);
   }
 }
@@ -98,18 +102,30 @@ export class PoseAtlas {
 function animate(material: THREE.Material, atlas: PoseAtlas, horse: boolean, depth: boolean) {
   material.customProgramCacheKey = () => 'unit-pose-' + Number(depth);
   material.onBeforeCompile = shader => {
+    if (material instanceof THREE.MeshPhongMaterial) {
+      shader.vertexShader = 'attribute float polish; varying float vPolish;\n' +
+        shader.vertexShader.replace('#include <fog_vertex>',
+          'vPolish = polish;\n#include <fog_vertex>');
+      shader.fragmentShader = 'varying float vPolish;\n' + shader.fragmentShader.replace('#include <specularmap_fragment>',
+        '#include <specularmap_fragment>\nspecularStrength *= mix(.038, 1., vPolish);');
+    }
     shader.uniforms.samplesTex = { value: atlas.texture };
     shader.uniforms.isHorse = { value: +horse };
     shader.vertexShader = `
       uniform highp sampler2D samplesTex;
       uniform float isHorse;
       attribute vec4 stride;
+      attribute vec4 previousStride;
       attribute float cloth;
       vec3 framePosition(float row) {
         return texelFetch(samplesTex, ivec2(gl_VertexID % 1024, gl_VertexID / 1024 + int(row)), 0).xyz;
       }
     ` + shader.vertexShader.replace('#include <begin_vertex>', `
       vec3 transformed = mix(framePosition(stride.x), framePosition(stride.y), stride.z);
+      if (previousStride.w > .001) {
+        vec3 previous = mix(framePosition(previousStride.x), framePosition(previousStride.y), previousStride.z);
+        transformed = mix(transformed, previous, previousStride.w);
+      }
       transformed.y += (fract(stride.w) - .5) * smoothstep(.18, .87, transformed.y);
     `);
     if (!depth) shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
@@ -117,7 +133,14 @@ function animate(material: THREE.Material, atlas: PoseAtlas, horse: boolean, dep
       vec3 coat = mix(vec3(.42, .36, .34), vec3(1.4, 1.06, .74), seed);
       vec3 natural = mix(vec3(.87 + .21 * seed), coat, isHorse);
       vec3 clothTint = mix(instanceColor.rgb, vec3(.17, .135, .094), .14) * mix(.78, 1.22, seed);
-      vColor = vec4(color * mix(natural, clothTint, cloth), 1.);
+      vec3 dyed = color * mix(natural, clothTint, cloth);
+      if (isHorse > .5) {
+        // Keep the mane dark on greys. Markings stay fixed to the rest pose.
+        float hair = smoothstep(.035, .16, color.r);
+        if (seed > .92) dyed = mix(dyed, vec3(.53, .51, .46), hair);
+        if (seed < .2) dyed = mix(dyed, vec3(.63, .57, .48), hair * (1. - smoothstep(.1, .165, position.y)));
+      }
+      vColor = vec4(dyed, 1.);
     `).replace('#include <project_vertex>', `
       vColor.rgb *= mix(.62, 1.05, smoothstep(.0, .65, transformed.y));
       #include <project_vertex>
@@ -129,20 +152,25 @@ function animate(material: THREE.Material, atlas: PoseAtlas, horse: boolean, dep
 export class PoseBatch {
   private meshes: THREE.InstancedMesh[] = [];
   private strides: THREE.InstancedBufferAttribute[] = [];
-  private updates = Array.from({ length: 6 }, () => ({ start: 0, count: 0 }));
+  private previous: THREE.InstancedBufferAttribute[] = [];
+  private updates = Array.from({ length: 8 }, () => ({ start: 0, count: 0 }));
 
   constructor(parent: THREE.Object3D, private atlas: PoseAtlas, horse = false) {
-    const material = new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true });
     const depth = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
-    animate(material, atlas, horse, false);
     animate(depth, atlas, horse, true);
     for (const far of [false, true]) {
+      const material = far ? new THREE.MeshLambertMaterial({ flatShading: true, vertexColors: true }) :
+        new THREE.MeshPhongMaterial({ flatShading: true, vertexColors: true, specular: 0x948670, shininess: 18 });
+      animate(material, atlas, horse, false);
       const g = new THREE.BufferGeometry();
       for (const [name, attr] of Object.entries(atlas.geometry.attributes)) g.setAttribute(name, attr);
       g.setIndex(far ? atlas.distant : atlas.geometry.index);
       const stride = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
       g.setAttribute('stride', stride);
       this.strides.push(stride);
+      const previous = new THREE.InstancedBufferAttribute(new Float32Array(CAP * 4), 4);
+      g.setAttribute('previousStride', previous);
+      this.previous.push(previous);
       const mesh = new THREE.InstancedMesh(g, material, CAP);
       mesh.setColorAt(0, new THREE.Color());
       mesh.frustumCulled = mesh.visible = false;
@@ -160,13 +188,18 @@ export class PoseBatch {
   }
 
   push(matrix: THREE.Matrix4, color: THREE.Color, pose: number, frame: number, next: number,
-    blend: number, breath: number, far: boolean) {
+    blend: number, breath: number, far: boolean, source?: THREE.Vector4) {
     const mesh = this.meshes[+far];
     if (mesh.count >= CAP) return;
     const i = mesh.count++;
     mesh.setMatrixAt(i, matrix);
     mesh.setColorAt(i, color);
     const start = this.atlas.offsets[pose], rows = this.atlas.rows;
+    const previous = this.previous[+far];
+    if (source) {
+      const row = this.atlas.offsets[source.x], f = Math.floor(source.y);
+      previous.setXYZW(i, (row + f) * rows, (row + source.z) * rows, source.y - f, source.w);
+    } else previous.setW(i, 0);
     this.strides[+far].setXYZW(i, (start + frame) * rows, (start + next) * rows, blend, breath);
   }
 
@@ -175,9 +208,10 @@ export class PoseBatch {
       const m = this.meshes[i];
       m.visible = m.count > 0;
       if (!m.visible) continue;
-      this.upload(m.instanceMatrix, 3 * i, m.count);
-      this.upload(m.instanceColor!, 3 * i + 1, m.count);
-      this.upload(this.strides[i], 3 * i + 2, m.count);
+      this.upload(m.instanceMatrix, 4 * i, m.count);
+      this.upload(m.instanceColor!, 4 * i + 1, m.count);
+      this.upload(this.strides[i], 4 * i + 2, m.count);
+      this.upload(this.previous[i], 4 * i + 3, m.count);
     }
   }
 

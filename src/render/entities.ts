@@ -15,7 +15,8 @@ import { sampleHeight, WATER_Y } from './terrain';
 import { FogLayer } from './fog';
 import { Architecture } from './architecture';
 import { fit } from './assets';
-import { CharacterBank, Pose } from './characters';
+import { CharacterBank, LOOKS } from './characters';
+import { gait, MotionState, Pose } from './gait';
 import { CraftBank } from './craft';
 import { aircraftGeometry, arrangeAprons } from './aircraft';
 import { shipGeometry } from './ships';
@@ -39,7 +40,7 @@ function kitOr(parent: THREE.Object3D, build: (n: G[], t: G[]) => boolean, fallb
 
 
 /** Interpolated render view of one sim entity. */
-export interface RenderEnt {
+export interface RenderEnt extends MotionState {
   id: number;
   kind: number;
   owner: number;
@@ -936,12 +937,19 @@ export class EntityRenderer {
           mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
           this.models[drawn]?.push(mat, color);
         } else if (this.chars.has(e.kind)) {
-          const pose = e.attacking ? Pose.Attack : moving ? Pose.Walk : e.working ? Pose.Work : Pose.Idle;
+          const mounted = !!LOOKS[def.kind]?.mount;
+          const distance = moving ? Math.hypot(e.rx - oldX, e.rz - oldZ) : 0;
+          const speed = moving ? Math.hypot(e.x - e.px, e.z - e.pz) * 1000 / tickMs : 0;
+          const pose = gait(e, mounted, moving, distance, speed, dt, e.attacking, e.working);
+          if (moving) {
+            const bank = THREE.MathUtils.clamp(turn * (mounted ? .126 : .06), -.115, .115);
+            q.multiply(tilt.setFromAxisAngle(zAxis, bank));
+          }
           mat.compose(v.set(e.rx, y, e.rz), q, unitScale);
           const far = camera.position.distanceToSquared(v) > 31 * 31;
           const tool = this.activity && job && pose === Pose.Work && !far && this.fog.visibleAt(job.x, job.z)
             ? jobTool(job.kind, e.task === Task.Build) : undefined;
-          const phase = this.chars.push(e.kind, e.id, pose, now, mat, color, far, tool ? this.activity?.hand : undefined);
+          const phase = this.chars.push(e.kind, e.id, e, pose, now, mat, color, far, tool ? this.activity?.hand : undefined);
           if (tool) this.activity?.work(tool, e.facing, phase, e.id);
         } else {
           // Fallback for a missing character asset.

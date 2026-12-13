@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { EntityKind } from '../data/entities';
 import { skinnedOf } from './assets';
+import { uniform, Uniform } from './uniforms';
+import { MotionState, Pose, transition } from './gait';
 import { PoseAtlas, PoseBatch, PoseFrame } from './poses';
 
 /**
@@ -10,9 +12,8 @@ import { PoseAtlas, PoseBatch, PoseFrame } from './poses';
  * Bake a few samples from the original skeleton, then interpolate them on the GPU.
  * Body and gear use the same per-instance phase, including during the gallop.
  */
-export const enum Pose { Idle = 0, Walk = 1, Attack = 2, Work = 3 }
 /** Poses per state. Idle is a single still pose: looping idles looked fidgety in crowds. */
-const FRAMES = [1, 8, 6, 6];
+const FRAMES = [1, 8, 6, 6, 8];
 /** World height of a character before the land-unit scale. */
 const HEIGHT = 0.82;
 
@@ -50,20 +51,20 @@ const UAL_TEAM = {
 const RIGS: Record<string, Rig> = {
   citizen: { body: 'peasant', extras: ['baseM', 'hairM'], clips: ['Idle_Loop', 'Walk_Loop', 'Punch_Jab', 'Interact'], team: UAL_TEAM.peasant },
   citizenF: { body: 'peasantF', extras: ['baseF', 'hairF'], clips: ['Idle_Loop', 'Walk_Loop', 'Punch_Jab', 'Interact'], team: UAL_TEAM.peasant },
-  melee: { body: 'ranger', extras: ['baseM'], clips: ['Sword_Idle', 'Walk_Loop', 'Sword_Attack', 'Interact'], team: UAL_TEAM.ranger },
+  melee: { body: 'ranger', extras: ['baseM'], clips: ['Idle_Loop', 'Walk_Loop', 'Sword_Attack', 'Interact'], team: UAL_TEAM.ranger },
   archer: { body: 'ranger', extras: ['baseM'], clips: ['Idle_Loop', 'Walk_Loop', 'Spell_Simple_Shoot', 'Interact'], team: UAL_TEAM.ranger },
   gunner: { body: 'ranger', extras: ['baseM'], clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'], team: UAL_TEAM.ranger },
   horse: {
-    body: 'Horse', src: 'q/animals/Horse', ownClips: true, height: 0.98, frames: [1, 8, 1, 6],
-    clips: ['Idle', 'Gallop', 'Idle', 'Eating'], team: () => false,
+    body: 'Horse', src: 'q/animals/Horse', ownClips: true, height: 0.98, frames: [1, 8, 1, 6, 10],
+    clips: ['Idle', 'Walk', 'Idle', 'Eating'], team: () => false,
   },
   riderSit: { body: 'ranger', extras: ['baseM'], clips: ['Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop', 'Sitting_Idle_Loop'], team: UAL_TEAM.ranger },
   modern: {
     // The base body is a fitted suit: it becomes the uniform, in team colour; skin stays.
     body: 'baseM', clips: ['Pistol_Idle_Loop', 'Walk_Loop', 'Pistol_Shoot', 'Interact'],
     team: () => false,
-    paint: (b, w) => {
-      if ((/^head$/i.test(b) && w > 0.97) || /hand|index|middle|ring|pinky|thumb/i.test(b)) return null; // face and hands stay skin
+    paint: b => {
+      if (/^(head|neck)/i.test(b) || /hand|index|middle|ring|pinky|thumb/i.test(b)) return null; // face and hands stay skin
       if (/foot|ball/i.test(b)) return BOOTS;
       if (/thigh|calf|pelvis/i.test(b)) return TROUSERS;
       if (/upperarm|clavicle/i.test(b)) return 'team'; // national colour on the shoulders, like vehicle trim
@@ -80,6 +81,7 @@ const col = (g: G, c: THREE.Color) => {
   const a = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) { a[i * 3] = c.r; a[i * 3 + 1] = c.g; a[i * 3 + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
+  g.userData.metal = c === IRON || c === BRONZE;
   return g;
 };
 const HAND: Record<string, Gear> = {
@@ -160,34 +162,21 @@ const HEAD: Record<string, Gear> = {
     n.push(col(new THREE.SphereGeometry(0.115, 10, 5, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.85, 1.08).translate(0, 0.06, 0), new THREE.Color('#4f5540')));
     n.push(col(new THREE.CylinderGeometry(0.125, 0.125, 0.012, 12).translate(0, 0.06, 0), new THREE.Color('#4f5540')));
   },
+  kepi: (n, t) => {
+    n.push(col(new THREE.CylinderGeometry(.105, .122, .118, 10).rotateX(.14).translate(0, .156, .01), SLATE));
+    n.push(col(new THREE.CylinderGeometry(.116, .121, .019, 10).scale(1, 1, .67).translate(0, .098, -.08), BOOTS));
+    t.push(new THREE.CylinderGeometry(.119, .121, .039, 10).translate(0, .123, 0));
+    n.push(col(new THREE.BoxGeometry(.034, .031, .016).translate(0, .145, -.12), BRONZE));
+  },
   mitre: (n, t) => {
     t.push(new THREE.ConeGeometry(0.09, 0.24, 4).rotateY(Math.PI / 4).translate(0, 0.2, 0));
     n.push(col(new THREE.CylinderGeometry(0.095, 0.095, 0.03, 8).translate(0, 0.09, 0), BRONZE));
   },
 };
-const HAIRCUT: Gear = n => {
+const HAIRCUT: Gear = (n, t) => {
   n.push(col(new THREE.SphereGeometry(0.115, 10, 5, 0, Math.PI * 2, 0, 1.96)
-    .scale(0.95, 0.94, 1.06).translate(0, 0.178, 0.024), HAIR));
-};
-
-const CROSSBELTS: Gear = n => {
-  for (const s of [-1, 1]) {
-    n.push(col(new THREE.BoxGeometry(0.054, 0.442, 0.032).rotateZ(s * 0.59).translate(0, -0.051, -0.119), LINEN));
-  }
-  n.push(col(new THREE.BoxGeometry(0.082, 0.073, 0.034).translate(0, -0.05, -0.142), BRONZE));
-  n.push(col(new THREE.BoxGeometry(0.292, 0.315, 0.135).translate(0, -0.075, 0.147), LEATHER));
-  n.push(col(new THREE.CylinderGeometry(0.071, 0.071, 0.364, 8).rotateZ(Math.PI / 2).translate(0, 0.109, 0.16), LINEN));
-};
-
-const FIELD_KIT: Gear = (n, t) => {
-  n.push(col(new THREE.CylinderGeometry(0.225, 0.187, 0.365, 8).scale(1, 1, 0.72).translate(0, -0.066, 0), TROUSERS));
-  n.push(col(new THREE.BoxGeometry(0.315, 0.36, 0.151).translate(0, -0.023, 0.167), JACKET));
-  t.push(new THREE.BoxGeometry(0.323, 0.056, 0.162).translate(0, 0.067, 0.17));
-  for (const s of [-1, 1]) {
-    n.push(col(new THREE.BoxGeometry(0.057, 0.35, 0.051).rotateZ(-s * 0.19).translate(s * 0.106, -0.026, -0.11), BOOTS));
-    n.push(col(new THREE.BoxGeometry(0.129, 0.123, 0.068).translate(s * 0.078, -0.159, -0.139), JACKET));
-    n.push(col(new THREE.BoxGeometry(0.136, 0.027, 0.074).translate(s * 0.078, -0.12, -0.143), TROUSERS));
-  }
+    .scale(.99, .86, 1.04).translate(0, .146, .023), HAIR));
+  t.push(new THREE.CylinderGeometry(.116, .115, .034, 10).scale(1, 1, 1.08).translate(0, .141, .013));
 };
 
 /** Longbow held upright in the left hand (body frame: +Y up, -Z forward). */
@@ -210,33 +199,33 @@ const SHIELD: Gear = (n, t) => {
   n.push(col(new THREE.CylinderGeometry(0.035, 0.035, 0.03, 8).rotateZ(Math.PI / 2).translate(-0.065, 0, 0), BRONZE));
 };
 
-interface Look { rig: string; hand?: string; head?: string; shield?: boolean; /** Mounted: rig is the horse, a seated rider rides on it. */ mount?: boolean }
+interface Look { rig: string; uniform?: Uniform; hand?: string; head?: string; shield?: boolean; /** Mounted: rig is the horse, a seated rider rides on it. */ mount?: boolean }
 
 /** Which look each foot unit uses. Kinds not listed keep their hand-built model. */
 export const LOOKS: Partial<Record<EntityKind, Look>> = {
   [EntityKind.Citizen]: { rig: 'citizen' },
-  [EntityKind.Spearman]: { rig: 'melee', hand: 'spear' },
-  [EntityKind.Hoplite]: { rig: 'melee', hand: 'spear', head: 'crest', shield: true },
-  [EntityKind.Pikeman]: { rig: 'melee', hand: 'pike', head: 'kettle' },
-  [EntityKind.Halberdier]: { rig: 'melee', hand: 'halberd', head: 'morion' },
-  [EntityKind.Bowman]: { rig: 'archer', hand: 'bow' },
-  [EntityKind.CompositeBowman]: { rig: 'archer', hand: 'bow', head: 'kettle' },
-  [EntityKind.Crossbowman]: { rig: 'archer', hand: 'crossbow', head: 'kettle' },
-  [EntityKind.Musketeer]: { rig: 'gunner', hand: 'musket', head: 'broad' },
-  [EntityKind.Fusilier]: { rig: 'gunner', hand: 'musket', head: 'tricorne' },
-  [EntityKind.Grenadier]: { rig: 'gunner', hand: 'musket', head: 'mitre' },
-  [EntityKind.Scout]: { rig: 'horse', mount: true, head: 'broad' },
-  [EntityKind.Rider]: { rig: 'horse', mount: true, hand: 'spear' },
-  [EntityKind.Horseman]: { rig: 'horse', mount: true, hand: 'spear', head: 'crest' },
-  [EntityKind.Knight]: { rig: 'horse', mount: true, hand: 'sword', head: 'greatHelm', shield: true },
-  [EntityKind.Cuirassier]: { rig: 'horse', mount: true, hand: 'sword', head: 'morion' },
-  [EntityKind.Dragoon]: { rig: 'horse', mount: true, hand: 'musket', head: 'tricorne' },
-  [EntityKind.Rifleman]: { rig: 'gunner', hand: 'rifle', head: 'kettle' },
-  [EntityKind.Infantry]: { rig: 'modern', hand: 'rifle', head: 'combat' },
-  [EntityKind.AssaultInfantry]: { rig: 'modern', hand: 'rifle', head: 'beret' },
-  [EntityKind.MachineGunner]: { rig: 'modern', hand: 'rifle', head: 'combat' },
-  [EntityKind.AntiTank]: { rig: 'modern', hand: 'launcher', head: 'combat' },
-  [EntityKind.MissileTeam]: { rig: 'modern', hand: 'launcher', head: 'combat' },
+  [EntityKind.Spearman]: { uniform: 'hide', rig: 'melee', hand: 'spear' },
+  [EntityKind.Hoplite]: { uniform: 'bronze', rig: 'melee', hand: 'spear', head: 'crest', shield: true },
+  [EntityKind.Pikeman]: { uniform: 'mail', rig: 'melee', hand: 'pike', head: 'kettle' },
+  [EntityKind.Halberdier]: { uniform: 'plate', rig: 'melee', hand: 'halberd', head: 'morion' },
+  [EntityKind.Bowman]: { uniform: 'mantle', rig: 'archer', hand: 'bow' },
+  [EntityKind.CompositeBowman]: { uniform: 'scout', rig: 'archer', hand: 'bow', head: 'kettle' },
+  [EntityKind.Crossbowman]: { uniform: 'hide', rig: 'archer', hand: 'crossbow', head: 'kettle' },
+  [EntityKind.Musketeer]: { uniform: 'coat', rig: 'gunner', hand: 'musket', head: 'broad' },
+  [EntityKind.Fusilier]: { uniform: 'coat', rig: 'gunner', hand: 'musket', head: 'tricorne' },
+  [EntityKind.Grenadier]: { uniform: 'coat', rig: 'gunner', hand: 'musket', head: 'mitre' },
+  [EntityKind.Scout]: { uniform: 'scout', rig: 'horse', mount: true, head: 'broad' },
+  [EntityKind.Rider]: { uniform: 'hide', rig: 'horse', mount: true, hand: 'spear' },
+  [EntityKind.Horseman]: { uniform: 'bronze', rig: 'horse', mount: true, hand: 'spear', head: 'crest' },
+  [EntityKind.Knight]: { uniform: 'plate', rig: 'horse', mount: true, hand: 'sword', head: 'greatHelm', shield: true },
+  [EntityKind.Cuirassier]: { uniform: 'plate', rig: 'horse', mount: true, hand: 'sword', head: 'morion' },
+  [EntityKind.Dragoon]: { uniform: 'coat', rig: 'horse', mount: true, hand: 'musket', head: 'tricorne' },
+  [EntityKind.Rifleman]: { uniform: 'coat', rig: 'gunner', hand: 'rifle', head: 'kepi' },
+  [EntityKind.Infantry]: { uniform: 'field', rig: 'modern', hand: 'rifle', head: 'combat' },
+  [EntityKind.AssaultInfantry]: { uniform: 'field', rig: 'modern', hand: 'rifle', head: 'beret' },
+  [EntityKind.MachineGunner]: { uniform: 'expedition', rig: 'modern', hand: 'rifle', head: 'combat' },
+  [EntityKind.AntiTank]: { uniform: 'field', rig: 'modern', hand: 'launcher', head: 'combat' },
+  [EntityKind.MissileTeam]: { uniform: 'signals', rig: 'modern', hand: 'launcher', head: 'combat' },
 };
 
 interface Baked {
@@ -266,6 +255,8 @@ export class CharacterBank {
   private gear: Partial<Record<EntityKind, PoseBatch>> = {};
   private all: PoseBatch[] = [];
   private riders?: PoseBatch;
+  private source = new THREE.Vector4();
+  private oldHand = new THREE.Vector3();
   readonly ready: boolean;
 
   constructor(parent: THREE.Object3D) {
@@ -297,7 +288,7 @@ export class CharacterBank {
       body(look.rig);
       if (look.rig === 'citizen' && skinnedOf('q/chars/peasantF')) body('citizenF');
       if (look.mount) this.riders ??= accessory({ rig: 'horse', mount: true }, 'rider', true);
-      if (look.hand || look.head || look.shield) this.gear[Number(id) as EntityKind] = accessory(look, gearKey(look));
+      if (look.uniform || look.hand || look.head || look.shield) this.gear[Number(id) as EntityKind] = accessory(look, gearKey(look));
     }
   }
 
@@ -310,25 +301,38 @@ export class CharacterBank {
   end() { for (const m of this.all) m.end(); }
 
   /** Use one phase for a character's body, clothing and mount. */
-  push(kind: EntityKind, id: number, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false, hand?: THREE.Vector3) {
+  push(kind: EntityKind, id: number, state: MotionState, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false, hand?: THREE.Vector3) {
     const look = LOOKS[kind]!;
     const key = look.rig === 'citizen' && id % 3 === 1 && this.bodies.has('citizenF') ? 'citizenF' : look.rig;
     const r = rigs.get(key)!;
     const count = r.frames[pose];
-    const phase = now * 0.001 / r.durations[pose] + id * 0.371;
-    const time = (phase - Math.floor(phase)) * count;
+    const stride = pose === Pose.Walk || pose === Pose.Run;
+    const phase = ((stride ? state.cycle ?? 0 : now * .001 / r.durations[pose]) + id * .371) % 1;
+    const time = phase * count;
+    const weight = transition(state, pose, phase, now);
+    let source: THREE.Vector4 | undefined;
+    if (weight && state.fromPose !== undefined) {
+      const length = r.frames[state.fromPose], t = (state.fromPhase ?? 0) * length;
+      source = this.source.set(state.fromPose, t, (Math.floor(t) + 1) % length, weight);
+    }
     const f = Math.floor(time), next = (f + 1) % count;
     const sway = pose === Pose.Idle ? Math.sin(now * 0.0029 + id) * 0.009 : 0;
     const variation = ((id * 5) & 7) + 0.5 + sway;
-    this.bodies.get(key)!.push(mat, color, pose, f, next, time - f, variation, far);
-    this.gear[kind]?.push(mat, color, pose, f, next, time - f, variation, far);
-    if (look.mount) this.riders?.push(mat, color, pose, f, next, time - f, variation, far);
+    this.bodies.get(key)!.push(mat, color, pose, f, next, time - f, variation, far, source);
+    this.gear[kind]?.push(mat, color, pose, f, next, time - f, variation, far, source);
+    if (look.mount) this.riders?.push(mat, color, pose, f, next, time - f, variation, far, source);
     if (hand) {
       const a = r.hand[pose][f].elements, b = r.hand[pose][next].elements;
       const k = time - f;
       hand.set(a[12] + (b[12]-a[12])*k, a[13] + (b[13]-a[13])*k, a[14] + (b[14]-a[14])*k).applyMatrix4(mat);
     }
-    return time / count;
+    if (source && hand) {
+      const i = Math.floor(source.y), k = source.y - i;
+      const a = r.hand[source.x][i].elements, b = r.hand[source.x][source.z].elements;
+      this.oldHand.set(a[12] + (b[12]-a[12])*k, a[13] + (b[13]-a[13])*k, a[14] + (b[14]-a[14])*k);
+      hand.lerp(this.oldHand.applyMatrix4(mat), weight);
+    }
+    return phase;
   }
 
   private rig(name: string): Baked {
@@ -356,7 +360,7 @@ export class CharacterBank {
       if (!m.isSkinnedMesh) return;
       // Keep the archer's silhouette. Other regiments wear their own headwear.
       if (/Head_Hood/.test(m.name) && rig !== RIGS.archer) return;
-      if (/Pauldron/.test(m.name) && rig === RIGS.gunner) return;
+      if (/Pauldron/.test(m.name)) return;
       meshes.push(m);
       if (i > 0 && /^base/.test(rig.extras![i - 1]) && !/eye/i.test(m.name)) headOnly.add(m);
     }));
@@ -373,7 +377,7 @@ export class CharacterBank {
 
     // Per-vertex colours from the texture, and which triangles are team cloth.
     const colors: Float32Array[] = [];
-    const teamVert = new Set<number>();
+    const teamVert = new Set<number>(), bare = new Set<number>();
     const boneOf = (m: THREE.SkinnedMesh, i: number): [string, number] => {
       const si = m.geometry.attributes.skinIndex, sw = m.geometry.attributes.skinWeight;
       let best = 0, bw = -1;
@@ -384,6 +388,9 @@ export class CharacterBank {
     let base = 0;
     for (const m of meshes) {
       const mat = m.material as THREE.MeshStandardMaterial;
+      // Fit trousers and boot tops on a private copy. The civilian heads share this source asset.
+      const tailored = rig === RIGS.modern && /Superhero/.test(mat.name);
+      if (tailored) m.geometry = m.geometry.clone();
       const pos = m.geometry.attributes.position, uv = m.geometry.attributes.uv;
       const sample = textureSampler(mat.map);
       const c = new Float32Array(pos.count * 3);
@@ -391,15 +398,33 @@ export class CharacterBank {
       for (let i = 0; i < pos.count; i++) {
         if (sample && uv) sample(uv.getX(i), uv.getY(i), tmp); else tmp.setRGB(1, 1, 1);
         tmp.multiply(mat.color);
-        if (rig.paint && /Superhero/.test(mat.name)) {
+        if (tailored && rig.paint) {
           const p = rig.paint(...boneOf(m, i));
           if (p === 'team') { teamVert.add(base + i); tmp.copy(JACKET); }
           else tmp.copy(p ?? SKIN);
+          const y = pos.getY(i);
+          if (p === TROUSERS || p === BOOTS) {
+            const x = pos.getX(i), centre = Math.sign(x) * .1;
+            const ease = THREE.MathUtils.smoothstep(y, .04, .19) * (1 - THREE.MathUtils.smoothstep(y, .58, .88));
+            pos.setX(i, x + (x - centre) * .32 * ease);
+            pos.setZ(i, pos.getZ(i) * (1 + .28 * ease));
+            if (y < .265) tmp.copy(BOOTS);
+            else if (y < .31) tmp.copy(LEATHER);
+          }
+        }
+        if (rig.body === 'peasant' || rig.body === 'peasantF') {
+          if (/Belt/.test(m.name)) tmp.lerp(LEATHER, .52);
+          if (/Legs/.test(m.name)) tmp.lerp(SLATE, .33);
+          if (/Arms/.test(m.name) && mat.name === 'MI_Peasant') {
+            if (/hand|index|middle|ring|pinky|thumb/i.test(boneOf(m, i)[0])) {
+              bare.add(base + i);
+              tmp.copy(SKIN);
+            } else tmp.lerp(LINEN, .31);
+          }
         }
         if (rig.body === 'ranger') {
           if (/Ranger_Legs/.test(m.name)) tmp.copy(rig === RIGS.gunner ? LINEN : SLATE);
           if (/Bracer/.test(m.name)) tmp.lerp(LEATHER, 0.54);
-          if (/Pauldron/.test(m.name)) tmp.lerp(BRONZE, 0.52);
           if (/Ranger_Arms/.test(m.name) && mat.name === 'MI_Ranger' && rig === RIGS.gunner) tmp.copy(LINEN);
         }
         if (/hair/i.test(mat.name)) tmp.multiply(HAIR); // the hair texture is grey, meant to be tinted
@@ -415,7 +440,8 @@ export class CharacterBank {
         tmp.getHSL(hsl, THREE.SRGBColorSpace);
         if (headOnly.has(m) && !(headVertex(m, a) && headVertex(m, b2) && headVertex(m, c2))) continue;
         const painted = teamVert.has(base + a) && teamVert.has(base + b2) && teamVert.has(base + c2);
-        const cloth = !/Belt|Bracer|Feet|Legs|Pauldron/.test(m.name) && rig.team(mat.name, hsl.h * 360, hsl.s, hsl.l);
+        const cloth = !/Belt|Bracer|Feet|Legs|Pauldron/.test(m.name) && rig.team(mat.name, hsl.h * 360, hsl.s, hsl.l)
+          && !bare.has(base + a) && !bare.has(base + b2) && !bare.has(base + c2);
         const out = painted || cloth ? teamIdx : neutralIdx;
         out.push(base + a, base + b2, base + c2);
       }
@@ -480,12 +506,13 @@ export class CharacterBank {
       return {
         frames: [1, 1, 1, 1], durations: [1, 1, 1, 1], back: [[boneMat(back)]], saddleTop: [[0]],
         chest: [[boneMat(chest)]], hand: [[boneMat(handR)]], head: [[boneMat(head)]], lhand: [[boneMat(handL)]],
-        raw: { n: n.toNonIndexed(), t: t.toNonIndexed(), pelvis: new THREE.Vector3().setFromMatrixPosition(boneMat(pelvis)) },
+        raw: { n, t, pelvis: new THREE.Vector3().setFromMatrixPosition(boneMat(pelvis)) },
       };
     }
     const baked: PoseFrame[][] = [];
     const b: Baked = { frames, durations: [], chest: [], hand: [], head: [], lhand: [], back: [], saddleTop: [] };
-    rig.clips.forEach((name, pose) => {
+    const clips = [...rig.clips, rig === RIGS.horse ? 'Gallop' : 'Jog_Fwd_Loop'];
+    clips.forEach((name, pose) => {
       const c = clip(name);
       mixers.forEach((mx, i) => { mx.stopAllAction(); mx.clipAction(c, roots[i]).reset().play(); });
       b.durations[pose] = Math.max(0.3, c.duration);
@@ -541,40 +568,54 @@ export class CharacterBank {
       return new THREE.Matrix4().compose(p, q, new THREE.Vector3(k, k, k));
     };
     const seat = look.mount ? this.seated() : null;
-    for (let pose = 0; pose < 4; pose++) {
+    const patterns = new Map<Gear, PoseFrame>();
+    const dress: Gear = (n, t) => {
+      const garments = uniform(look.uniform!);
+      n.push(...garments.neutral);
+      t.push(...garments.team);
+    };
+    for (let pose = 0; pose < r.frames.length; pose++) {
       out[pose] = [];
       for (let f = 0; f < r.frames[pose]; f++) {
         const n: G[] = [], t: G[] = [];
         // Mounted: the seated rider rides the horse's back bone in this frame; gear follows the rider.
-        let hand = r.hand[pose][f], head = r.head[pose][f], lhand = r.lhand[pose][f];
+        let chest = r.chest[pose][f], hand = r.hand[pose][f], head = r.head[pose][f], lhand = r.lhand[pose][f];
         if (seat?.raw) {
           const saddle = new THREE.Vector3().setFromMatrixPosition(r.back[pose][f]);
           saddle.y = r.saddleTop[pose][f];
           saddle.z -= 0.068;
           const hip = seat.raw.pelvis;
-          const lean = pose === Pose.Walk ? -0.12 + 0.075 * Math.sin(f * Math.PI * 2 / r.frames[pose]) : 0;
-          const P = new THREE.Matrix4().makeRotationX(lean).setPosition(saddle.x, saddle.y + 0.049, saddle.z)
+          const beat = f * Math.PI * 2 / r.frames[pose];
+          const lean = pose === Pose.Run ? -.24 + .068 * Math.sin(beat) :
+            pose === Pose.Walk ? -.07 + .026 * Math.sin(beat * 2) : 0;
+          const rise = pose === Pose.Run ? .031 * (.5 - .5 * Math.cos(beat)) : 0;
+          const P = new THREE.Matrix4().makeRotationX(lean).setPosition(saddle.x, saddle.y + .035 + rise, saddle.z)
             .multiply(new THREE.Matrix4().makeTranslation(-hip.x, -hip.y, -hip.z));
           if (seated) {
-            n.push(seat.raw.n.clone().applyMatrix4(P));
-            t.push(seat.raw.t.clone().applyMatrix4(P));
+            n.push(fitted(seat.raw.n, P));
+            t.push(fitted(seat.raw.t, P));
             saddleCloth(n, t, saddle);
+            reins(n, head, P, seat);
           }
+          chest = P.clone().multiply(seat.chest[0][0]);
           hand = P.clone().multiply(seat.hand[0][0]);
           head = P.clone().multiply(seat.head[0][0]);
           lhand = P.clone().multiply(seat.lhand[0][0]);
         }
         const add = (gear: Gear | undefined, m: THREE.Matrix4) => {
           if (!gear) return;
-          const nn: G[] = [], tt: G[] = [];
-          gear(nn, tt);
-          for (const g of nn) n.push(g.applyMatrix4(m));
-          for (const g of tt) t.push(g.applyMatrix4(m));
+          let pattern = patterns.get(gear);
+          if (!pattern) {
+            const nn: G[] = [], tt: G[] = [];
+            gear(nn, tt);
+            pattern = { neutral: mergeAll(nn, true), team: mergeAll(tt, false) };
+            patterns.set(gear, pattern);
+          }
+          if (pattern.neutral.attributes.position.count) n.push(fitted(pattern.neutral, m));
+          if (pattern.team.attributes.position.count) t.push(fitted(pattern.team, m));
         };
-        if (look.rig === 'modern' || look.rig === 'gunner') {
-          add(look.rig === 'modern' ? FIELD_KIT : CROSSBELTS, strip(r.chest[pose][f]).multiply(new THREE.Matrix4().makeRotationY(Math.PI)));
-        }
-        if (!look.head && (seated || look.rig === 'melee')) {
+        if (look.uniform) add(dress, strip(chest).multiply(new THREE.Matrix4().makeRotationY(Math.PI)));
+        if (!look.head && !seated && (look.mount || look.rig === 'melee')) {
           add(HAIRCUT, strip(head).multiply(new THREE.Matrix4().makeRotationY(Math.PI)));
         }
         // Hand bone: +Z runs through the fist (blades and shafts), +Y along the fingers (barrels).
@@ -588,7 +629,7 @@ export class CharacterBank {
           add(HAND[look.hand], grip);
         }
         // Head bone sits at the base of the skull: hats go on top.
-        const rise = look.rig === 'archer' ? 0.17 : look.head === 'combat' ? 0.132 : 0.102;
+        const rise = look.rig === 'archer' ? .092 : look.head === 'combat' || look.head === 'beret' ? .11 : .067;
         add(look.head ? HEAD[look.head] : undefined, strip(head).multiply(new THREE.Matrix4().makeRotationY(Math.PI).setPosition(0, rise, 0)));
         // Shield: at the left forearm, facing out and a little forward whatever the arm does.
         if (look.hand === 'bow') {
@@ -601,19 +642,50 @@ export class CharacterBank {
           const k = HEIGHT / 1.75;
           add(SHIELD, new THREE.Matrix4().compose(p, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -0.5), new THREE.Vector3(k, k, k)));
         }
-        const merge = (gs: G[], withColor: boolean) => {
-          if (!gs.length) return new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3));
-          const flat = gs.map((g) => { const x = g.index ? g.toNonIndexed() : g; x.deleteAttribute('uv'); x.deleteAttribute('normal'); if (!withColor) x.deleteAttribute('color'); return x; });
-          return mergeAll(flat);
-        };
-        out[pose].push({ neutral: merge(n, true), team: merge(t, false) });
+        out[pose].push({ neutral: mergeAll(n, true), team: mergeAll(t, false) });
       }
     }
     return new PoseAtlas(out);
   }
 }
 
-const gearKey = (l: Look) => (l.hand || l.head || l.shield || l.mount ? `${l.rig}:${l.hand ?? ''}:${l.head ?? ''}:${l.shield ? 1 : 0}:${l.mount ? 1 : 0}` : '');
+const gearKey = (l: Look) => `${l.rig}:${l.uniform ?? ''}:${l.hand ?? ''}:${l.head ?? ''}:${l.shield ? 1 : 0}:${l.mount ? 1 : 0}`;
+
+// Only positions vary between samples. Leave the immutable indices and colours shared.
+function fitted(pattern: G, transform: THREE.Matrix4) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', pattern.attributes.position.clone().applyMatrix4(transform));
+  if (pattern.attributes.color) g.setAttribute('color', pattern.attributes.color);
+  if (pattern.attributes.surface) g.setAttribute('surface', pattern.attributes.surface);
+  return g.setIndex(pattern.index);
+}
+
+// The noseband follows the head bone while the ends follow the hands, even in a gallop.
+function reins(n: G[], head: THREE.Matrix4, rider: THREE.Matrix4, seat: Baked) {
+  const frame = new THREE.Matrix4().extractRotation(head).copyPosition(head);
+  const up = new THREE.Vector3(0, 1, 0);
+  function strap(a: THREE.Vector3, b: THREE.Vector3) {
+    const axis = b.clone().sub(a);
+    const g = new THREE.CylinderGeometry(.005, .005, axis.length(), 5, 1, true);
+    const mid = a.clone().lerp(b, .5);
+    g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(up, axis.normalize()));
+    g.userData.trim = true;
+    n.push(col(g.translate(mid.x, mid.y, mid.z), DARK));
+  }
+  n.push(col(new THREE.CylinderGeometry(.061, .066, .023, 10).scale(1, 1, 1.16)
+    .translate(0, .168, 0).applyMatrix4(frame), LEATHER));
+  for (const hand of [seat.hand, seat.lhand]) {
+    const grip = new THREE.Vector3().setFromMatrixPosition(hand[0][0]).applyMatrix4(rider);
+    const side = Math.sign(grip.x - rider.elements[12]);
+    const cheek = new THREE.Vector3(side * .061, .168, 0).applyMatrix4(frame);
+    const mid = grip.clone().lerp(cheek, .5);
+    mid.y -= .053;
+    mid.x += side * .042;
+    strap(grip, mid);
+    strap(mid, cheek);
+    strap(cheek, new THREE.Vector3(side * .073, 0, 0).applyMatrix4(frame));
+  }
+}
 
 function saddleCloth(n: G[], t: G[], p: THREE.Vector3) {
   const leather = new THREE.Color('#593723');
@@ -624,24 +696,39 @@ function saddleCloth(n: G[], t: G[], p: THREE.Vector3) {
     t.push(new THREE.BoxGeometry(0.021, 0.157, 0.314).translate(x, p.y - 0.095, p.z + 0.03));
     n.push(col(new THREE.BoxGeometry(0.024, 0.016, 0.316).translate(x, p.y - 0.17, p.z + 0.03), BRONZE));
     n.push(col(new THREE.BoxGeometry(0.063, 0.119, 0.122).translate(x, p.y - 0.064, p.z + 0.128), leather));
+    n.push(col(new THREE.BoxGeometry(.009, .107, .019).translate(x + s*.034, p.y - .061, p.z + .128), DARK));
+    n.push(col(new THREE.BoxGeometry(.012, .024, .023).translate(x + s*.036, p.y - .066, p.z + .128), BRONZE));
     n.push(col(new THREE.BoxGeometry(0.072, 0.024, 0.126).translate(x, p.y - 0.02, p.z + 0.128), WOOD));
   }
 }
 
-function mergeAll(gs: G[]): G {
-  let count = 0;
-  for (const g of gs) count += g.attributes.position.count;
-  const hasColor = !!gs[0].attributes.color;
-  const pos = new Float32Array(count * 3), colr = hasColor ? new Float32Array(count * 3) : null;
-  let o = 0;
+// Keep indexed vertices shared. Duplicating every corner for each animation sample
+// makes a single seated rider cost several times the texture space of the horse.
+function mergeAll(gs: G[], withColor: boolean): G {
+  let count = 0, corners = 0;
   for (const g of gs) {
-    pos.set(g.attributes.position.array as Float32Array, o * 3);
-    if (colr && g.attributes.color) colr.set(g.attributes.color.array as Float32Array, o * 3);
-    o += g.attributes.position.count;
+    count += g.attributes.position.count;
+    corners += g.index?.count ?? g.attributes.position.count;
+  }
+  const pos = new Float32Array(count * 3), colors = withColor ? new Float32Array(pos.length) : null;
+  const surface = new Uint8Array(count), indices = new Uint32Array(corners);
+  let vertex = 0, corner = 0;
+  for (const g of gs) {
+    const length = g.attributes.position.count;
+    pos.set(g.attributes.position.array, vertex * 3);
+    if (colors) colors.set(g.attributes.color.array, vertex * 3);
+    const flags = (g.userData.metal ? 1 : 0) | (g.userData.trim ? 2 : 0);
+    if (g.attributes.surface) surface.set(g.attributes.surface.array, vertex);
+    else surface.fill(flags, vertex, vertex + length);
+    const n = g.index?.count ?? length;
+    for (let i = 0; i < n; i++) indices[corner++] = vertex + (g.index ? g.index.getX(i) : i);
+    vertex += length;
   }
   const out = new THREE.BufferGeometry();
   out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  if (colr) out.setAttribute('color', new THREE.BufferAttribute(colr, 3));
+  out.setAttribute('surface', new THREE.BufferAttribute(surface, 1));
+  if (colors) out.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  out.setIndex(new THREE.BufferAttribute(indices, 1));
   return out;
 }
 

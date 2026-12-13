@@ -166,8 +166,10 @@ models-src/   raw model sources (gitignored, not shipped)
 
 ### Land units and motion
 
-- Open `/units.html` on the development server to compare citizens, foot soldiers, cavalry and vehicles. Choose a motion, camera angle and team. This page uses the match renderer with a flat test map and stays out of the production build.
-- `src/render/characters.ts` samples the existing Quaternius skeletons once. `poses.ts` stores vertex positions in half-float textures and blends neighbouring samples in the colour and shadow passes. Each body or accessory batch shares geometry across all animation phases. Distant units beyond 31 tiles use fewer triangles and skip shadow casting. Horse, rider and gear share their timing.
+- Open `/units.html` on the development server to compare citizens, foot soldiers, cavalry and vehicles. Choose a motion, camera angle and team. For people and cavalry, use Walking, Running or Start and stop to inspect gait changes. This page uses the match renderer with a flat test map and stays out of the production build.
+- `src/render/characters.ts` samples the existing Quaternius skeletons once. `uniforms.ts` fits ten clothing patterns to the upper spine, from hides and bronze to field jackets and packs. Riders lean with the gallop and their reins follow the horse and hands.
+- `gait.ts` advances strides by distance travelled. Smoothed speed and separate thresholds switch between walking and running or galloping. These changes affect the renderer only.
+- `poses.ts` stores positions in half-float textures. Body, gear, rider and shadows share a phase and blend from the outgoing pose. Each batch shares geometry across all poses. Beyond 31 tiles, units use simpler shading, omit small trim and cast no dynamic shadows.
 - `vehicles.ts` builds the wagon, supply truck, motor scout and armoured car. Each type uses two instanced meshes. The wheels turn inside the body draw using distance travelled. Steering, suspension, clothing variation and the scout and wagon model changes at Industrial age are visual only.
 
 ### Ships and aircraft
@@ -188,9 +190,10 @@ These are the targets and the latest measurements:
 - **Scale:** 4 players and about 1,000 units at 60 fps on the owner's Mac.
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
-- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.64–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–333 calls, 1.00–1.05 million triangles and 1.98–2.75 ms simulation time.
-- **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 1.99 million triangles and 2.03–3.07 ms simulation time.
-- **Earlier active engagement test** with the same town setup and the camera over the map centre at distance 30 reported 60 fps, 351–356 calls and 205–684 active effect instances across the map. The five samples covered 974–990 units during seconds 16–26.
+- **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.63–0.68 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–333 calls, 0.98–1.04 million triangles and 2.89–3.82 ms simulation time.
+- **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 2.00 million triangles and 2.59–3.01 ms simulation time.
+- **Active engagement** with the town setup and the camera over the map centre at distance 26 reported 977–991 units, 60 fps, 282–288 calls, 0.83–0.91 million triangles and 2.02–3.35 ms simulation time.
+- **Medieval cavalry** used the town setup with `army=15&age=2&units=150` and camera distance 28 over the map centre. After 18.5 seconds of warmup it reported 785–844 units, 60 fps, 294–295 calls, 1.23–1.50 million triangles and 2.12–3.26 ms simulation time.
 - **Earlier island benchmark** at 1600×900 with `map=cyclades&seed=5&army=6&town=1&age=7&ai=0&reveal=1` and the camera focused on the first local ship at distance 12 reported 60 fps, 188 calls and 418,674 triangles. The match had 36 aircraft and 12 ships among 120 units.
 - Measurements use five samples from `window.__game.stats()` and Three.js renderer info at 2.5-second intervals. The starting camera, forest and island runs use five seconds of warmup. The active engagement run allows 13.5 seconds for the armies to approach. Counts include off-camera units, and frame rates vary by machine and view.
 - **Effects** are pooled.
@@ -208,8 +211,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - **Terrain and vegetation (complete locally).** See Landscape rendering and the local battle and forest benchmarks above.
 - **Living world (complete locally).** See Settlement activity and wildlife above.
-- **Ground units and animation (next, awaiting approval).** Review proportions, clothing, armour, materials, age silhouettes, walking, running, mounted movement, transitions and close-up detail with distance-based rendering.
-  - **Dedicated aviation follow-up.** Keep this as a separate pass after ground units, even though the first aircraft models are complete. Refine airframes, wings, engines, cockpit frames, landing gear, panels, weathering, age differences, helicopter bodies and rotors. Animate runway departures and arrivals, taxiing, climb, descent, turns, formations, hover, acceleration and altitude shadows. Add exhaust, subtle heat distortion, contrails, downwash on land and water, damage smoke and crashes. Refine runway markings and lights, hangars and control towers. Get separate approval for any changes to actual flight, fuel, movement or combat rules.
+- **Ground units and animation (complete locally).** See Land units and motion and the medieval cavalry benchmark above.
+- **Dedicated aviation follow-up (next, awaiting approval).** Keep this as a separate pass after ground units, even though the first aircraft models are complete. Refine airframes, wings, engines, cockpit frames, landing gear, panels, weathering, age differences, helicopter bodies and rotors. Animate runway departures and arrivals, taxiing, climb, descent, turns, formations, hover, acceleration and altitude shadows. Add exhaust, subtle heat distortion, contrails, downwash on land and water, damage smoke and crashes. Refine runway markings and lights, hangars and control towers. Get separate approval for any changes to actual flight, fuel, movement or combat rules.
 - **Interface and player experience.** Follow the brand guide for the HUD, commands, portraits, research, selection feedback, contextual information, minimap, main menu and lobby.
 - **Gameplay and responsiveness.** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
 - **Optimization and release preparation.** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.

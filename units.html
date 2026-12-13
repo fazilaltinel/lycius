@@ -93,16 +93,19 @@
     scene.add(ground, models.group, light, light.target, new THREE.HemisphereLight(preset.sky, preset.ground, preset.fill));
     const labels = document.querySelector('footer');
     labels.before(renderer.domElement);
+    let started = 0;
     function refresh() {
       const kinds = groups[group.value];
       const wide = group.selectedIndex >= 4;
       const ships = ENTITY_DEFS[kinds[0]].naval;
       const air = ENTITY_DEFS[kinds[0]].air;
-      if (air && !motion.querySelector('[value="Parked"]')) {
-        motion.replaceChildren(new Option('Moving', 'Moving'), new Option('Parked', 'Parked'));
-      } else if (!air && motion.querySelector('[value="Parked"]')) {
-        motion.replaceChildren(...['Idle','Moving','Working','Attacking'].map(m => new Option(m, m)));
-      }
+      const modes = air ? ['Moving', 'Parked'] : group.selectedIndex < 6 ?
+        ['Idle', 'Walking', 'Running', 'Start and stop', 'Working', 'Attacking'] :
+        ['Idle', 'Moving', 'Working', 'Attacking'];
+      const current = motion.value;
+      motion.replaceChildren(...modes.map(name => new Option(name, name)));
+      if (modes.includes(current)) motion.value = current;
+      started = performance.now();
       const parked = motion.value === 'Parked';
       const altitude = air ? parked ? .115 : ENTITY_DEFS[kinds[0]].heli ? 2.6 : 4.6 : 0;
       map.height.fill(ships ? 50 : 112);
@@ -132,10 +135,36 @@
       });
     }
     refresh();
-    document.querySelector('header').onchange = refresh;
+    document.querySelector('header').onchange = event => {
+      if (event.target === motion && group.selectedIndex < 6) {
+        started = performance.now();
+      } else refresh();
+    };
+    let last = performance.now();
     renderer.setAnimationLoop(now => {
-      if (motion.value === 'Moving') for (const e of models.ents.values()) e.travel = now / 700;
-      models.update(now, 1, camera);
+      const dt = Math.min(.1, (now - last) / 1000);
+      last = now;
+      const mode = motion.value;
+      if (group.selectedIndex >= 6) {
+        if (mode === 'Moving') for (const e of models.ents.values()) e.travel = now / 700;
+        models.update(now, 1, camera);
+        renderer.render(scene, camera);
+        return;
+      }
+      const elapsed = ((now - started) / 1000) % 8;
+      for (const e of models.ents.values()) {
+        const speed = ENTITY_DEFS[e.kind].speed;
+        const walk = speed * .48;
+        const pace = mode === 'Start and stop' ? (elapsed < 1 || elapsed >= 7 ? 0 :
+          elapsed < 3 || elapsed >= 6 ? walk : speed) :
+          mode === 'Walking' ? walk : mode === 'Running' ? speed : 0;
+        // Supply the displacement of a real snapshot while keeping the lineup centred.
+        e.pz = e.z + pace * .1;
+        e.rz = e.z + pace * dt;
+        e.attacking = mode === 'Attacking';
+        e.working = mode === 'Working';
+      }
+      models.update(now, 100, camera);
       renderer.render(scene, camera);
     });
   </script>
