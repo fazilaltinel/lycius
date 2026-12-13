@@ -1,9 +1,7 @@
 import { settings } from '../ui/settings';
 
 /**
- * Procedural audio: every sound is synthesized with WebAudio, so the game
- * ships no audio files. Sounds near the camera play louder; far ones fade
- * out. A slow generative pad plays as music.
+ * Effects and the in-game pad use Web Audio. The menu streams a recorded theme.
  */
 export type Sfx =
   | 'click' | 'select' | 'order' | 'build' | 'complete' | 'train'
@@ -100,7 +98,8 @@ class SoundEngine {
     }
     const out = ctx.createGain();
     out.gain.value = 0;
-    out.gain.setTargetAtTime(1, ctx.currentTime + 0.2, 0.8);
+    if (this.mode === 'menu') out.gain.linearRampToValueAtTime(1, ctx.currentTime + .32);
+    else out.gain.setTargetAtTime(1, ctx.currentTime + .2, .8);
     out.connect(this.musicBus);
     this.musicOut = out;
     this.playing = this.mode;
@@ -121,8 +120,16 @@ class SoundEngine {
   private startTrack(out: GainNode) {
     const ctx = this.ctx!;
     if (!this.track) {
-      this.track = new Audio('/audio/song-of-the-forge.mp3');
-      this.track.loop = true;
+      const track = this.track = new Audio('/audio/song-of-the-forge.mp3');
+      // Keep a short pickup before the orchestral entry at 46.95 s. Seek
+      // once per playthrough, never when a second user gesture unlocks audio.
+      const cue = () => { track.currentTime = 46.35; };
+      if (track.readyState >= HTMLMediaElement.HAVE_METADATA) cue();
+      else track.addEventListener('loadedmetadata', cue, { once: true });
+      track.addEventListener('ended', () => {
+        cue();
+        if (this.mode === 'menu') void track.play().catch(() => {});
+      });
       this.track.preload = 'auto';
       this.trackNode = ctx.createMediaElementSource(this.track);
     }

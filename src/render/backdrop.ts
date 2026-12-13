@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { hash2 } from '../sim/rng';
 import { ENTITY_DEFS, EntityKind } from '../data/entities';
 import { setOwnerColors } from '../data/players';
 import { Terrain } from '../data/terrain';
@@ -10,22 +11,13 @@ import { GameScene } from './scene';
 import { sampleHeight } from './terrain';
 import { weaponOf } from './weapons';
 
-/**
- * The main-menu film, drawn with the real game renderer: seven shots, one per
- * age except the Modern age, filmed in four places of different map styles (a
- * temperate coast, a snowy range, the desert, an island sea). The camera stays
- * up in the air, where the game looks best: a crane down, a pass from the sea,
- * a push in on a castle, an aerial orbit of a battle in the snow, a caravan
- * march, an orbit of the works and their smoke, and a high sunset sweep. A
- * painted sky, haze, cloud shadows, birds, smoke, dust in the sun and a slight
- * tilt-shift give it life.
- * Nothing is simulated: positions are scripted and fed to the renderer as
- * snapshots. Each place is built at the black of the cut before its first shot.
- */
-const AGE_SECONDS = 9;
-/** The ages filmed, in order. The Modern age air raid (shot 6) is left out. */
-const SHOTS = [0, 1, 2, 3, 4, 5, 7];
-const FADE = 0.75;
+// The film runs even before the browser unlocks sound. Each shot is two
+// bars of the theme, so starting the music never needs to jump the camera.
+// Open on the winter battle, then reveal the city behind it. Keep each
+// pair together so the second camera move reuses an already loaded map.
+const SHOTS = [3, 2, 0, 1, 4, 5, 6, 7];
+const AGE_SECONDS = 8 * 60 / 85;
+const FADE = .28;
 const TICK_MS = 100;
 
 /** What marches, sails and flies in each age. */
@@ -92,6 +84,7 @@ interface Place {
   dust: THREE.Points;
 }
 
+/** Menu film directed with scripted snapshots, independent of the simulation. */
 export class Backdrop {
   private canvas: HTMLCanvasElement;
   private grade: HTMLElement;
@@ -109,6 +102,8 @@ export class Backdrop {
   private disposed = false;
   private nextPlume = 0;
   private nextShot = 0;
+  // Two companies, their supporting cast and the town fit in 192 slots.
+  private readonly actors = new Int32Array(192 * SNAP_STRIDE);
   private battleIds = { ours: [] as number[], theirs: [] as number[] };
   private light = {
     sun: new THREE.Vector3(), sunColor: new THREE.Color(), sunIntensity: 2.8,
@@ -131,10 +126,11 @@ export class Backdrop {
       if (this.disposed) return;
       setOwnerColors([0, 1]);
       this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-      this.P = this.place(0);
+      this.P = this.place(SHOTS[0] >> 1);
       // Start the film from its first shot (the still shown while loading), then fade it in.
       this.t0 = this.lastFrame = performance.now();
       requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (this.disposed) return;
         this.canvas.classList.add('live');
         setTimeout(() => document.getElementById('intro-poster')?.remove(), 1200);
       }));
@@ -155,6 +151,7 @@ export class Backdrop {
     const lay = layout(map);
     const scene = new GameScene(this.canvas, map, this.renderer!);
     scene.fog.enabled = false;
+    scene.entities.capitals.add(1000);
     scene.setCinematicSky(def.sky[0], def.sky[1], def.haze[0], def.haze[1]);
     const p: Place = { map, scene, ...lay, ...addLife(scene.scene, map, lay.centre) };
     this.places[i] = p;
@@ -168,101 +165,88 @@ export class Backdrop {
     const P = this.P;
     const C = new THREE.Vector3(P.centre.x, g, P.centre.z);
     const fx = P.fwd.x, fz = P.fwd.y;           // toward the map's middle
-    const sx = -fz, sz = fx;                     // across
-    const k = ease(u);
+    const k = .64 * u + .36 * ease(u);
     const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
-    const [ax, az, bx, bz] = P.march ?? [C.x + fx * 12, C.z + fz * 12, C.x + fx * 12 + sx * 14, C.z + fz * 12 + sz * 14];
+    const [ax, az, bx, bz] = P.march ?? [C.x + fx * 12, C.z + fz * 12, C.x + fx * 12 - fz * 14, C.z + fz * 12 + fx * 14];
     const len = Math.hypot(bx - ax, bz - az);
     const lx = (bx - ax) / len, lz = (bz - az) / len;
     const mx = (ax + bx) / 2, mz = (az + bz) / 2;
     switch (age) {
-      case 0: { // Crane down out of the sky onto the young town.
-        const a = 1.45 + k * 0.45;
-        return [V(C.x + Math.cos(a) * lerp(44, 26, k), g + lerp(36, 15, k), C.z + Math.sin(a) * lerp(44, 26, k)), C.clone()];
+      case 0: { // The coast opens out beyond the harvest as we arc over the valley.
+        const a = lerp(.86, .22, k), r = lerp(26, 22, k);
+        return [V(C.x + Math.sin(a) * r, g + lerp(14, 17, k), C.z + Math.cos(a) * r),
+          V(C.x - 1, g + .75, C.z - 1)];
       }
-      case 1: { // Along the shore from over the water, the galleys below and the town ahead.
-        const s = lerp(-27, -19, k);
-        return [V(C.x - fx * 11 + sx * s, g + lerp(13, 11, k), C.z - fz * 11 + sz * s),
-          V(C.x - fx * 2 + sx * lerp(-2, 1, k), g, C.z - fz * 2 + sz * lerp(-2, 1, k))];
+      case 1: { // Keep both the fleet and the growing city in view.
+        const ship = P.sea.length ? this.shipPoint(t, 0) : C;
+        return [V(ship.x - 16, g + lerp(15, 11, k), ship.z + lerp(12, 6, k)),
+          V(ship.x + 5, g + .45, ship.z - 1)];
       }
-      case 2: { // Push in on the castle town in the snow.
-        const d = lerp(26, 17, k), s = lerp(10, 5, k);
-        return [V(C.x - fx * d + sx * s, g + lerp(22, 14, k), C.z - fz * d + sz * s), V(C.x + fx * 2, g + 1, C.z + fz * 2)];
+      case 2: { // Return from the battlefield to the winter capital.
+        const a = lerp(-.9, -.17, k), r = lerp(26, 21, k);
+        return [V(C.x + Math.sin(a) * r, g + lerp(18, 13, k), C.z + Math.cos(a) * r),
+          V(lerp(C.x, mx, .46 * (1 - k)), g + 1, lerp(C.z, mz, .46 * (1 - k)))];
       }
-      case 3: { // The battle in the snow, a slow aerial orbit.
-        const a = Math.atan2(-fz, -fx) - 0.35 + k * 0.6;
-        const r = lerp(18, 15, k);
-        return [V(mx + Math.cos(a) * r, g + lerp(15, 12, k), mz + Math.sin(a) * r), V(mx, g, mz)];
+      case 3: { // Sweep down the valley as the lines converge.
+        const a = Math.atan2(lz, lx) + lerp(-.42, .28, k), r = lerp(27, 22, k);
+        return [V(mx + Math.cos(a) * r, g + lerp(20, 15, k), mz + Math.sin(a) * r), V(mx, g + .55, mz)];
       }
-      case 4: { // Above and behind the column marching out over the sand.
-        const h = this.columnPoint(t, 2);
-        const side = Math.sign(-(-lz) * fx - lx * fz) || 1; // the outer side of the route
-        const nx = -lz * side, nz = lx * side;
-        const tx = lerp(h.x, C.x, 0.4), tz = lerp(h.z, C.z, 0.4);
-        return [V(h.x - lx * 13 + nx * 9, g + lerp(16, 13, k), h.z - lz * 13 + nz * 9), V(tx, g, tz)];
+      case 4: { // Follow the column past the desert city.
+        const h = this.columnPoint(t, 5);
+        const side = Math.sign((mx - C.x) * -lz + (mz - C.z) * lx) || 1;
+        const dx = -lz * side, dz = lx * side;
+        const d = lerp(17, 23, k), ahead = lerp(12, -2, k);
+        return [V(h.x + lx * ahead + dx * d, g + lerp(11, 17, k), h.z + lz * ahead + dz * d),
+          V(h.x - dx * 6, g + 1, h.z - dz * 6)];
       }
-      case 5: { // Round the works, their smoke against the town.
-        const f = P.buildings.find((b) => b.kind === EntityKind.Factory) ?? P.buildings[0];
-        const a = Math.atan2(f.z - C.z, f.x - C.x) + lerp(-0.45, 0.3, k);
-        const r = lerp(19, 15, k);
-        return [V(f.x + Math.cos(a) * r, g + lerp(14, 11, k), f.z + Math.sin(a) * r), V(lerp(f.x, C.x, 0.35), g + 1.5, lerp(f.z, C.z, 0.35))];
+      case 5: { // Bank around the pyramids as aircraft take to the skies.
+        const a = lerp(1.6, .78, k), r = lerp(28, 22, k);
+        return [V(C.x + Math.cos(a) * r, g + lerp(18, 12, k), C.z + Math.sin(a) * r), V(C.x, g + 1, C.z)];
       }
-      case 6: { // The air raid: over the bombers' shoulders onto the battle below.
-        const lead = this.flight(t, 0);
-        const drawn = P.scene.entities.ents.get(400);
-        const p = drawn?.airY !== undefined ? V(drawn.airX!, drawn.airY, drawn.airZ!) : lead.p;
-        const hx = Math.cos(lead.h), hz = Math.sin(lead.h);
-        return [V(p.x - hx * 8 - hz * 3, p.y + 4.5, p.z - hz * 8 + hx * 3), V(p.x + hx * 11, g, p.z + hz * 11)];
+      case 6: { // Follow the formation partway so the aircraft overtake the camera.
+        const d = lerp(-30, -15, k), offset = lerp(12, 4, k);
+        return [V(mx + lx * d - lz * offset, g + lerp(18, 14, k), mz + lz * d + lx * offset),
+          V(mx + lx * (d + 22), g + 2, mz + lz * (d + 22))];
       }
-      default: { // High sunset sweep over the whole coast.
-        const a = Math.atan2(-fz, -fx) - 0.4 + k * 0.8;
-        const r = lerp(28, 23, k);
-        return [V(C.x + Math.cos(a) * r, g + lerp(19, 16, k), C.z + Math.sin(a) * r), V(C.x + fx * 1.5, g, C.z + fz * 1.5)];
+      default: { // Pull back from the skyline as the jets cross the harbour.
+        const a = Math.atan2(fz, fx) + lerp(-.15, .54, k), r = lerp(22, 35, k);
+        return [V(C.x + Math.cos(a) * r, g + lerp(14, 24, k), C.z + Math.sin(a) * r), V(C.x, g + 1.45, C.z)];
       }
     }
   }
 
   /** Aircraft paths: a pass over the town, or (the air raid) along the battle line. */
-  private flight(t: number, i: number): { p: THREE.Vector3; h: number } {
+  private flight(t: number, i: number): THREE.Vector3 {
     const P = this.P;
-    const g = sampleHeight(P.map, P.centre.x, P.centre.z);
     const local = (t % AGE_SECONDS) / AGE_SECONDS;
-    let ox = P.centre.x, oz = P.centre.z, h = 0.35;
+    let ox = P.centre.x, oz = P.centre.z, h = .35;
     if (this.age === 6 && P.march) {
       const [ax, az, bx, bz] = P.march;
       ox = (ax + bx) / 2; oz = (az + bz) / 2;
       h = Math.atan2(bz - az, bx - ax);
     }
-    const d = lerp(-26, 20, local) - Math.ceil(i / 2) * 2.2;
+    // The lead plane crosses the action on the middle downbeat.
+    const d = lerp(-12, 13, local) - Math.ceil(i / 2) * 2.2;
     const side = (i % 2 ? 1 : -1) * Math.ceil(i / 2) * 1.8;
-    return { p: new THREE.Vector3(ox + Math.cos(h) * d - Math.sin(h) * side, g + 6, oz + Math.sin(h) * d + Math.cos(h) * side), h };
+    return new THREE.Vector3(ox + Math.cos(h) * d - Math.sin(h) * side, 0, oz + Math.sin(h) * d + Math.cos(h) * side);
   }
 
-  /** Where marcher k of the parade column is at time t (it marches out in the caravan shot, else up and down). */
+  /** Two files advance without doubling back into each other. */
   private columnPoint(t: number, k: number): THREE.Vector3 {
     const P = this.P;
     const [ax, az, bx, bz] = P.march ?? [P.centre.x + 10, P.centre.z, P.centre.x + 10, P.centre.z + 14];
     const len = Math.hypot(bx - ax, bz - az);
     const lx = (bx - ax) / len, lz = (bz - az) / len, nx = -lz, nz = lx;
-    let d: number;
-    if (this.age === 4) {
-      d = lerp(6, len + 4, (t % AGE_SECONDS) / AGE_SECONDS) - Math.floor(k / 2) * 1.25;
-    } else {
-      const cycle = (len - 2) * 2;
-      let s = (t * 1.2 - k * 1.25) % cycle;
-      if (s < 0) s += cycle;
-      d = s < cycle / 2 ? 1 + s : 1 + cycle - s;
-    }
-    const row = (k % 2) - 0.5;
-    return new THREE.Vector3(ax + lx * d + nx * row * 0.9, 0, az + lz * d + nz * row * 0.9);
+    const d = lerp(9, len, (t % AGE_SECONDS) / AGE_SECONDS) - Math.floor(k / 2) * 1.55;
+    const row = ((k % 2) - .5) * 1.4;
+    return new THREE.Vector3(ax + lx * d + nx * row, 0, az + lz * d + nz * row);
   }
 
   /** Where ship i is on its sea lane at time t. */
   private shipPoint(t: number, i: number): THREE.Vector3 {
     const [ax, az, bx, bz] = this.P.sea[i];
     const len = Math.hypot(bx - ax, bz - az);
-    const s = (t * 0.9 + i * 5) % (len * 2);
-    const d = s < len ? s : len * 2 - s;
+    const d = 1 + ((t % AGE_SECONDS) / AGE_SECONDS) * (len - 2);
     return new THREE.Vector3(ax + ((bx - ax) / len) * d, 0, az + ((bz - az) / len) * d);
   }
 
@@ -276,7 +260,9 @@ export class Backdrop {
       const before = performance.now();
       this.P = this.place(age >> 1);
       this.age = age;
+      this.P.scene.effects.clearForCut();
       this.P.scene.entities.playerAges = [age, age];
+      this.P.scene.setOilVisible(age >= 5);
       this.P.scene.resize();
       this.t0 += performance.now() - before;
       now = performance.now();
@@ -301,7 +287,8 @@ export class Backdrop {
     // Cuts: fade through a warm dark at the end of each shot and back up at the start of the next.
     const sec = t % AGE_SECONDS;
     const f = Math.max(0, 1 - sec / FADE, 1 - (AGE_SECONDS - sec) / FADE);
-    this.fade.style.opacity = (t < FADE ? 0 : ease(Math.min(1, f))).toFixed(3);
+    const fade = t < FADE ? 0 : ease(Math.min(1, f));
+    this.fade.style.opacity = fade.toFixed(3);
     const L = LIGHT[age];
     this.light.sun.set(L[0], L[1], L[2]);
     this.light.sunColor.set(L[3]);
@@ -342,11 +329,11 @@ export class Backdrop {
     }
     // The battle shots: both lines trade fire.
     if (BATTLE.includes(age) && now >= this.nextShot && this.battleIds.ours.length && this.battleIds.theirs.length) {
-      this.nextShot = now + 110;
+      this.nextShot = now + (age === 3 ? 90 : 110);
       const ours = this.battleIds.ours, theirs = this.battleIds.theirs;
       const ents = P.scene.entities.ents;
       const fire = (from: number[], to: number[], salt: number) => {
-        const a = ents.get(from[Math.floor((t * 7 + salt) % from.length)]);
+        const a = ents.get(from[(Math.floor(t * 11) * 7 + salt) % from.length]);
         const b = ents.get(to[Math.floor((t * 11 + salt * 3) % to.length)]);
         if (!a || !b) return;
         const heavy = ENTITY_DEFS[a.kind].armor === 'siege' || ENTITY_DEFS[a.kind].armor === 'armor';
@@ -355,6 +342,10 @@ export class Backdrop {
       };
       fire(ours, theirs, 0);
       fire(theirs, ours, 5);
+      if (age === 3) {
+        const volley = Math.floor(t * 2) % 2;
+        for (let i = 1; i <= 3; i++) fire(volley ? ours : theirs, volley ? theirs : ours, i * 6);
+      }
       // Bombs from the raid.
       if (age === 6 && Math.floor(now / 110) % 4 === 0) {
         const bomber = ents.get(400 + (Math.floor(now / 440) % 2 ? 3 : 0));
@@ -370,30 +361,44 @@ export class Backdrop {
   private snapshot(t: number, now: number) {
     const P = this.P;
     const age = this.age;
-    const rows: number[][] = [];
+    const buf = this.actors;
+    let count = 0;
     let id = 1;
     const push = (kind: EntityKind, x: number, z: number, flags = 0, aux = 0, owner = 0) => {
-      rows.push([id++, kind, owner, Math.round(x * FP), Math.round(z * FP), ENTITY_DEFS[kind].hp, 1000, flags, aux, ENTITY_DEFS[kind].hp, 0, 1]);
+      const o = count++ * SNAP_STRIDE;
+      buf[o] = id++;
+      buf[o + 1] = kind;
+      buf[o + 2] = owner;
+      buf[o + 3] = Math.round(x * FP);
+      buf[o + 4] = Math.round(z * FP);
+      buf[o + 5] = buf[o + 9] = ENTITY_DEFS[kind].hp;
+      buf[o + 6] = 1000;
+      buf[o + 7] = flags;
+      buf[o + 8] = aux;
+      buf[o + 11] = ENTITY_DEFS[kind].building ? 1 : age + 1;
     };
     // Buildings standing in this age (ids by slot so they persist across ages).
     P.buildings.forEach((b, i) => {
       if (age < b.minAge) return;
-      rows.push([1000 + i, b.kind, 0, Math.round(b.x * FP), Math.round(b.z * FP), ENTITY_DEFS[b.kind].hp, 1000, 0, 2, ENTITY_DEFS[b.kind].hp, 0, 1]);
+      id = 1000 + i;
+      push(b.kind, b.x, b.z, 0, 2);
     });
     // Citizens: walk to a farm, work it, walk back.
     const city = P.buildings[0];
     P.farms.forEach((f, i) => {
       if (age < f.minAge) return;
+      const farmId = 1000 + P.buildings.indexOf(f);
       for (let k = 0; k < 2; k++) {
         const phase = ((t + i * 3 + k * 7) % 16) / 16;
         const go = Math.min(1, phase / 0.3), back = Math.max(0, (phase - 0.7) / 0.3);
         const u = phase < 0.3 ? go : phase < 0.7 ? 1 : 1 - back;
-        const x = city.x + 2 + (f.x - city.x - 2) * u + (k - 0.5) * 0.6, z = city.z + 2 + (f.z - city.z - 2) * u;
+        const x = lerp(city.x + 1.8, f.x + (k - .5) * 1.42, u);
+        const z = lerp(city.z + 2.25, f.z + .47, u);
         id = 100 + i * 2 + k;
-        push(EntityKind.Citizen, x, z, phase >= 0.3 && phase < 0.7 ? 2 | 4 : 0);
+        push(EntityKind.Citizen, x, z, phase >= 0.3 && phase < 0.7 ? 2 | 4 : 0, farmId);
       }
     });
-    this.battleIds = { ours: [], theirs: [] };
+    this.battleIds.ours.length = this.battleIds.theirs.length = 0;
     const kinds = ARMY[age];
     if (P.march && BATTLE.includes(age)) {
       // The battle: two lines facing each other across the field, their horse (or armour) charging in.
@@ -402,17 +407,37 @@ export class Backdrop {
       const lx = (bx - ax) / len, lz = (bz - az) / len, nx = -lz, nz = lx;
       const mx = (ax + bx) / 2, mz = (az + bz) / 2;
       const u = (t % AGE_SECONDS) / AGE_SECONDS;
+      // Give the winter set piece four ranks per side. Keep the ground
+      // forces smaller under the flyover so the aircraft read clearly.
+      const ranks = age === 3 ? 4 : 2;
+      const files = age === 3 ? 13 : 9;
+      const infantry = ranks * files;
+      const count = infantry + 12;
       for (let side = 0; side < 2; side++) {
         const sgn = side ? 1 : -1;
         const list = side ? this.battleIds.theirs : this.battleIds.ours;
-        for (let k = 0; k < 20; k++) {
-          id = 200 + side * 30 + k;
-          list.push(id);
-          const target = 200 + (1 - side) * 30 + ((k + 3) % 20);
+        for (let k = 0; k < count; k++) {
+          id = 200 + side * count + k;
+          const target = 200 + (1 - side) * count + k;
           let kind: EntityKind, along: number, across: number;
-          if (k < 12) { kind = kinds[k % 2]; along = (k - 5.5) * 0.9; across = 3.4 + (k % 2) * 0.9; }
-          else if (k < 17) { kind = kinds[2]; along = (k - 14) * 2.2 + (side ? 1 : -1); across = lerp(7.5, 1.6, Math.min(1, u * 1.6)); }
-          else { kind = kinds[3]; along = (k - 18) * 3.5; across = 7.5; }
+          if (k < infantry) {
+            const rank = Math.floor(k / files);
+            const file = k % files;
+            const advance = ease(Math.max(0, Math.min(1, (u - rank * .07 - side * .1) * 1.55)));
+            kind = kinds[rank % 2];
+            along = (file - (files - 1) / 2) * .84 + (rank % 2) * .22;
+            across = 3.5 + rank * .91 - advance * 2.45;
+          } else if (k < infantry + 8) {
+            const flank = k - infantry;
+            kind = kinds[2];
+            along = (flank % 2 ? 1 : -1) * (5.95 + (flank % 4 >= 2 ? 1.36 : 0));
+            across = lerp(6, 1, ease(Math.min(1, u * 1.35))) + Math.floor(flank / 4) * 1.6;
+          } else {
+            kind = kinds[3];
+            along = (k - count + 2.5) * 3.1;
+            across = 7.55;
+          }
+          if (kind === kinds[1] || kind === kinds[3] || age === 6) list.push(id);
           push(kind, mx + lx * along + nx * across * sgn, mz + lz * along + nz * across * sgn, 1 << 3, target, side);
         }
       }
@@ -421,7 +446,7 @@ export class Backdrop {
       const n = kinds.length * 3;
       for (let k = 0; k < n; k++) {
         const p = this.columnPoint(t, k);
-        id = 200 + k;
+        id = 500 + k;
         push(kinds[Math.floor(k / 3)], p.x, p.z);
       }
     }
@@ -429,25 +454,23 @@ export class Backdrop {
     const fleet = FLEET[age];
     P.sea.forEach((_, i) => {
       const p = this.shipPoint(t, i);
-      id = 300 + i;
+      id = 350 + i;
       push(fleet[i % fleet.length], p.x, p.z);
     });
     // Aircraft (they keep moving, so the renderer flies them straight).
     AIR[age].forEach((kind, i) => {
       id = 400 + i;
-      const { p } = this.flight(t, i);
+      const p = this.flight(t, i);
       push(kind, p.x, p.z);
     });
-    const buf = new Int32Array(rows.length * SNAP_STRIDE);
-    rows.forEach((r, i) => buf.set(r, i * SNAP_STRIDE));
-    P.scene.entities.applySnapshot(buf, rows.length, now);
+    P.scene.entities.applySnapshot(buf, count, now);
   }
 
   private resize = () => {
     const w = window.innerWidth, h = window.innerHeight;
     this.cam.aspect = w / h;
     // Frame the action right of the menu column: shift the picture, not the camera.
-    this.cam.setViewOffset(w, h, -Math.round(w * 0.13), 0, w, h);
+    this.cam.setViewOffset(w, h, -Math.min(186, Math.round(w * .24)), 0, w, h);
     this.cam.updateProjectionMatrix();
     this.P?.scene.resize();
   };
@@ -522,9 +545,11 @@ function layout(m: MapData) {
     [EntityKind.Library, 1, 6, 9], [EntityKind.Market, 1, 6, 10], [EntityKind.Stable, 1, 7, 10],
     [EntityKind.SiegeWorks, 2, 7, 11], [EntityKind.Factory, 5, 8, 12], [EntityKind.OilWell, 5, 8, 12],
     [EntityKind.Airbase, 5, 9, 13],
+    [EntityKind.Pyramids, 0, 6, 10], [EntityKind.Market, 1, 9, 14],
   ];
   want.forEach(([k, age, a, b], i) => {
-    const p = place(k, age, a, b, i * 1.7);
+    if (k === EntityKind.Pyramids && m.climate !== 'arid' && m.climate !== 'steppe') return;
+    const p = place(k, age, a, b, k === EntityKind.Pyramids ? -1.9 : i * 1.7);
     if (!p) return;
     buildings.push(p);
     if (k === EntityKind.Farm) farms.push(p);
@@ -532,21 +557,41 @@ function layout(m: MapData) {
   // Parade route: a straight run of open land a little way out, toward the map's middle first.
   let march: [number, number, number, number] | null = null;
   const a0 = Math.atan2(fwd.y, fwd.x);
-  for (let r = 12; r <= 18 && !march; r++) {
+  for (let r = 17; r <= 30 && !march; r++) {
     for (let k = 0; k < 16 && !march; k++) {
       const a = a0 + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (Math.PI / 8);
       const cx = st.x + Math.cos(a) * r, cz = st.y + Math.sin(a) * r;
       const dx = -Math.sin(a), dz = Math.cos(a);
       const ax = cx - dx * 7, az = cz - dz * 7, bx = cx + dx * 7, bz = cz + dz * 7;
       let ok = true;
-      for (let s = 0; s <= 28 && ok; s++) {
-        const x = Math.floor(ax + (bx - ax) * (s / 28)), z = Math.floor(az + (bz - az) * (s / 28));
-        for (const [ox, oz] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [2, 0], [0, 2]]) {
-          if (!land(x + ox, z + oz) || m.forest[(z + oz) * S + x + ox] || occupied.has((z + oz) * S + x + ox)) ok = false;
+      // Check both ranks, including the flanks. A clear centre line alone
+      // can leave the outer companies inside buildings or in the water.
+      for (let along = -8; along <= 8 && ok; along++) {
+        for (let across = -8; across <= 8; across++) {
+          const x = Math.floor(cx + dx * along - dz * across);
+          const z = Math.floor(cz + dz * along + dx * across);
+          if (!land(x, z) || occupied.has(z * S + x)) { ok = false; break; }
         }
       }
       if (ok) march = [ax, az, bx, bz];
     }
+  }
+  // Shape groves around the town and keep a continuous clearing for the
+  // procession. These are the menu's private map tiles, never the game map.
+  for (let z = 1; z < S - 1; z++) for (let x = 1; x < S - 1; x++) {
+    const dx = x + .5 - centre.x, dz = z + .5 - centre.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 18 && d > 6 && land(x, z) && !occupied.has(z * S + x)) {
+      const edge = 11 + 2.3 * Math.sin(dx * .57 + dz * .54);
+      const cover = m.climate === 'arid' ? .09 : .64;
+      if (d > edge && hash2(x, z, 72) < cover) m.forest[z * S + x] = 1;
+    }
+    if (!march) continue;
+    const [ax, az, bx, bz] = march;
+    const ox = x + .5 - (ax + bx) * .5, oz = z + .5 - (az + bz) * .5;
+    const along = (ox * (bx - ax) + oz * (bz - az)) / 14;
+    const across = (oz * (bx - ax) - ox * (bz - az)) / 14;
+    if (Math.abs(along) < 9 && Math.abs(across) < 9) m.forest[z * S + x] = 0;
   }
   // Sea lanes: straight runs of deep water near the town.
   const sea: [number, number, number, number][] = [];
@@ -609,12 +654,13 @@ function addLife(scn: THREE.Scene, map: MapData, centre: THREE.Vector3) {
   birds.frustumCulled = false;
   scn.add(birds);
   // Dust and pollen catching the light around the focus.
-  const n = 160;
+  const snow = map.climate === 'snow';
+  const n = snow ? 1150 : 160;
   const pos = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
-    pos[i * 3] = (Math.sin(i * 12.9898) * 43758.5453 % 1) * 30;
+    pos[i * 3] = hash2(i, 37, 5) * 32;
     pos[i * 3 + 1] = Math.abs(Math.sin(i * 78.233) * 12345.678 % 1) * 9;
-    pos[i * 3 + 2] = (Math.sin(i * 39.425) * 24634.6345 % 1) * 30;
+    pos[i * 3 + 2] = hash2(i, 91, 3) * 32;
   }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
@@ -627,7 +673,7 @@ function addLife(scn: THREE.Scene, map: MapData, centre: THREE.Vector3) {
   gx.fillStyle = gr;
   gx.fillRect(0, 0, 32, 32);
   const dust = new THREE.Points(geo, new THREE.PointsMaterial({
-    map: new THREE.CanvasTexture(glow), color: '#ffe2a8', size: 0.16, transparent: true, opacity: 0.55,
+    map: new THREE.CanvasTexture(glow), color: snow ? '#e4e9ee' : '#ffe2a8', size: snow ? .29 : .16, transparent: true, opacity: .55,
     depthWrite: false, blending: THREE.AdditiveBlending,
   }));
   dust.frustumCulled = false;
@@ -635,9 +681,14 @@ function addLife(scn: THREE.Scene, map: MapData, centre: THREE.Vector3) {
   return { clouds, birds, dust };
 }
 
+const birdPose = {
+  mat: new THREE.Matrix4(), q: new THREE.Quaternion(), p: new THREE.Vector3(),
+  s: new THREE.Vector3(), up: new THREE.Vector3(0, 1, 0),
+};
+
 function animateLife(P: Place, t: number, dt: number, focus: THREE.Vector3) {
   (P.clouds.material as THREE.MeshBasicMaterial).map!.offset.set(t * 0.004, t * 0.0025);
-  const mat = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3(), s = new THREE.Vector3();
+  const { mat, q, p, s, up } = birdPose;
   for (let i = 0; i < 14; i++) {
     const flock = i < 7 ? 0 : 1;
     const k = i % 7;
@@ -654,19 +705,21 @@ function animateLife(P: Place, t: number, dt: number, focus: THREE.Vector3) {
       focus.y + 11 + flock * 3 + Math.sin(t * 0.7 + k) * 0.3,
       P.centre.z + hz * (along - back) + hx * side,
     );
-    q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), -dir + Math.PI / 2);
+    q.setFromAxisAngle(up, -dir + Math.PI / 2);
     const flap = 0.35 + Math.abs(Math.sin(t * 7 + i * 1.3)) * 1.1;
     mat.compose(p, q, s.set(1, flap, 1));
     P.birds.setMatrixAt(i, mat);
   }
   P.birds.instanceMatrix.needsUpdate = true;
-  // A cube of motes travels with the focus; each drifts up and wraps.
+  // Snow falls over the winter valley, pollen rises elsewhere.
+  const snow = P.map.climate === 'snow';
   const pos = P.dust.geometry.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
-    let y = pos.getY(i) + dt * (0.12 + (i % 5) * 0.03);
+    let y = pos.getY(i) + dt * (snow ? -1.35 - (i % 5) * .12 : .12 + (i % 5) * .03);
+    if (y < 0) y += 9;
     if (y > 9) y -= 9;
     pos.setY(i, y);
   }
   pos.needsUpdate = true;
-  P.dust.position.set(focus.x - 15, focus.y + 0.5, focus.z - 15);
+  P.dust.position.set(focus.x - 16, focus.y, focus.z - 16);
 }

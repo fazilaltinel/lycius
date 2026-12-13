@@ -424,6 +424,13 @@ export class Effects {
     this.rings.emit(Shape.Ring, x, this.ground(x, z) + .1, z, color, 1, 19, 1.6, .9);
   }
 
+  /** Recycle the previous shot without triggering impacts in the next scene. */
+  clearForCut() {
+    for (const m of this.missiles) this.spare.push(m);
+    this.missiles.length = 0;
+    this.update(Infinity);
+  }
+
   /** Advance motion and recycle expired slots before submitting live instances. */
   update(dt: number) {
     for (const b of this.batches) b.begin();
