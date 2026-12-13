@@ -127,8 +127,8 @@ export class PassGrid {
   }
 
   /** Nearest free tile to (tx, ty) by expanding square rings. Deterministic scan order. */
-  nearestFree(tx: number, ty: number, maxR = 24): [number, number] | null {
-    if (!this.blocked(tx, ty)) return [tx, ty];
+  nearestFree(tx: number, ty: number, maxR = 24, reserved?: ReadonlySet<number>): [number, number] | null {
+    if (!this.blocked(tx, ty) && !reserved?.has(ty * this.size + tx)) return [tx, ty];
     for (let r = 1; r <= maxR; r++) {
       let best: [number, number] | null = null;
       let bestD = Infinity;
@@ -137,7 +137,7 @@ export class PassGrid {
           if (Math.abs(dx) !== r && Math.abs(dy) !== r) continue;
           const x = tx + dx;
           const y = ty + dy;
-          if (this.blocked(x, y)) continue;
+          if (this.blocked(x, y) || reserved?.has(y * this.size + x)) continue;
           const d = dx * dx + dy * dy;
           if (d < bestD) { bestD = d; best = [x, y]; }
         }

@@ -72,6 +72,9 @@ export class AiPlayer {
   private targetX = 0;
   private targetY = 0;
   private lastOrder = 0;
+  // Sending reinforcements must not restart the two-minute search.
+  private searchSince = 0;
+
   private scouted = false;
   private waveStrength = 0;
   /** Units of the current attack when the wave is capped (null: the whole army). */
@@ -89,6 +92,15 @@ export class AiPlayer {
   constructor(private w: World, readonly player: number, readonly difficulty: Difficulty) {
     this.profile = DIFFICULTY[difficulty];
     this.offset = (player * 3) % this.profile.think;
+  }
+
+  /** Include the active search deadline and destination in lockstep checks. */
+  mixSearch(mix: (n: number) => void) {
+    if (this.mode !== 'attack' || this.target >= 0) return;
+    mix(this.player);
+    mix(this.searchSince);
+    mix(this.targetX);
+    mix(this.targetY);
   }
 
   tick(tick: number, issue: (cmd: Command) => void): void {
@@ -913,8 +925,9 @@ export class AiPlayer {
     }
     const t = this.target;
     // A building target is done when it falls; a map point when the army gets there.
-    const arrived = v.army.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP) || tick - this.lastOrder > 1200;
-    const done = t < 0 ? arrived : !e.alive[t] || !w.isEnemy(this.player, e.owner[t]);
+    const arrived = v.army.some((u) => this.dist2(u, this.targetX, this.targetY) < 10 * 10 * FP * FP);
+    const timedOut = t < 0 && !arrived && tick - this.searchSince > 1200;
+    const done = t < 0 ? arrived || timedOut : !e.alive[t] || !w.isEnemy(this.player, e.owner[t]);
     // Overseas, the next target is the one nearest the army ashore.
     let ashore: { x: number; y: number } | undefined;
     if (tRegion !== homeRegion && v.army.length) {
@@ -922,7 +935,7 @@ export class AiPlayer {
       for (const u of v.army) { x += e.x[u]; y += e.y[u]; }
       ashore = { x: Math.trunc(x / v.army.length), y: Math.trunc(y / v.army.length) };
     }
-    if (done && !this.pickTarget(v, tRegion, ashore)) {
+    if (done && !this.pickTarget(v, tRegion, ashore, timedOut)) {
       this.mode = 'build-up';
       return;
     }
@@ -1201,7 +1214,7 @@ export class AiPlayer {
    * Nearest reachable known enemy city, else any known enemy building, else a rival start.
    * Nearest to our main city, or overseas to `near` (the beach or the army ashore).
    */
-  private pickTarget(v: ReturnType<AiPlayer['view']>, from?: number, near?: { x: number; y: number }): boolean {
+  private pickTarget(v: ReturnType<AiPlayer['view']>, from?: number, near?: { x: number; y: number }, skipPrevious = false): boolean {
     const e = this.w.ents;
     const c0 = v.cities[0];
     const home = from ?? this.regionAt(e.x[c0], e.y[c0] + 3 * FP);
@@ -1235,9 +1248,11 @@ export class AiPlayer {
     // Nothing known: a rival's start we have not seen yet, else the nearest unexplored land (search).
     const exp = this.w.vis.explored[this.player];
     const S = this.w.map.size;
+    const previous = (x: number, y: number) => skipPrevious &&
+      x === Math.floor(this.targetX / FP) && y === Math.floor(this.targetY / FP);
     const foes = this.w.map.starts
       .map((s, p) => ({ s, p }))
-      .filter(({ p, s }) => this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && !exp[s.y * S + s.x] && this.regionAt(s.x * FP, s.y * FP) === home)
+      .filter(({ p, s }) => !previous(s.x, s.y) && this.w.isEnemy(this.player, p) && !this.w.players[p].defeated && !exp[s.y * S + s.x] && this.regionAt(s.x * FP, s.y * FP) === home)
       .sort((a, b) => this.dist2(c0, a.s.x * FP, a.s.y * FP) - this.dist2(c0, b.s.x * FP, b.s.y * FP));
     let spot: { x: number; y: number } | null = foes.length ? foes[0].s : null;
     if (!spot) {
@@ -1247,13 +1262,14 @@ export class AiPlayer {
       const from = v.army.length ? v.army[0] : c0;
       let bd2 = Infinity;
       for (let y = 4; y < S; y += 8) for (let x = 4; x < S; x += 8) {
-        if (exp[y * S + x] || this.w.grid.blocked(x, y)) continue;
+        if (exp[y * S + x] || this.w.grid.blocked(x, y) || previous(x, y)) continue;
         if (this.regionAt(x * FP, y * FP) !== home) continue;
         const d = this.dist2(from, x * FP, y * FP);
         if (d < bd2) { bd2 = d; spot = { x, y }; }
       }
     }
     if (!spot) return false;
+    this.searchSince = this.w.tick;
     this.target = -1;
     this.targetX = spot.x * FP + FP / 2;
     this.targetY = spot.y * FP + FP / 2;

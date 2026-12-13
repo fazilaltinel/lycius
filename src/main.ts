@@ -135,6 +135,7 @@ let armed: string | null = null;
 let firstFog = true;
 const reveal = params.get('reveal') === '1';
 const groups = new Map<number, number[]>();
+let lastAttack: { x: number; z: number } | null = null;
 let lastGroupKey = { n: -1, t: 0 };
 /** Command card page for citizens. */
 let menu: 'root' | 'build' | 'special' = 'root';
@@ -357,7 +358,12 @@ function handleEvent(ev: SimEvent) {
       const building = t && ENTITY_DEFS[t.kind].building;
       // One alert per ~12 tiles area every 15 s.
       const key = `hit:${Math.floor(x / 12)}:${Math.floor(z / 12)}`;
-      if (alertOnce(key, 15000, building ? `${ENTITY_DEFS[t!.kind].name} under attack` : 'Your units are under attack', 'danger', x, z)) sound.play('alert');
+      const subject = building ? ENTITY_DEFS[t!.kind].name : 'Units';
+      if (alertOnce(key, 15000, `${subject} under attack · J to jump`, 'danger', x, z)) {
+        lastAttack = { x, z };
+        minimap!.markAttack(x, z);
+        sound.play('alert');
+      }
       break;
     }
     case 'tech': {
@@ -452,12 +458,14 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   scene.camera.lookAt(home.x + 0.5, home.y + 6);
   minimap = new Minimap(hud.minimapHost, m.map, {
     jump: (x, z) => scene!.camera.lookAt(x, z),
-    order: (x, z) => orderMove(x, z, false),
+    order: orderMove,
   });
   if (reveal) { scene.fog.enabled = false; minimap.setFog(null); }
   scene.entities.localPlayer = LOCAL;
   hud.onCommand = (id) => runCommand(id, shiftDown);
   hud.onIdle = () => selectNextIdle();
+  hud.onGroup = (n) => handleGroupKey(n, false, false);
+  hud.onDisarm = disarm;
   hud.onSelectKind = (kind) => {
     const { selected, ents } = scene!.entities;
     for (const id of selected) if (ents.get(id)?.kind !== kind) selected.delete(id);
@@ -665,12 +673,37 @@ function refreshCommands() {
   scene!.camera.viewBottom = sel.length ? hud!.panelHeight : 0;
   if (q?.rally && single?.owner === LOCAL) scene!.showRally(q.rally[0] / FP, q.rally[1] / FP, colorOf(LOCAL).tint);
   else scene!.showRally(null);
-  hud!.setCommands(buttons, armed ?? (placing ? `place:${placing}` : undefined));
+  let pending = armed ?? (placing !== null ? `place:${placing}` : undefined);
+  // A casualty or a menu change can remove the command while we're targeting.
+  if (pending && !buttons.some(b => b.id === pending && b.enabled)) {
+    clearTargeting();
+    pending = undefined;
+  }
+  hud!.setCommands(buttons, pending);
+  refreshGroups();
+}
+
+function refreshGroups() {
+  const { selected, ents } = scene!.entities;
+  for (const [n, ids] of groups) {
+    // Remove casualties before their ids can be reused in a later snapshot.
+    let count = 0;
+    let allSelected = true;
+    for (const id of ids) {
+      if (ents.get(id)?.owner !== LOCAL) continue;
+      ids[count++] = id;
+      if (!selected.has(id)) allSelected = false;
+    }
+    ids.length = count;
+    hud!.setGroup(n, count, allSelected && selected.size === count);
+    if (!count) groups.delete(n);
+  }
 }
 
 function runCommand(id: string, shift = false) {
   const ids = selectedUnits().map((e) => e.id);
   if (id === 'stop') {
+    if (armed || placing !== null) disarm();
     send({ t: 'cmd', cmd: { type: 'stop', ids } });
   } else if (id === 'move' || id === 'rally' || id === 'attack' || id === 'unload' || id === 'launch-rocket' || id === 'launch-nuke') {
     armed = id;
@@ -819,29 +852,41 @@ function updateCursor() {
   if (armed) { setCursor('target'); return; }
   if (placing !== null) { setCursor('none'); return; }
   if (!scene.entities.selected.size) { setCursor('none'); return; }
-  const sel = selectedEnts().filter((e) => e.owner === LOCAL);
-  if (!sel.length) { setCursor('none'); return; }
+  let citizen = false, fighter = false, passenger = false;
+  for (const id of scene.entities.selected) {
+    const u = scene.entities.ents.get(id);
+    if (!u || u.owner !== LOCAL) continue;
+    const def = ENTITY_DEFS[u.kind];
+    if (def.building) continue;
+    if (u.kind === EntityKind.Citizen) citizen = true;
+    if (def.attack) fighter = true;
+    if (!def.naval && !def.air) passenger = true;
+  }
+  if (!citizen && !fighter && !passenger) { setCursor('none'); return; }
   const hit = pickEntity(mouse.x, mouse.y);
   if (!hit) {
-    const g = sel.some((u) => u.kind === EntityKind.Citizen) ? scene.pickGround(mouse.x, mouse.y) : null;
+    const g = citizen ? scene.pickGround(mouse.x, mouse.y) : null;
     setCursor(g && scene.animals.pick(g.x, g.z) >= 0 ? 'work' : 'none');
     return;
   }
-  const units = sel.filter((u) => !ENTITY_DEFS[u.kind].building);
-  if (isEnemy(hit.owner) && units.some((u) => ENTITY_DEFS[u.kind].attack)) { setCursor('attack'); return; }
+  if (isEnemy(hit.owner) && fighter) { setCursor('attack'); return; }
   if (hit.owner === LOCAL) {
     const d = ENTITY_DEFS[hit.kind];
-    if (d.capacity && units.some((u) => !ENTITY_DEFS[u.kind].naval && !ENTITY_DEFS[u.kind].air)) { setCursor('board'); return; }
-    if (d.building && units.some((u) => u.kind === EntityKind.Citizen) && (hit.build < 1000 || d.gather || hit.hp < hit.maxHp)) { setCursor('work'); return; }
+    if (d.capacity && passenger) { setCursor('board'); return; }
+    if (d.building && citizen && (hit.build < 1000 || d.gather || hit.hp < hit.maxHp)) { setCursor('work'); return; }
   }
   setCursor('none');
 }
 
-function disarm() {
+function clearTargeting() {
   armed = null;
   placing = null;
   if (scene) s_hideGhost();
   setCursor('none');
+}
+
+function disarm() {
+  clearTargeting();
   refreshCommands();
 }
 
@@ -873,7 +918,7 @@ function selectSameKindOnScreen(kind: number, owner: number, add: boolean) {
   if (!add) s.entities.selected.clear();
   for (const ent of s.entities.ents.values()) {
     if (ent.kind !== kind || ent.owner !== owner || !ent.seen) continue;
-    const p = s.toScreen(ent.rx, s.groundY(ent.rx, ent.rz), ent.rz);
+    const p = entityPoint(s, ent);
     if (p.visible && p.x >= 0 && p.x <= window.innerWidth && p.y >= s.camera.viewTop && p.y <= window.innerHeight - s.camera.viewBottom &&
         (p.x >= hud!.panelHeight || p.y <= window.innerHeight - hud!.panelHeight)) s.entities.selected.add(ent.id);
   }
@@ -889,24 +934,27 @@ function centerOnSelection() {
 
 function handleGroupKey(n: number, ctrl: boolean, shift: boolean) {
   const sel = scene!.entities.selected;
-  if (ctrl) {
-    groups.set(n, [...sel]);
-    hud!.feed(`Group ${n} set · ${sel.size} selected`);
+  if (ctrl || shift) {
+    if (sel.size && !selectedEnts().some(e => e.owner === LOCAL)) {
+      hud!.feed('Select your own units or buildings first');
+      return;
+    }
+    const members = new Set(ctrl ? [] : groups.get(n));
+    for (const id of sel) if (scene!.entities.ents.get(id)?.owner === LOCAL) members.add(id);
+    groups.set(n, [...members]);
+    hud!.feed(members.size ? `Group ${n} · ${members.size} assigned` : `Group ${n} cleared`);
+    refreshGroups();
     return;
   }
-  if (shift) {
-    const g = new Set([...(groups.get(n) ?? []), ...sel]);
-    groups.set(n, [...g]);
-    return;
-  }
-  const ids = (groups.get(n) ?? []).filter((id) => scene!.entities.ents.get(id)?.owner === LOCAL);
-  groups.set(n, ids);
+  const ids = groups.get(n);
+  if (!ids?.length) { hud!.feed(`Ctrl+${n} assigns this selection`); return; }
   sel.clear();
   ids.forEach((id) => sel.add(id));
   const now = performance.now();
   if (lastGroupKey.n === n && now - lastGroupKey.t < 350) centerOnSelection();
   lastGroupKey = { n, t: now };
-  refreshCommands();
+  menu = 'root';
+  disarm();
 }
 
 function selectNextIdle() {
@@ -918,7 +966,8 @@ function selectNextIdle() {
   s.entities.selected.clear();
   s.entities.selected.add(e.id);
   s.camera.lookAt(e.rx, e.rz + 4);
-  refreshCommands();
+  menu = 'root';
+  disarm();
 }
 let idleCursor = -1;
 
@@ -959,17 +1008,12 @@ function orderAttack(target: RenderEnt) {
 }
 let shiftDown = false;
 
-/** Own building under the cursor (for right-click work orders and rally targets). */
-function ownBuildingAt(cx: number, cy: number): RenderEnt | null {
-  const hit = pickEntity(cx, cy);
-  return hit && hit.owner === LOCAL && ENTITY_DEFS[hit.kind].building ? hit : null;
-}
-
 function rightClick(cx: number, cy: number, shift: boolean) {
   const s = scene!;
   const sel = selectedEnts().filter((e) => e.owner === LOCAL);
   const citizens = sel.filter((e) => e.kind === EntityKind.Citizen).map((e) => e.id);
-  const target = ownBuildingAt(cx, cy);
+  const hit = pickEntity(cx, cy);
+  const target = hit && hit.owner === LOCAL && ENTITY_DEFS[hit.kind].building ? hit : null;
   const p = s.pickGround(cx, cy);
   // Buildings selected: set the rally point.
   if (sel.length && sel.every((e) => ENTITY_DEFS[e.kind].building)) {
@@ -980,12 +1024,11 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     return;
   }
   // Land units onto one of your transports: board it.
-  const own = pickEntity(cx, cy);
-  if (own && own.owner === LOCAL && ENTITY_DEFS[own.kind].capacity) {
+  if (hit && hit.owner === LOCAL && ENTITY_DEFS[hit.kind].capacity) {
     const riders = sel.filter((u) => !ENTITY_DEFS[u.kind].building && !ENTITY_DEFS[u.kind].naval).map((u) => u.id);
     if (riders.length) {
-      send({ t: 'cmd', cmd: { type: 'board', ids: riders, transport: own.id } });
-      s.markers.spawn(own.rx, WATER_Y, own.rz, FX.work);
+      send({ t: 'cmd', cmd: { type: 'board', ids: riders, transport: hit.id } });
+      s.markers.spawn(hit.rx, WATER_Y, hit.rz, FX.work);
       return;
     }
   }
@@ -995,7 +1038,6 @@ function rightClick(cx: number, cy: number, shift: boolean) {
     return;
   }
   // Enemy under the cursor: attack it.
-  const hit = pickEntity(cx, cy);
   if (hit && isEnemy(hit.owner) && sel.some((u) => !ENTITY_DEFS[u.kind].building)) {
     orderAttack(hit);
     return;
@@ -1030,6 +1072,11 @@ function setupInput() {
   canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   window.addEventListener('keydown', (e) => { if (e.key === 'Shift') shiftDown = true; });
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') shiftDown = false; });
+  window.addEventListener('blur', () => {
+    shiftDown = false;
+    down = null;
+    box.style.display = 'none';
+  });
   canvas.addEventListener('mousemove', (e) => {
     mouse.x = e.clientX;
     mouse.y = e.clientY;
@@ -1037,6 +1084,8 @@ function setupInput() {
   });
   window.addEventListener('mousemove', (e) => { mouse.x = e.clientX; mouse.y = e.clientY; });
   canvas.addEventListener('mousedown', (e) => {
+    mouse.x = e.clientX;
+    mouse.y = e.clientY;
     if (e.button === 0) {
       if (placing !== null) {
         const at = placementAt();
@@ -1126,9 +1175,8 @@ function setupInput() {
       const hits: RenderEnt[] = [];
       for (const ent of s.entities.ents.values()) {
         if (ent.owner !== LOCAL) continue;
-        const p = ent.airY !== undefined && ENTITY_DEFS[ent.kind].air
-          ? s.toScreen(ent.airX!, ent.airY, ent.airZ!)
-          : s.toScreen(ent.rx, (ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz)) + 0.4, ent.rz);
+        if (!ent.seen) continue;
+        const p = entityPoint(s, ent);
         if (p.visible && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) hits.push(ent);
       }
       const units = hits.filter((h) => !ENTITY_DEFS[h.kind].building);
@@ -1150,13 +1198,15 @@ function setupInput() {
   });
 
   window.addEventListener('keydown', (e) => {
-    if (e.repeat) return;
+    if (e.repeat || e.defaultPrevented || e.altKey) return;
     if (pauseMenu?.open) {
       if (e.key === 'Escape' || e.key === 'F10') { e.preventDefault(); pauseMenu.close(); }
       return;
     }
+    if (e.target instanceof HTMLElement && (e.target.isContentEditable || e.target.matches('input, select, textarea'))) return;
     if (e.key === 'Escape') {
-      if (placing !== null || armed) { disarm(); refreshCommands(); return; }
+      if (placing !== null || armed) { disarm(); return; }
+      if (menu === 'special') { runCommand('back'); return; }
       if (menu === 'build') { menu = 'root'; refreshCommands(); return; }
       s.entities.selected.clear();
       refreshCommands();
@@ -1165,6 +1215,12 @@ function setupInput() {
     if (/^Digit[1-9]$/.test(e.code)) {
       e.preventDefault();
       handleGroupKey(Number(e.code.slice(5)), e.ctrlKey || e.metaKey, e.shiftKey);
+      return;
+    }
+    if (e.ctrlKey || e.metaKey) return;
+    if (e.key.toLowerCase() === 'j') {
+      if (lastAttack) s.camera.lookAt(lastAttack.x, lastAttack.z + 4);
+      else hud!.feed('No attacks reported');
       return;
     }
     if (e.key === '.') { selectNextIdle(); return; }
@@ -1179,6 +1235,15 @@ function setupInput() {
   });
 }
 
+// One projection per candidate, shared by click, hover, box and same-type selection.
+const screenPoint = { x: 0, y: 0, visible: false };
+function entityPoint(s: GameScene, ent: RenderEnt) {
+  const def = ENTITY_DEFS[ent.kind];
+  if (def.air && ent.airY !== undefined) return s.toScreen(ent.airX!, ent.airY, ent.airZ!, screenPoint);
+  const base = def.naval ? WATER_Y : s.groundY(ent.rx, ent.rz);
+  return s.toScreen(ent.rx, base + (def.building ? 1 : 0.4), ent.rz, screenPoint);
+}
+
 function pickEntity(cx: number, cy: number): RenderEnt | null {
   const s = scene!;
   let best: RenderEnt | null = null;
@@ -1186,14 +1251,12 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
   for (const ent of s.entities.ents.values()) {
     if (!ent.seen) continue;
     const big = ENTITY_DEFS[ent.kind].building;
-    const base = ENTITY_DEFS[ent.kind].naval ? WATER_Y : s.groundY(ent.rx, ent.rz);
-    const p = ent.airY !== undefined && ENTITY_DEFS[ent.kind].air
-      ? s.toScreen(ent.airX!, ent.airY, ent.airZ!)
-      : s.toScreen(ent.rx, base + (big ? 1 : 0.4), ent.rz);
+    const p = entityPoint(s, ent);
     if (!p.visible) continue;
-    const d = Math.hypot(p.x - cx, p.y - cy);
+    const dx = p.x - cx, dy = p.y - cy;
+    const d = dx * dx + dy * dy;
     const r = big ? 60 : 24;
-    if (d < r && d < bestD) { best = ent; bestD = d; }
+    if (d < r * r && d < bestD) { best = ent; bestD = d; }
   }
   return best;
 }

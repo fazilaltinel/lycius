@@ -27,7 +27,7 @@ Read this before working on the project. It covers what the game is, how the cod
 ```bash
 npm install          # once
 npm run dev          # dev server (Vite) at http://localhost:5174
-npm test             # all Vitest tests (about 80, about 20 s)
+npm test             # all Vitest tests, including the AI duels
 npm run typecheck    # tsc --noEmit
 npm run build        # typecheck + production build into dist/ (about 19 MB, all static)
 ```
@@ -192,6 +192,13 @@ models-src/   raw model sources (gitignored, not shipped)
 - `refreshCommands()` in `src/main.ts` updates selection, production and rally feedback on snapshots and input. Idle citizens and population also update on snapshots. With no selection the lower panel collapses to the minimap and the playable view expands. The minimap paints up to 24 times per second, independently of click and drag handling.
 - `src/ui/hud.ts` shows hotkeys, resource shortfalls, named library research, current levels, queued progress and clickable unit-type totals. Selecting a type narrows the current group. `src/ui/portraits.ts` draws team-coloured SVG illustrations and insignia. Simulation rules, costs and commands are unchanged.
 
+### Unit orders and feedback
+
+- Ctrl+1–9 assigns a group, Shift+1–9 adds to it and the number or its HUD button recalls it. Recall twice to centre. Buttons show surviving members. Esc or the order hint cancels targeting. Shift+right-click also queues moves on the minimap. J centres on the last reported attack, marked briefly on the minimap.
+- Land moves and explicit formations reserve open positions before relocating blocked slots. Loose attack moves still converge around cities. Large formations with clear lanes can march straight to their slots. Each queued leg faces along its route and applies its own formation pace when it starts.
+- AI reinforcements no longer restart the search timer. After two minutes without reaching a search point, the AI skips that point when choosing its next destination. It uses the same visibility and difficulty settings.
+- Movement and AI fixes can change old replay outcomes. Lockstep hashes include queued destinations, pace and active AI searches. Use matching builds for multiplayer. Command formats, unit stats and costs are unchanged.
+
 ### Performance
 
 These are the targets and the latest measurements:
@@ -199,6 +206,7 @@ These are the targets and the latest measurements:
 - **Frame cost:** about 8–10 ms of frame work and about 600 draw calls; the sim takes 4–9 ms per tick.
 - **Draw calls:** models are instanced, and material groups are merged (one zebra model once caused 3,700 draw calls).
 - **Local battle benchmark** at 1600×900 with `players=4&army=6&age=5&brawl=1&ai=0&seed=42` reported 60 fps, 129–193 draw calls and 0.65–0.69 million triangles. Adding `units=200&reveal=1&town=1` gave 990–992 units, 60 fps, 329–334 calls, 0.91–0.96 million triangles and 3.04–3.46 ms simulation time.
+- **Unit orders benchmark** repeated both local battle runs at 1600×900. All five samples in each run reported 60 fps. The standard run had 190–192 units and 0.99–1.47 ms simulation time. The town run had 990–992 units, 329–334 calls and 3.01–3.44 ms simulation time. Both used the starting camera.
 - **Interface benchmark** repeated the town test above in a local browser with rendering fixed at 1600×900. The previous revision recorded five samples at 60 fps. The updated interface recorded 60, 60, 60, 60 and 34 fps, then 50, 56, 54, 52 and 58 fps in a repeat. Across the two updated runs there were 984–992 units, 323–336 calls and 2.03–3.15 ms per simulation tick. Adaptive runs also varied on both revisions. Sustained 60 fps remains unverified. Profile in a clean browser before release.
 - **Aviation benchmark** used the same town setup with `age=7`. Six local jets received a move order 3.5 seconds after startup. Following the first at camera distance 16 gave 1,008–1,016 units including 72 aircraft, 60 fps, 233–242 calls, 0.60–0.61 million triangles and 2.60–4.24 ms simulation time. Speed briefly increased after sampling to check the return flight. All six jets returned to their bays.
 - **Forest benchmark** used the same town setup with `map=pontic-forests&seed=5` and the camera over the map centre at distance 95. It reported 992 units, 60 fps, 519–526 calls, 2.00 million triangles and 2.59–3.01 ms simulation time.
@@ -224,8 +232,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 - **Ground units and animation (complete locally).** See Land units and motion and the medieval cavalry benchmark above.
 - **Dedicated aviation follow-up (complete locally).** See Ships and aircraft and the aviation benchmark above. Get separate approval for changes to actual flight, fuel, movement or combat rules.
 - **Interface and player experience (implemented locally).** See Command interface and the interface benchmark above. Verify an online room with multiple clients before release.
-- **Gameplay and responsiveness (next, awaiting approval).** Review movement, formations, congestion, pathfinding, command response, combat readability, AI strategy, hotkeys and quality of life. Get explicit approval for balance and rules changes.
-- **Optimization and release preparation.** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.
+- **Gameplay and responsiveness (implemented locally).** See Unit orders and feedback and the unit orders benchmark above. Get explicit approval for balance and rules changes.
+- **Optimization and release preparation (next, awaiting approval).** Audit all eight ages, graphics presets, large battles, memory, startup, multiplayer, determinism and browser compatibility. Review the tested result with the maintainer before any merge or deployment.
 
 ## Where things stand
 

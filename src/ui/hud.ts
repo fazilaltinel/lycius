@@ -158,6 +158,10 @@ export class Hud {
   readonly selbox: HTMLElement;
   readonly debug: HTMLElement;
   private idleBtn: HTMLButtonElement;
+  private groupButtons: HTMLButtonElement[] = [];
+  private orderHint: HTMLElement;
+  onGroup: (n: number) => void = () => {};
+  onDisarm: () => void = () => {};
   onIdle: () => void = () => {};
   private ttTimer = 0;
   private tipKey = '';
@@ -262,7 +266,20 @@ export class Hud {
     this.idleBtn.setAttribute('aria-label', 'Select next idle citizen');
     this.idleBtn.addEventListener('click', () => this.onIdle());
     this.attachTooltip(this.idleBtn, () => ({ title: 'Idle citizens', key: '.', desc: 'Citizens with nothing to do. Click to select the next one.' }));
-    root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint, this.idleBtn);
+    const groups = el('div', 'control-groups');
+    for (let n = 1; n <= 9; n++) {
+      const button = el('button', 'group-btn', `<kbd>${n}</kbd><span class="num"></span>`);
+      button.hidden = true;
+      button.title = `Select group ${n}. Double-click to centre.`;
+      button.setAttribute('aria-keyshortcuts', String(n));
+      button.addEventListener('click', () => this.onGroup(n));
+      this.groupButtons.push(button);
+      groups.appendChild(button);
+    }
+    this.orderHint = el('button', 'order-hint');
+    this.orderHint.hidden = true;
+    this.orderHint.addEventListener('click', () => this.onDisarm());
+    root.append(this.tooltip, this.feedEl, this.selbox, this.debug, this.hint, this.idleBtn, groups, this.orderHint);
 
     this.setSelection([], null);
     this.setCommands([]);
@@ -352,6 +369,17 @@ export class Hud {
     const t = String(n);
     const num = this.idleBtn.querySelector('.num')!;
     if (num.textContent !== t) num.textContent = t;
+  }
+
+  /** Keep group counts visible across selections, including casualties. */
+  setGroup(n: number, count: number, active: boolean) {
+    const button = this.groupButtons[n - 1];
+    if (button.hidden !== !count) button.hidden = !count;
+    if (button.lastElementChild!.textContent !== String(count)) {
+      button.lastElementChild!.textContent = String(count);
+      button.setAttribute('aria-label', `Group ${n}, ${count} selected on recall`);
+    }
+    if (button.getAttribute('aria-pressed') !== String(active)) button.setAttribute('aria-pressed', String(active));
   }
 
   setPopulation(n: number, cap?: number) {
@@ -514,6 +542,12 @@ export class Hud {
     this.buttons = buttons;
     if (key === this.lastCmdKey) return;
     this.lastCmdKey = key;
+    const pending = armed && this.cmdLatest.get(armed);
+    this.orderHint.hidden = !pending;
+    if (pending) {
+      this.orderHint.innerHTML = `${ICONS[pending.icon]}<span></span><kbd>Esc</kbd> Cancel`;
+      this.orderHint.querySelector('span')!.textContent = pending.title;
+    }
     this.cmdGrid.replaceChildren();
     this.bottom.classList.toggle('no-commands', !buttons.length);
     for (const [i, gk] of GRID_KEYS.entries()) {

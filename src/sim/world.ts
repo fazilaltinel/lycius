@@ -323,6 +323,7 @@ export class Entities {
 }
 
 interface Waypoint { x: number; y: number }
+interface QueuedMove extends Waypoint { pace: number }
 
 export class World {
   tick = 0;
@@ -342,7 +343,7 @@ export class World {
   private pathfinder: Pathfinder;
   private paths = new Map<number, number[]>();
   private flows = new Map<number, FlowField>();
-  private orders = new Map<number, Waypoint[]>();
+  private orders = new Map<number, QueuedMove[]>();
   readonly territory: Territory;
   /** Training queues of buildings (entity kinds). */
   readonly trainQueues = new Map<number, number[]>();
@@ -632,12 +633,15 @@ export class World {
     for (const k in cost) (p.res as Record<string, number>)[k] += (cost as Record<string, number>)[k];
   }
 
-  private shapedSlots(ids: number[], x: number, y: number, formation: Formation): Waypoint[] {
+  private shapedSlots(ids: number[], x: number, y: number, formation: Formation, queued: boolean): Waypoint[] {
     const e = this.ents;
-    const grid = this.gridOf(ids[0]);
-    // Facing: from the group's centre toward the destination.
+    // A queued turn faces along its own leg, even when issued at the start of the march.
+    const origins = queued ? ids.map(id => this.orders.get(id)?.at(-1) ??
+      (e.moving[id] ? { x: e.tx[id], y: e.ty[id] } : undefined)) : undefined;
+    const fromX = (i: number) => origins?.[i]?.x ?? e.x[ids[i]];
+    const fromY = (i: number) => origins?.[i]?.y ?? e.y[ids[i]];
     let cx = 0, cy = 0;
-    for (const id of ids) { cx += e.x[id]; cy += e.y[id]; }
+    for (let i = 0; i < ids.length; i++) { cx += fromX(i); cy += fromY(i); }
     cx = Math.trunc(cx / ids.length); cy = Math.trunc(cy / ids.length);
     let dx = x - cx, dy = y - cy;
     let len = isqrt(dx * dx + dy * dy);
@@ -650,34 +654,38 @@ export class World {
     };
     const groups: number[][] = [[], [], [], [], []];
     for (const id of ids) groups[role(id)].push(id);
-    // Local slot positions in tiles: u to the right, v forward; tagged with the role they take.
+    // Fixed-point slot positions: u to the right, v forward; tagged with the role they take.
     const local: [number, number, number][] = [];
-    const SP = 1.0;
+    const half = FP >> 1;
     if (formation === 'line' || formation === 'column') {
-      const W = formation === 'column' ? 3 : Math.max(4, Math.min(16, Math.ceil(Math.sqrt(ids.length * 3))));
+      const W = formation === 'column' ? 3 : Math.max(4, Math.min(16, isqrt(ids.length * 3 - 1) + 1));
       const ranks: [number, number[]][] = [];
-      const order = formation === 'column' ? [0, 2, 1, 3, 4] : [0, 1, 3, 4];
+      // With cavalry alone there is no infantry centre to leave open.
+      const wings = formation === 'line' && groups[2].length < ids.length;
+      const order = wings ? [0, 1, 3, 4] : [0, 2, 1, 3, 4];
       for (const r of order) for (let k = 0; k < groups[r].length; k += W) ranks.push([r, groups[r].slice(k, k + W)]);
       ranks.forEach(([r, row], i) => {
-        const v = ((ranks.length - 1) / 2 - i) * SP;
-        row.forEach((_, k) => local.push([(k - (row.length - 1) / 2) * SP, v, r]));
+        const v = (ranks.length - 1 - 2 * i) * half;
+        row.forEach((_, k) => local.push([(2 * k - row.length + 1) * half, v, r]));
       });
-      if (formation === 'line') {
+      if (wings) {
         // Cavalry on both wings, level with the front ranks.
-        const front = ((ranks.length - 1) / 2) * SP;
+        const front = (ranks.length - 1) * half;
         groups[2].forEach((_, i) => {
           const side = i % 2 ? 1 : -1, idx = Math.floor(i / 2);
-          local.push([side * ((W / 2) + 1 + (idx % 2)) * SP * 1.2, front - Math.floor(idx / 2) * SP * 1.2, 2]);
+          // Wings have six fifths of the normal spacing.
+          const u = Math.trunc(((W + 2 + (idx % 2) * 2) * FP * 3 + 2) / 5);
+          const depth = Math.trunc(((idx >> 1) * FP * 6 + 2) / 5);
+          local.push([side * u, front - depth, 2]);
         });
       }
     } else {
       // Box: a square; the rim holds melee and cavalry, the inside ranged, siege and the rest.
-      const outer = [...groups[0], ...groups[2]].length;
-      let L = Math.max(3, Math.ceil(Math.sqrt(ids.length)));
-      while (L * L < ids.length) L++;
+      const outer = groups[0].length + groups[2].length;
+      const L = Math.max(3, isqrt(ids.length - 1) + 1);
       const rim: [number, number][] = [], inside: [number, number][] = [];
       for (let j = 0; j < L; j++) for (let i = 0; i < L; i++) {
-        const p: [number, number] = [(i - (L - 1) / 2) * SP, ((L - 1) / 2 - j) * SP];
+        const p: [number, number] = [(2 * i - L + 1) * half, (L - 1 - 2 * j) * half];
         (i === 0 || j === 0 || i === L - 1 || j === L - 1 ? rim : inside).push(p);
       }
       const outerRoles = [0, 2], innerRoles = [1, 3, 4];
@@ -692,22 +700,16 @@ export class World {
         local.push([p[0], p[1], r]);
       }
     }
-    // To world space, nudging blocked slots to the nearest free tile.
-    const toWorld = (u: number, v: number): Waypoint => {
-      let sx = x + Math.trunc((rx * Math.round(u * 256) + fx * Math.round(v * 256)) / 256);
-      let sy = y + Math.trunc((ry * Math.round(u * 256) + fy * Math.round(v * 256)) / 256);
-      if (grid.blockedFp(sx, sy)) {
-        const f = grid.nearestFree(Math.floor(sx / FP), Math.floor(sy / FP));
-        if (f) { sx = f[0] * FP + FP / 2; sy = f[1] * FP + FP / 2; }
-      }
-      return { x: sx, y: sy };
-    };
+    const toWorld = (u: number, v: number): Waypoint => ({
+      x: x + Math.trunc((rx * u + fx * v) / FP),
+      y: y + Math.trunc((ry * u + fy * v) / FP),
+    });
     // Within each role, match units to slots left-to-right (by their sideways position), so lines do not cross.
     const out: Waypoint[] = new Array(ids.length);
     const across = (px: number, py: number) => Math.trunc(((px - cx) * rx + (py - cy) * ry) / FP);
     for (let r = 0; r < 5; r++) {
       const units = ids.map((_, i) => i).filter((i) => role(ids[i]) === r)
-        .sort((a, b) => across(e.x[ids[a]], e.y[ids[a]]) - across(e.x[ids[b]], e.y[ids[b]]) || ids[a] - ids[b]);
+        .sort((a, b) => across(fromX(a), fromY(a)) - across(fromX(b), fromY(b)) || ids[a] - ids[b]);
       const slots = local.filter((s) => s[2] === r).sort((a, b) => a[0] - b[0] || b[1] - a[1]);
       units.forEach((ui, k) => { const s = slots[k] ?? slots[slots.length - 1]; out[ui] = toWorld(s[0], s[1]); });
     }
@@ -767,30 +769,29 @@ export class World {
       case 'move': {
         const all = [...new Set(cmd.ids.filter(owned))].sort((a, b) => a - b);
         for (const id of all) { this.leaveBoarding(id); if (this.unloadAt.has(id)) this.unloadAt.delete(id); }
-        // Ships and land units form up separately on their own grids.
         this.takeOff(all);
         for (const ids of this.domains(all)) {
-        if (!ids.length) continue;
-        const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation);
-        this.setPace(ids, cmd.formation);
-        for (const id of ids) {
-          this.clearTask(id);
-          e.order[id] = Order.Move;
-          e.attackTarget[id] = -1;
-        }
-        if (cmd.queue) {
+          if (!ids.length) continue;
+          const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation, cmd.queue ? 'queued' : 'move');
+          const pace = this.marchPace(ids, cmd.formation);
+          const ready: number[] = [];
+          const goals: Waypoint[] = [];
           ids.forEach((id, i) => {
-            if (!e.moving[id]) this.startMove([id], [slots[i]]);
-            else {
+            this.clearTask(id);
+            e.order[id] = Order.Move;
+            e.attackTarget[id] = -1;
+            if (cmd.queue && e.moving[id]) {
               const q = this.orders.get(id) ?? [];
-              q.push(slots[i]);
+              q.push({ ...slots[i], pace });
               this.orders.set(id, q);
+              return;
             }
+            this.orders.delete(id);
+            this.setPace(id, pace);
+            ready.push(id);
+            goals.push(slots[i]);
           });
-        } else {
-          for (const id of ids) this.orders.delete(id);
-          this.startMove(ids, slots);
-        }
+          if (ready.length) this.startMove(ready, goals, !!pace);
         }
         break;
       }
@@ -847,19 +848,20 @@ export class World {
         for (const id of all) this.leaveBoarding(id);
         this.takeOff(all);
         for (const ids of this.domains(all)) {
-        if (!ids.length) continue;
-        const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation);
-        this.setPace(ids, cmd.formation);
-        ids.forEach((id, i) => {
-          this.clearTask(id);
-          this.orders.delete(id);
-          e.attackTarget[id] = -1;
-          // Units that cannot fight just walk there.
-          e.order[id] = ENTITY_DEFS[e.kind[id]].attack ? Order.AttackMove : Order.Move;
-          e.amX[id] = slots[i].x;
-          e.amY[id] = slots[i].y;
-        });
-        this.startMove(ids, slots);
+          if (!ids.length) continue;
+          const slots = this.formationSlots(ids, cmd.x, cmd.y, cmd.formation);
+          const pace = this.marchPace(ids, cmd.formation);
+          ids.forEach((id, i) => {
+            this.setPace(id, pace);
+            this.clearTask(id);
+            this.orders.delete(id);
+            e.attackTarget[id] = -1;
+            // Units that cannot fight just walk there.
+            e.order[id] = ENTITY_DEFS[e.kind[id]].attack ? Order.AttackMove : Order.Move;
+            e.amX[id] = slots[i].x;
+            e.amY[id] = slots[i].y;
+          });
+          this.startMove(ids, slots, !!pace);
         }
         break;
       }
@@ -1039,15 +1041,22 @@ export class World {
    * the army arrives together. Each gets its own speed back when it stops or starts to fight.
    */
   private readonly pace = new Map<number, number>();
-  private setPace(ids: number[], formation: Formation | undefined) {
+  private marchPace(ids: number[], formation?: Formation): number {
     const e = this.ents;
-    for (const id of ids) this.restorePace(id);
-    const land = ids.filter((id) => !ENTITY_DEFS[e.kind[id]].air && !ENTITY_DEFS[e.kind[id]].naval);
-    if (!formation || land.length < 2) return;
+    const def = ENTITY_DEFS[e.kind[ids[0]]];
+    if (!formation || ids.length < 2 || def.air || def.naval) return 0;
     let slowest = Infinity;
-    for (const id of land) slowest = Math.min(slowest, e.speed[id]);
-    for (const id of land) { this.pace.set(id, e.speed[id]); e.speed[id] = slowest; }
+    for (const id of ids) slowest = Math.min(slowest, this.pace.get(id) ?? e.speed[id]);
+    return slowest;
   }
+
+  private setPace(id: number, speed: number) {
+    this.restorePace(id);
+    if (!speed) return;
+    this.pace.set(id, this.ents.speed[id]);
+    this.ents.speed[id] = Math.min(speed, this.ents.speed[id]);
+  }
+
   private restorePace(id: number) {
     const base = this.pace.get(id);
     if (base === undefined) return;
@@ -1056,7 +1065,7 @@ export class World {
   }
   private paceSystem() {
     const e = this.ents;
-    for (const id of [...this.pace.keys()]) {
+    for (const id of this.pace.keys()) {
       if (!e.alive[id] || !e.moving[id] || e.attackTarget[id] >= 0) this.restorePace(id);
     }
   }
@@ -1066,11 +1075,15 @@ export class World {
    * line (melee front, ranged behind, siege at the back, cavalry on the wings), box (melee
    * outside, the rest inside) or column (narrow, for passes and fords).
    */
-  private formationSlots(ids: number[], x: number, y: number, formation?: Formation): Waypoint[] {
+  private formationSlots(ids: number[], x: number, y: number, formation?: Formation, intent: 'move' | 'queued' | 'converge' = 'converge'): Waypoint[] {
     const e = this.ents;
     const n = ids.length;
     const d0 = ENTITY_DEFS[e.kind[ids[0]]];
-    if (formation && n >= 2 && !d0.air && !d0.naval) return this.shapedSlots(ids, x, y, formation);
+    if (formation && n >= 2 && !d0.air && !d0.naval) {
+      const slots = this.shapedSlots(ids, x, y, formation, intent === 'queued');
+      this.clearBlockedSlots(slots);
+      return slots;
+    }
     const cols = Math.max(1, Math.ceil(isqrt(n * 100) / 10));
     const grid = this.gridOf(ids[0]);
     // Big units are kept apart by their collision radius (separation), not by wider formations:
@@ -1084,6 +1097,9 @@ export class World {
       for (const id of ids) widest = Math.max(widest, e.radius[id]);
       spacing = Math.max(spacing, widest * 2 + Math.round(FP * 0.3));
     }
+    // Loose attack-moves converge on a target, often a city. Reserving an outer
+    // ring here spreads the wave beyond capture range before combat starts.
+    const reserve = !naval && !d0.air && intent !== 'converge';
     const usedPts: [number, number][] = [];
     const slots: Waypoint[] = [];
     for (let i = 0; i < n; i++) {
@@ -1092,21 +1108,21 @@ export class World {
       const rowsTotal = Math.ceil(n / cols);
       let sx = x + (col * 2 - (cols - 1)) * (spacing >> 1);
       let sy = y + (row * 2 - (rowsTotal - 1)) * (spacing >> 1);
-      if (!ENTITY_DEFS[e.kind[ids[0]]].air && grid.blockedFp(sx, sy)) {
+      if (!reserve && !d0.air && grid.blockedFp(sx, sy)) {
         const f = grid.nearestFree(Math.floor(sx / FP), Math.floor(sy / FP));
         if (f) {
           let [fx, fy] = f;
           if (naval) {
-            // Slots pulled to the shore must still be a hull apart, or the ships jostle there forever.
             const alt = this.freeTileNear(grid, fx, fy, usedPts, spacing, 8);
             if (alt) [fx, fy] = alt;
           }
           sx = fx * FP + FP / 2; sy = fy * FP + FP / 2;
         }
       }
-      usedPts.push([sx, sy]);
+      if (naval) usedPts.push([sx, sy]);
       slots.push({ x: sx, y: sy });
     }
+    if (reserve) this.clearBlockedSlots(slots);
     // Match: sort units by (y, x) and slots by (y, x).
     const order = ids.map((_, i) => i).sort((a, b) => e.y[ids[a]] - e.y[ids[b]] || e.x[ids[a]] - e.x[ids[b]] || a - b);
     const sortedSlots = slots.map((_, i) => i).sort((a, b) => slots[a].y - slots[b].y || slots[a].x - slots[b].x || a - b);
@@ -1115,11 +1131,37 @@ export class World {
     return out;
   }
 
-  private startMove(ids: number[], slots: Waypoint[]): void {
+  /** Reserve the intact ranks first so displaced units cannot claim someone else's destination. */
+  private clearBlockedSlots(slots: Waypoint[]) {
+    const grid = this.grid;
+    if (!slots.some(s => grid.blockedFp(s.x, s.y))) return;
+    const reserved = new Set<number>();
+    for (const s of slots) {
+      if (!grid.blockedFp(s.x, s.y)) reserved.add(Math.floor(s.y / FP) * grid.size + Math.floor(s.x / FP));
+    }
+    for (const s of slots) {
+      if (!grid.blockedFp(s.x, s.y)) continue;
+      const tile = grid.nearestFree(Math.floor(s.x / FP), Math.floor(s.y / FP), 24, reserved);
+      if (!tile) continue;
+      reserved.add(tile[1] * grid.size + tile[0]);
+      s.x = tile[0] * FP + FP / 2;
+      s.y = tile[1] * FP + FP / 2;
+    }
+  }
+
+  private startMove(ids: number[], slots: Waypoint[], formed = false): void {
     const e = this.ents;
     let flow: FlowField | null = null;
     const flying = ENTITY_DEFS[e.kind[ids[0]]].air;
-    if (ids.length >= FLOW_GROUP_MIN && !flying) {
+    // Keep clear formation lanes straight. A shared field draws everyone to the
+    // same tile and wastes a full-map search on small adjustments in open ground.
+    const direct = formed && ids.length >= FLOW_GROUP_MIN && ids.every((id, i) => {
+      const { x, y } = slots[i];
+      return !this.grid.blockedFp(x, y) &&
+        this.grid.region(Math.floor(e.x[id] / FP), Math.floor(e.y[id] / FP)) === this.grid.region(Math.floor(x / FP), Math.floor(y / FP)) &&
+        this.grid.lineFree(e.x[id], e.y[id], x, y);
+    });
+    if (ids.length >= FLOW_GROUP_MIN && !flying && !direct) {
       // Group center target tile; shared field.
       let cx = 0, cy = 0;
       for (const s of slots) { cx += s.x; cy += s.y; }
@@ -1139,7 +1181,7 @@ export class World {
       e.repaths[id] = 0;
       e.bestDist[id] = 0x7fffffff;
       e.pathIdx[id] = 0;
-      if (flying) {
+      if (flying || direct) {
         this.paths.set(id, [slots[i].x, slots[i].y]);
       } else if (flow) {
         flow.refs++;
@@ -1171,18 +1213,20 @@ export class World {
     e.moving[id] = 0;
     this.paths.delete(id);
     this.releaseFlow(id);
+    const q = this.orders.get(id);
+    if (q && q.length) {
+      const next = q.shift()!;
+      if (!q.length) this.orders.delete(id);
+      this.setPace(id, next.pace);
+      this.startMove([id], [next]);
+      return;
+    }
     if (e.order[id] === Order.Move || e.order[id] === Order.AttackMove) {
       if (e.attackTarget[id] < 0) {
         e.order[id] = Order.None;
         e.guardX[id] = e.x[id];
         e.guardY[id] = e.y[id];
       }
-    }
-    const q = this.orders.get(id);
-    if (q && q.length) {
-      const next = q.shift()!;
-      if (!q.length) this.orders.delete(id);
-      this.startMove([id], [next]);
     }
   }
 
@@ -1232,7 +1276,10 @@ export class World {
       if (!t) {
         // Snap onto the final slot if it is free and close.
         const dx = e.tx[id] - e.x[id], dy = e.ty[id] - e.y[id];
-        if (dx * dx + dy * dy <= e.speed[id] * e.speed[id]) { e.x[id] = e.tx[id]; e.y[id] = e.ty[id]; }
+        if (dx * dx + dy * dy <= e.speed[id] * e.speed[id] &&
+            (ENTITY_DEFS[e.kind[id]].air || !grid.blockedFp(e.tx[id], e.ty[id]))) {
+          e.x[id] = e.tx[id]; e.y[id] = e.ty[id];
+        }
         this.arrive(id);
         continue;
       }
@@ -2838,11 +2885,18 @@ export class World {
     for (const [id, left] of this.assimilating) { mix(id); mix(left); }
     for (const p of this.projectiles) { mix(p.target); mix(p.ticks); mix(p.damage); }
     this.wild.mixInto(mix);
+    for (const brain of this.brains) brain.mixSearch(mix);
     const e = this.ents;
     for (let i = 0; i < e.count; i++) {
       if (!e.alive[i]) continue;
       mix(i); mix(e.kind[i]); mix(e.owner[i]); mix(e.x[i]); mix(e.y[i]); mix(e.hp[i]); mix(e.moving[i]);
       mix(e.tx[i]); mix(e.ty[i]);
+      if (this.pace.has(i)) { mix(e.speed[i]); mix(this.pace.get(i)!); }
+      const queued = this.orders.get(i);
+      if (queued) {
+        mix(queued.length);
+        for (const goal of queued) { mix(goal.x); mix(goal.y); mix(goal.pace); }
+      }
       mix(e.built[i]); mix(e.progress[i]); mix(e.task[i]); mix(e.target[i]); mix(e.slot[i]); mix(e.trainProgress[i]);
       mix(e.order[i]); mix(e.attackTarget[i]); mix(e.cooldown[i]); mix(e.hidden[i]); mix(e.carrier[i]); mix(e.fuel[i]); mix(e.landed[i]); mix(e.returning[i]);
     }

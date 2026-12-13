@@ -268,13 +268,15 @@ export class GameScene {
     return null;
   }
 
-  toScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
-    const v = new THREE.Vector3(x, y, z).project(this.camera.cam);
-    return {
-      x: (v.x * 0.5 + 0.5) * window.innerWidth,
-      y: (-v.y * 0.5 + 0.5) * window.innerHeight,
-      visible: v.z < 1,
-    };
+  private screenVector = new THREE.Vector3();
+
+  /** Callers scanning the army can reuse the result object for every entity. */
+  toScreen(x: number, y: number, z: number, out = { x: 0, y: 0, visible: false }) {
+    const v = this.screenVector.set(x, y, z).project(this.camera.cam);
+    out.x = (v.x * 0.5 + 0.5) * window.innerWidth;
+    out.y = (-v.y * 0.5 + 0.5) * window.innerHeight;
+    out.visible = v.z < 1;
+    return out;
   }
 }
 

@@ -11,6 +11,19 @@ export class Minimap {
   private base: HTMLCanvasElement;
   private px: number;
   private showOil = false;
+  // Bounded even when several villages come under attack together.
+  private alerts = Array.from({ length: 6 }, () => ({ x: 0, y: 0, until: 0 }));
+  private nextAlert = 0;
+
+  /** Mark a reported hit on our own unit, without revealing the attacker. */
+  markAttack(x: number, z: number) {
+    const a = this.alerts[this.nextAlert];
+    a.x = x * this.px;
+    a.y = z * this.px;
+    a.until = performance.now() + 7000;
+    this.nextAlert = (this.nextAlert + 1) % this.alerts.length;
+  }
+
 
   setOilVisible(v: boolean) {
     if (v === this.showOil) return;
@@ -24,14 +37,14 @@ export class Minimap {
   constructor(
     parent: HTMLElement,
     private map: MapData,
-    handlers: { jump: (x: number, z: number) => void; order: (x: number, z: number) => void },
+    handlers: { jump: (x: number, z: number) => void; order: (x: number, z: number, queue: boolean) => void },
   ) {
     this.px = 2; // canvas pixels per tile
     const s = map.size * this.px;
     this.canvas = document.createElement('canvas');
     this.canvas.width = this.canvas.height = s;
     this.canvas.setAttribute('aria-label', 'Minimap');
-    this.canvas.title = 'Click or drag to look around. Right-click to move selected units.';
+    this.canvas.title = 'Click or drag to look around. Right-click to move. Shift adds a waypoint.';
     parent.appendChild(this.canvas);
     this.ctx = this.canvas.getContext('2d')!;
     this.base = document.createElement('canvas');
@@ -52,7 +65,7 @@ export class Minimap {
       e.stopPropagation();
       const [x, z] = toTile(e);
       if (e.button === 0) { dragging = true; handlers.jump(x, z); }
-      if (e.button === 2) handlers.order(x, z);
+      if (e.button === 2) handlers.order(x, z, e.shiftKey);
     });
     window.addEventListener('mousemove', (e) => {
       if (!dragging) return;
@@ -60,6 +73,7 @@ export class Minimap {
       handlers.jump(Math.max(0, Math.min(map.size, x)), Math.max(0, Math.min(map.size, z)));
     });
     window.addEventListener('mouseup', () => (dragging = false));
+    window.addEventListener('blur', () => (dragging = false));
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
@@ -161,6 +175,20 @@ export class Minimap {
       ctx.stroke();
       ctx.strokeStyle = UI.text;
       ctx.lineWidth = 1.75;
+      ctx.stroke();
+    }
+    const now = performance.now();
+    const scale = this.canvas.width / 160;
+    for (const alert of this.alerts) {
+      if (alert.until <= now) continue;
+      const radius = (6 + (alert.until - now) % 1000 / 200) * scale;
+      ctx.beginPath();
+      ctx.arc(alert.x, alert.y, radius, 0, 2 * Math.PI);
+      ctx.strokeStyle = UI.void;
+      ctx.lineWidth = 3 * scale;
+      ctx.stroke();
+      ctx.strokeStyle = UI.danger;
+      ctx.lineWidth = 1.8 * scale;
       ctx.stroke();
     }
   }

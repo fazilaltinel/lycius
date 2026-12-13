@@ -334,7 +334,9 @@ export class MainMenu {
       ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],
       ['Online', 'Multiplayer: create a game and share its code, or join a friend\'s. The host picks the settings; the game starts when everyone is ready.'],
       ['Camera', 'Arrow keys or screen edges to pan, wheel to zoom, Home for your capital, Space for the selection.'],
-      ['Groups', 'Ctrl+1–9 sets a group, 1–9 selects it (twice to jump), "." finds idle citizens.'],
+      ['Groups', 'Ctrl+1–9 sets a group. Shift+1–9 adds the selection. Press its number or click the group to recall it, twice to centre.'],
+      ['Waypoints', 'Shift and right-click to add a move on the ground or minimap. Esc cancels targeting or goes back.'],
+      ['Shortcuts', 'Press . for an idle citizen or J for the last attack alert. Red rings mark recent alerts on the minimap.'],
     ];
     const list = el('div', 'help');
     for (const [k, v] of rows) {

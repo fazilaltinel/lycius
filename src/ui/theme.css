@@ -559,6 +559,22 @@ button:focus-visible, a:focus-visible { outline: 1px solid var(--focus); outline
 .dialog.loading { width: 360px; }
 .dialog.loading .progress { max-width: none; height: 6px; }
 
+.control-groups {
+  position: fixed; left: 96px; bottom: calc(var(--bottom-h) + 8px); z-index: 11;
+  display: flex; gap: 4px;
+}
+.group-btn, .order-hint {
+  height: 30px; padding: 0 8px; cursor: pointer; color: var(--text-1);
+  font: 600 var(--fs-md) var(--font-ui); background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius);
+}
+.group-btn:not([hidden]), .order-hint:not([hidden]) { display: flex; align-items: center; gap: 7px; }
+.group-btn kbd, .order-hint kbd { color: var(--accent); font: inherit; }
+.group-btn:hover, .order-hint:hover { border-color: var(--accent); }
+.group-btn[aria-pressed="true"] { border-color: var(--focus); color: var(--text); }
+.order-hint { position: fixed; right: 8px; bottom: calc(var(--bottom-h) + 8px); z-index: 11; }
+.order-hint svg { color: var(--accent); width: 18px; }
+.order-hint kbd { padding-left: 10px; margin-left: 4px; border-left: 1px solid var(--line-strong); }
+
 .idle-btn {
   position: fixed; left: 8px; bottom: calc(var(--bottom-h) + 8px); z-index: 11;
   display: none; align-items: center; gap: 6px; height: 30px; padding: 0 10px; cursor: pointer;
