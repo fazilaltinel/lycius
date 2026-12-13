@@ -34,6 +34,14 @@ export default defineConfig({
     name: 'lycius-public-files',
     apply: 'build',
     enforce: 'post',
+    // Start the shared animation library and rigs while the engine parses.
+    transformIndexHtml() {
+      return ['anims', 'ranger', 'peasant'].map(name => ({
+        tag: 'link',
+        attrs: { rel: 'preload', as: 'fetch', href: '/models/q/chars/' + name + '.glb', crossorigin: 'anonymous' },
+        injectTo: 'head' as const,
+      }));
+    },
     generateBundle(_, bundle) {
       // Use the actual output names, including workers and lazy chunks. A
       // change to an unversioned model must also produce a new worker.

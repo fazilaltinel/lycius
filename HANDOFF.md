@@ -276,6 +276,11 @@ Keep this sequence across sessions. The completed local work covers environment 
 - **Computer opponents (implemented locally).** See Computer opponents above for behaviour, comparison games and replay compatibility.
 - **Optimization and release preparation (implemented locally).** See Local release checks above. Maintainer review is next. No merge or deployment is authorized.
 
+### Further local work
+
+- Production HTML preloads three character assets during engine startup. Ground picking reuses its raycaster. A stationary camera reuses the minimap outline while dots continue updating. The local standard battle ran at 60 fps. A shadow reuse experiment gave the same 52–60 fps range in the heavy battle and was discarded. Sustained 60 fps on large battles and faster startup are still unproven.
+- Remaining work in sequence covers opponent strategies, sound, regional art, strategic options, learning and postgame tools, then multiplayer and replays. The maintainer authorized local implementation only.
+
 ## Where things stand
 
 - **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.

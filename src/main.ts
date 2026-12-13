@@ -1259,6 +1259,14 @@ function pickEntity(cx: number, cy: number): RenderEnt | null {
 let prevFrame = performance.now();
 let fpsAcc = 0, fpsFrames = 0, fps = 0;
 let nextMapDraw = 0;
+let mapView: { x: number; y: number }[] | null = null;
+const lastMapView = new Float64Array(8);
+function cameraChanged(x: number, y: number, z: number, targetY: number, width: number, bottom: number, top: number, revision: number) {
+  const v = lastMapView;
+  if (v[0] === x && v[1] === y && v[2] === z && v[3] === targetY && v[4] === width && v[5] === bottom && v[6] === top && v[7] === revision) return false;
+  v[0] = x; v[1] = y; v[2] = z; v[3] = targetY; v[4] = width; v[5] = bottom; v[6] = top; v[7] = revision;
+  return true;
+}
 /** Market prices per lot of 100 (TRADE_RESOURCES order), from the last snapshot. */
 let prices: number[] = TRADE_RESOURCES.map(() => BASE_PRICE);
 /** Ruins (deposit indices) already collected. */
@@ -1334,9 +1342,13 @@ function frame(now: number) {
     const { viewTop, viewBottom } = s.camera;
     const bottom = window.innerHeight - viewBottom;
     const right = window.innerWidth;
-    const corners = [s.pickGround(0, viewTop), s.pickGround(right, viewTop), s.pickGround(right, bottom), s.pickGround(0, bottom)];
-    const view = corners.every(Boolean) ? corners.map(p => ({ x: p!.x, y: p!.z })) : null;
-    minimap!.draw(s.entities.ents.values(), view, s.entities.selected);
+    const eye = s.camera.cam.position;
+    // The minimap dots move independently of its camera outline.
+    if (cameraChanged(eye.x, eye.y, eye.z, s.camera.target.y, right, bottom, viewTop, s.entities.revision)) {
+      const corners = [s.pickGround(0, viewTop), s.pickGround(right, viewTop), s.pickGround(right, bottom), s.pickGround(0, bottom)];
+      mapView = corners.every(Boolean) ? corners.map(p => ({ x: p!.x, y: p!.z })) : null;
+    }
+    minimap!.draw(s.entities.ents.values(), mapView, s.entities.selected);
   }
 
   updateMapTip(now);

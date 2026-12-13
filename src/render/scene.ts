@@ -249,10 +249,13 @@ export class GameScene {
     this.renderer.render(this.scene, cam);
   }
 
+  private pointer = new THREE.Vector2();
+  private raycaster = new THREE.Raycaster();
+
   /** Ray-march the heightfield to find the ground point under a screen pixel. */
   pickGround(clientX: number, clientY: number): THREE.Vector3 | null {
-    const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
-    const ray = new THREE.Raycaster();
+    const ndc = this.pointer.set((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
+    const ray = this.raycaster;
     ray.setFromCamera(ndc, this.camera.cam);
     const o = ray.ray.origin;
     const d = ray.ray.direction;
