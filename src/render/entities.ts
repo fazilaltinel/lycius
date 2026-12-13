@@ -418,6 +418,7 @@ export class EntityRenderer {
   revision = 0;
   /** Each player's current age (drives building architecture). */
   playerAges: number[] = [];
+  playerRegions: number[] = [];
   private rings = new HealthRings(CAP);
   private bigRings: THREE.InstancedMesh;
   private contacts: THREE.InstancedMesh;
@@ -884,7 +885,7 @@ export class EntityRenderer {
             this.fog.visibleAt(e.rx, e.rz) && (e.aux > 0 || e.production !== undefined)) {
           this.activity.production(e.kind, e.rx, y, e.rz, variant, e.aux, e.production ?? -1);
         }
-        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, variant, distant, e.build, damage)) {
+        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, variant, distant, e.build, damage, this.playerRegions[e.owner])) {
           this.models[e.kind]?.push(mat, tint);
         }
       } else if (def.air) {
@@ -971,7 +972,7 @@ export class EntityRenderer {
           const far = camera.position.distanceToSquared(v) > 31 * 31;
           const tool = this.activity && job && pose === Pose.Work && !far && this.fog.visibleAt(job.x, job.z)
             ? jobTool(job.kind, e.task === Task.Build) : undefined;
-          const phase = this.chars.push(e.kind, e.id, e, pose, now, mat, color, far, tool ? this.activity?.hand : undefined);
+          const phase = this.chars.push(e.kind, e.id, e, pose, now, mat, color, far, tool ? this.activity?.hand : undefined, this.playerRegions[e.owner]);
           if (tool) this.activity?.work(tool, e.facing, phase, e.id);
         } else {
           // Fallback for a missing character asset.
@@ -1060,7 +1061,7 @@ export class EntityRenderer {
       if (building) {
         mat.compose(v.set(e.rx, y - k * k * .88, e.rz), q, scl.set(1, 1 - k * k, 1));
         const distant = camera.position.distanceToSquared(v) > 65 * 65;
-        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, e.plot, distant, e.build, e.hp < e.maxHp * .43)) {
+        if (!this.architecture.push(e.kind, this.playerAges[e.owner] ?? 0, mat, tint, e.plot, distant, e.build, e.hp < e.maxHp * .43, this.playerRegions[e.owner])) {
           this.models[e.kind]?.push(mat, tint);
         }
       } else {

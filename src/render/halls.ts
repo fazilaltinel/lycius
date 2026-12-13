@@ -1,4 +1,4 @@
-import { ARCHITECTURE } from '../data/architecture';
+import { ARCHITECTURE, TRADITIONS } from '../data/architecture';
 import { BRAND } from '../data/palette';
 import { BOARD, GLASS, Masonry, STONE, TEAM } from './masonry';
 
@@ -9,9 +9,10 @@ const GLINT = '#78a3b2';
 /** Common construction details, shared by the city districts and their outlying buildings. */
 export class Halls extends Masonry {
   readonly p;
-  constructor(readonly age: number, readonly variant = 0) {
+  constructor(readonly age: number, readonly variant = 0, readonly region = 0) {
     super();
-    this.p = ARCHITECTURE[age];
+    const base = ARCHITECTURE[age], style = TRADITIONS[region];
+    this.p = style ? { ...base, roof: style.roof, trim: style.trim } : base;
   }
 
   flag(x: number, z: number, y: number, size = 1) {
@@ -22,10 +23,37 @@ export class Halls extends Masonry {
       const a = x + i * size * 0.15, b = a + size * 0.15;
       const u = z + (i % 2 ? 0.055 : 0), v = z + (i % 2 ? 0 : 0.055);
       const h = y + size * (0.5 - i * 0.024);
-      this.face([[a,h,u],[b,h-0.024,v],[b,h+size*0.26-0.024,v],[a,h+size*0.26,u]], TEAM, 0, 0.68);
-      this.face([[b,h-0.024,v],[a,h,u],[a,h+size*0.26,u],[b,h+size*0.26-0.024,v]], TEAM);
+      const band = TRADITIONS[this.region]?.band === i;
+      const cloth = band ? this.p.trim : TEAM;
+      this.face([[a,h,u],[b,h-0.024,v],[b,h+size*0.26-0.024,v],[a,h+size*0.26,u]], cloth, 0, 0.68);
+      this.face([[b,h-0.024,v],[a,h,u],[a,h+size*0.26,u],[b,h+size*0.26-0.024,v]], cloth);
     }
     this.motion = [0, 0, 0];
+  }
+
+  /** A pair of gate monuments frames the approach to a capital or wonder. */
+  monument(x: number, z: number, y: number) {
+    const { trim, roof, secondary } = this.p;
+    const metal = this.age >= 5 ? IRON : BRAND.bronze;
+    if (this.region === 1) {
+      this.box(x,z,y,.26,.26,.32,secondary,STONE);
+      for (const s of [-1,1]) this.box(x + s * .09,z,y + .32,.08,.26,.095,trim);
+    } else if (this.region === 2) {
+      this.round(x,z,y,.105,.43,trim,.079,8,STONE);
+      this.box(x,z,y + .43,.26,.26,.063,metal);
+    } else if (this.region === 3) {
+      this.round(x,z,y,.14,.2,secondary,.14,8);
+      this.round(x,z,y + .2,.195,.27,roof,.025,8);
+    } else if (this.region === 4) {
+      this.round(x,z,y,.125,.21,trim,.125,10);
+      this.round(x,z,y + .21,.16,.12,roof,.115,10);
+      this.round(x,z,y + .33,.115,.063,BRAND.bronze,.025,10);
+    } else if (this.region === 5) {
+      for (let i=0; i<4; i++) this.box(x,z,y + .1*i,.32-i*.05,.32-i*.05,.1,i%2 ? trim : secondary,STONE);
+    } else if (this.region === 6) {
+      for (const s of [-1,1]) this.box(x+s*.092,z,y,.063,.16,.38,trim);
+      this.slope(x,z,y+.38,.32,.25,.18,.09,.08,roof);
+    }
   }
 
   cypress(x: number, z: number, h: number) {
@@ -89,8 +117,9 @@ export class Halls extends Masonry {
       }
       for (let a = 0.12; a < w; a += 0.22) this.box(x - w / 2 + a, z + d / 2, y - 0.095, 0.062, 0.16, 0.06, SHADE);
     } else if (age < 6) {
-      const h = Math.min(d, 1.4) * [0, 0.3, 0.6, 0.38, 0.41, 0.32][age];
-      const ridge = age === 2 || age === 5 ? w : w - Math.min(w * 0.7, d * 0.69);
+      const style = TRADITIONS[this.region];
+      const h = (style?.pitch ?? 1) * Math.min(d, 1.4) * [0, 0.3, 0.6, 0.38, 0.41, 0.32][age];
+      const ridge = style && age < 5 ? w * style.ridge : age === 2 || age === 5 ? w : w - Math.min(w * 0.7, d * 0.69);
       this.box(x, z, y, w + 0.13, d + 0.13, 0.045, age === 1 ? p.trim : SHADE);
       if (age === 4) {
         this.slope(x, z, y + 0.045, w + 0.13, d + 0.13, h, w * 0.76, d * 0.55, covering);

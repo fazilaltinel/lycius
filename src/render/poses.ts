@@ -129,10 +129,18 @@ function animate(material: THREE.Material, atlas: PoseAtlas, horse: boolean, dep
       transformed.y += (fract(stride.w) - .5) * smoothstep(.18, .87, transformed.y);
     `);
     if (!depth) shader.vertexShader = shader.vertexShader.replace('#include <color_vertex>', `
-      float seed = floor(stride.w) / 7.;
+      float region = floor(stride.w / 8.);
+      float seed = mod(floor(stride.w), 8.) / 7.;
       vec3 coat = mix(vec3(.42, .36, .34), vec3(1.4, 1.06, .74), seed);
       vec3 natural = mix(vec3(.87 + .21 * seed), coat, isHorse);
       vec3 clothTint = mix(instanceColor.rgb, vec3(.17, .135, .094), .14) * mix(.78, 1.22, seed);
+      // Weave contrast bands through tunics and shield fronts in rest space.
+      if (region > .5 && isHorse < .5 && cloth > .5) {
+        float band = position.y + (mod(region, 3.) - 1.) * position.x;
+        float braid = 1. - smoothstep(.015, .062, abs(band - .52));
+        vec3 thread = mod(region, 2.) > .5 ? vec3(.73,.49,.22) : vec3(.82,.74,.54);
+        clothTint = mix(clothTint, thread, braid * .68);
+      }
       vec3 dyed = color * mix(natural, clothTint, cloth);
       if (isHorse > .5) {
         // Keep the mane dark on greys. Markings stay fixed to the rest pose.

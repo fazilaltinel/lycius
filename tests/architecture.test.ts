@@ -12,6 +12,22 @@ const matrix = new Matrix4();
 const tint = new Color('red');
 
 describe('age architecture', () => {
+  it('shares national capital geometry only within a tradition', () => {
+    const group = new Group();
+    const models = new Architecture(group, new FogLayer(4));
+    for (let region = 1; region <= 6; region++) {
+      for (let i = 0; i < 2; i++) models.push(E.City, 2, matrix, tint, 2, false, 1000, false, region);
+    }
+    const cities = group.children as InstancedMesh[];
+    expect(cities).toHaveLength(6);
+    expect(new Set(cities.map(c => c.geometry)).size).toBe(6);
+    for (const city of cities) {
+      expect(city.count).toBe(2);
+      expect(city.geometry.index!.count / 3).toBeLessThan(3500);
+      expect(city.geometry.attributes.position.array.every(Number.isFinite)).toBe(true);
+    }
+  });
+
   it('keeps the meshes finite, inside their lots and within triangle budgets', () => {
     for (const kind of kinds) {
       const group = new Group();

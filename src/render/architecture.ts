@@ -80,9 +80,12 @@ export class Architecture {
   }
 
   push(kind: EntityKind, age: number, matrix: THREE.Matrix4, tint: THREE.Color,
-    variant = 0, distant = false, progress = 1000, damaged = false) {
+    variant = 0, distant = false, progress = 1000, damaged = false, region = 0) {
     const def = ENTITY_DEFS[kind];
     if (!def.building) return false;
+    // Limit additional batches to civic buildings and monuments.
+    if (!def.wonder && kind !== EntityKind.City && kind !== EntityKind.Library &&
+        kind !== EntityKind.Market && kind !== EntityKind.Barracks) region = 0;
     const build = builders[kind];
     const service = !build && !def.wonder;
     const stage = progress < 1000 ? 1 + Math.floor(progress / 334) : 0;
@@ -96,15 +99,18 @@ export class Architecture {
     }
     // Distant towns keep their distinctive roofs but omit small trim and the ambient effects.
     const key = stage ? -(def.footprint * 4 + stage) :
-      ((kind * AGES.length + age) * 3 + variant) * 4 + Number(distant) * 2 + Number(damaged);
+      (((kind * 7 + region) * AGES.length + age) * 3 + variant) * 4 + Number(distant) * 2 + Number(damaged);
     let mesh = this.meshes.get(key);
     if (!mesh) {
       let geo = geometry.get(key);
       if (!geo) {
-        const m = new Halls(age, variant);
+        const m = new Halls(age, variant, stage ? 0 : region);
         if (stage) site(m, def.footprint, stage);
         else if (build) build(m);
-        else if (def.wonder) landmark(m, kind);
+        else if (def.wonder) {
+          landmark(m, kind);
+          if (region) for (const sign of [-1, 1]) m.monument(sign * 1.12, 1.72, .088);
+        }
         else serviceYard(m, def.footprint);
         if (damaged) {
           for (let i = 0; i < 18; i++) {

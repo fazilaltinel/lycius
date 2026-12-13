@@ -314,7 +314,7 @@ export class CharacterBank {
   end() { for (const m of this.all) m.end(); }
 
   /** Use one phase for a character's body, clothing and mount. */
-  push(kind: EntityKind, id: number, state: MotionState, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false, hand?: THREE.Vector3) {
+  push(kind: EntityKind, id: number, state: MotionState, pose: Pose, now: number, mat: THREE.Matrix4, color: THREE.Color, far = false, hand?: THREE.Vector3, region = 0) {
     const look = LOOKS[kind]!;
     const key = look.rig === 'citizen' && id % 3 === 1 && this.bodies.has('citizenF') ? 'citizenF' : look.rig;
     const r = rigs.get(key)!;
@@ -330,7 +330,8 @@ export class CharacterBank {
     }
     const f = Math.floor(time), next = (f + 1) % count;
     const sway = pose === Pose.Idle ? Math.sin(now * 0.0029 + id) * 0.009 : 0;
-    const variation = ((id * 5) & 7) + 0.5 + sway;
+    // Keep the existing stride layout. Eight tonal variants fit per region.
+    const variation = region * 8 + ((id * 5) & 7) + 0.5 + sway;
     this.bodies.get(key)!.push(mat, color, pose, f, next, time - f, variation, far, source);
     this.gear[kind]?.push(mat, color, pose, f, next, time - f, variation, far, source);
     if (look.mount) this.riders?.push(mat, color, pose, f, next, time - f, variation, far, source);

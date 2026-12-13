@@ -190,6 +190,7 @@ export function city(m: Halls) {
       m.box(x, 1.76, y, 0.22, 0.24, 0.32, p.trim, STONE);
       m.box(x, 1.76, y + 0.32, 0.26, 0.27, 0.062, BRAND.bronze);
       m.flag(x, 1.76, y + 0.382, 1.19);
+      if (m.region) m.monument(s * .88, 1.76, y);
     }
   }
   if (age === 1 || age === 3) {

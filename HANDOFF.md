@@ -285,6 +285,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - Six mirrored Hard games at high resources split Kutaria versus Tauria, with Lydora winning twice against Hattora and Ankyria twice against Gordia on time. This is too small a sample to justify price changes. The game score now layers age-dependent rhythm over the pad and responds to nearby audible combat. The effects bus plays short unit acknowledgements and sampled camera ambience. No new audio downloads.
 
+- National roof materials, proportions, gate monuments, woven standards and uniform trim vary by nation. The development architecture gallery has a Nation selector. Regional geometry is batched by tradition for the city, market, barracks, library and wonders. Other structures keep their shared meshes.
+
 ## Where things stand
 
 - **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.

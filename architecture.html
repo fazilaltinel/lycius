@@ -34,6 +34,7 @@
     <label>State <select id="condition"><option>Completed</option><option>Alternate</option><option>Capital</option><option>Construction</option><option>Damaged</option></select></label>
     <label>View <select id="view"><option value="23">Three-quarter</option><option value="0">Front</option><option value="145">Rear</option></select></label>
     <label>Climate <select id="climate"></select></label>
+    <label>Nation <select id="region"><option value="0">Base</option></select></label>
     <label>Team <select id="team"></select></label>
   </header>
   <main></main>
@@ -46,6 +47,9 @@
     import { FogLayer } from './src/render/fog';
     import { ENTITY_DEFS } from './src/data/entities';
     import { DAYLIGHT } from './src/render/daylight';
+    import { NATIONS } from './src/data/nations';
+    const region = document.querySelector('#region');
+    NATIONS.forEach((n, i) => region.add(new Option(n.name, String(i + 1))));
     import { AGES } from './src/data/ages';
     import { PLAYER_COLORS } from './src/data/players';
 
@@ -106,7 +110,7 @@
         const age = AGES[(def.minAge ?? 0) + (wonders ? 0 : index)];
         models.begin();
         models.push(k, age.id, matrix, tint, state === 'Alternate' ? 1 : state === 'Capital' ? 2 : 0,
-          false, state === 'Construction' ? 550 : 1000, state === 'Damaged');
+          false, state === 'Construction' ? 550 : 1000, state === 'Damaged', Number(region.value));
         models.end();
         renderer.render(scene, camera);
         const figure = document.createElement('figure');

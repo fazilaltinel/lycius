@@ -32,7 +32,7 @@ import { CURSORS, CursorKind } from './ui/cursors';
 import { sound } from './audio/sound';
 import { openSettings, settings } from './ui/settings';
 import { listSaves, markGameEnded, pruneSaves, readSave, SaveData, writeSave } from './net/saves';
-import { nationOf } from './data/nations';
+import { NATIONS, nationOf } from './data/nations';
 import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
@@ -446,6 +446,7 @@ function handleEvent(ev: SimEvent) {
 function start(m: Extract<FromWorker, { t: 'ready' }>) {
   setOwnerColors(setup.players.map((p) => p.color));
   scene = new GameScene(canvas, m.map);
+  scene.entities.playerRegions = setup.players.map(p => NATIONS.indexOf(nationOf(p.nation)) + 1);
   // An id reused for another entity leaves every control group.
   scene.entities.onReplaced = (id) => { for (const [n, ids] of groups) groups.set(n, ids.filter((x) => x !== id)); };
   mapData = m.map;
