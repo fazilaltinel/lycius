@@ -651,20 +651,11 @@ button:focus-visible, a:focus-visible { outline: 1px solid var(--focus); outline
 .al-track { height: 2px; background: rgba(228, 211, 178, 0.14); }
 .al-track i { display: block; height: 100%; width: 0; background: var(--bronze); transition: width 200ms linear; }
 
-/* ---------- menu film: grade, vignette and cuts ---------- */
+/* The horizon stays sharp. A single saved frame dissolves between building generations. */
+#intro-grade, #intro-dissolve { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 2; }
+#intro-dissolve { opacity: 0; }
 #intro-grade {
-  position: fixed; inset: 0; z-index: 2; pointer-events: none;
-  background:
-    radial-gradient(ellipse 80% 90% at 64% 48%, rgba(0, 0, 0, 0) 60%, rgba(12, 9, 6, 0.3) 100%),
-    linear-gradient(180deg, rgba(255, 205, 140, 0.06), rgba(255, 180, 100, 0.03));
-}
-#intro-fade { position: fixed; inset: 0; z-index: 3; pointer-events: none; background: #0f0c09; opacity: 0; }
-/* Tilt-shift: the top and bottom of the film fall softly out of focus, as over a model town. */
-#intro-tilt {
-  position: fixed; inset: 0; z-index: 2; pointer-events: none;
-  backdrop-filter: blur(2.2px); -webkit-backdrop-filter: blur(2.2px);
-  mask-image: linear-gradient(180deg, #000 0%, transparent 30%, transparent 72%, #000 100%);
-  -webkit-mask-image: linear-gradient(180deg, #000 0%, transparent 30%, transparent 72%, #000 100%);
+  background: radial-gradient(ellipse 72% 80% at 62% 47%, transparent 50%, rgba(10, 16, 20, .38));
 }
 
 /* Lobby map preview: the real map for the chosen style, size, seed and players. */

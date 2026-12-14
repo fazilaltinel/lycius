@@ -36,12 +36,15 @@ export class GameScene {
   private water: Water;
   private trees: ReturnType<typeof buildTerrain>['trees'];
   private listeners = new AbortController();
+  private pixelRatioLimit: number;
   private clockStart = performance.now();
 
-  /** `shared`: draw with an existing renderer (the menu film keeps one for several places). */
+  /** `shared`: draw with an existing renderer (the menu owns its renderer). */
   constructor(canvas: HTMLCanvasElement, readonly map: MapData, shared?: THREE.WebGLRenderer) {
     this.renderer = shared ?? new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // The full-screen menu runs continuously, including on high-density displays.
+    this.pixelRatioLimit = shared ? 1.25 : 2;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.pixelRatioLimit));
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -90,7 +93,7 @@ export class GameScene {
     const { signal } = this.listeners;
     this.camera = new RtsCamera(shared ? null : canvas, map.size, signal);
     this.unwatch = settings.watch((s) => this.applySettings(s));
-    // Backdrop resizes its shared renderer once for the active shot.
+    // Backdrop owns the menu resize listener.
     if (!shared) {
       this.resize();
       window.addEventListener('resize', () => this.resize(), { signal });
@@ -156,7 +159,7 @@ export class GameScene {
   resize() {
     const w = window.innerWidth;
     const h = window.innerHeight;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2) * this.resolution * this.dynScale);
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.pixelRatioLimit) * this.resolution * this.dynScale);
     this.renderer.setSize(w, h, false);
     this.camera.resize(w, h);
   }
@@ -239,11 +242,12 @@ export class GameScene {
     } else this.sun.position.set(focus.x - 30, focus.y + 60, focus.z + 22);
     this.sun.target.position.copy(focus);
     const seconds = (now - this.clockStart) / 1000;
+    this.daylight.clouds.set(-seconds * .00145, -seconds * .00053, .29);
     this.trees.update(cam, seconds);
     this.water.update(seconds);
     this.fog.update(dt);
     this.updateRoads();
-    this.entities.update(now, tickMs, cam);
+    this.entities.update(now, tickMs, cam, true);
     this.animals.update(dt, now, tickMs, this.entities.view);
     this.effects.update(dt);
     this.renderer.render(this.scene, cam);

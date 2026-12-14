@@ -817,7 +817,7 @@ export class EntityRenderer {
     xAxis: new THREE.Vector3(1, 0, 0),
   };
 
-  update(now: number, tickMs: number, camera: THREE.Camera) {
+  update(now: number, tickMs: number, camera: THREE.Camera, cinematic = false) {
     const dt = Math.max(0, Math.min(100, now - this.lastDraw));
     const helm = 1 - Math.exp(-dt * 0.009);
     const steering = 1 - Math.exp(-dt * 0.012), turning = 1 - Math.exp(-dt * 0.024);
@@ -877,7 +877,7 @@ export class EntityRenderer {
         if (e.kind === EntityKind.Dock) q.setFromAxisAngle(up, this.dockFacing(e));
         else q.identity();
         mat.compose(v.set(e.rx, y, e.rz), q, one);
-        const distant = camera.position.distanceToSquared(v) > 65 * 65;
+        const distant = !cinematic && camera.position.distanceToSquared(v) > 65 * 65;
         const tint = e.build >= 1000 ? (this.colors[e.owner] ?? this.colors[0]) : this.scaffold;
         const variant = this.plot(e);
         const damage = e.maxHp > 0 && e.hp < e.maxHp * 0.43;
