@@ -4,6 +4,7 @@ import {
   SCIENCE_BUILD_PCT, scaleCost, techCost, TECHS,
 } from '../data/tech';
 import { RESOURCES, ResourceBag, START_RESOURCES, StartResources } from '../data/resources';
+import { HOLD_SECONDS, Objective, PACT_RATE } from '../data/treaties';
 import { DepositKind, MapSize, MapType, RARE_INCOME } from '../data/terrain';
 import { BASE_PRICE, PRICE_DRIFT_EVERY, PRICE_MAX, PRICE_MIN, PRICE_STEP, sellPrice, TRADE_LOT, TRADE_RESOURCES, TradeResource } from '../data/market';
 import { StampedCommand, Formation } from './commands';
@@ -58,6 +59,7 @@ export interface GameSetup {
   startResources: StartResources;
   /** Minutes; 0 or missing = no limit. At the limit the highest-scoring team wins. */
   timeLimit?: number;
+  objective?: Objective;
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;
@@ -104,6 +106,9 @@ export interface PlayerState {
   /** Current unit kind for each upgrade line. */
   tiers: Record<UnitLine, EntityKind>;
   defeated: boolean;
+  offers: number;
+  sites: number;
+  held: number;
   stats: PlayerStats;
   /** Nation and wonder modifiers. */
   mods: Mods;
@@ -144,7 +149,7 @@ export type SimEvent =
   | { t: 'defeat'; owner: number }
   | { t: 'capitalLost'; owner: number; by: number; city: number; ticks: number; x: number; y: number }
   | { t: 'capitalRetaken'; owner: number; city: number; x: number; y: number }
-  | { t: 'victory'; team: number; reason: 'conquest' | 'score' }
+  | { t: 'victory'; team: number; reason: 'conquest' | 'score' | 'dominion' | 'wonders' }
   | { t: 'launch'; owner: number; x: number; y: number; tx: number; ty: number; ticks: number; missile: 'rocket' | 'cruise' | 'nuke' }
   | { t: 'nuke'; owner: number; x: number; y: number; radius: number }
   | { t: 'blast'; owner: number; x: number; y: number }
@@ -436,6 +441,7 @@ export class World {
       defeated: false,
       nukesFired: 0,
       embargoUntil: 0,
+      offers: 0, sites: 0, held: 0,
       stats: { unitsTrained: 0, unitsLost: 0, kills: 0, buildingsBuilt: 0, buildingsLost: 0, buildingsRazed: 0, citiesCaptured: 0 },
       tiers: { heavy: EntityKind.Spearman, ranged: EntityKind.Bowman, cavalry: EntityKind.Rider, siege: EntityKind.Catapult, armor: EntityKind.ArmoredCar, naval: EntityKind.Galley, fighter: EntityKind.Biplane, bomber: EntityKind.Bomber, heli: EntityKind.Gunship, antiair: EntityKind.AAGun },
     }));
@@ -657,7 +663,7 @@ export class World {
     // Fixed-point slot positions: u to the right, v forward; tagged with the role they take.
     const local: [number, number, number][] = [];
     const half = FP >> 1;
-    if (formation === 'line' || formation === 'column') {
+    if (formation === 'line' || formation === 'column' || formation === 'wedge') {
       const W = formation === 'column' ? 3 : Math.max(4, Math.min(16, isqrt(ids.length * 3 - 1) + 1));
       const ranks: [number, number[]][] = [];
       // With cavalry alone there is no infantry centre to leave open.
@@ -666,7 +672,10 @@ export class World {
       for (const r of order) for (let k = 0; k < groups[r].length; k += W) ranks.push([r, groups[r].slice(k, k + W)]);
       ranks.forEach(([r, row], i) => {
         const v = (ranks.length - 1 - 2 * i) * half;
-        row.forEach((_, k) => local.push([(2 * k - row.length + 1) * half, v, r]));
+        row.forEach((_, k) => {
+          const u = (2 * k - row.length + 1) * half;
+          local.push([u, formation === 'wedge' ? v + (W >> 1) * half - Math.abs(u) : v, r]);
+        });
       });
       if (wings) {
         // Cavalry on both wings, level with the front ranks.
@@ -743,6 +752,7 @@ export class World {
     if (this.tick % VIS_EVERY === 0) this.updateVisibility();
     this.strikeSystem();
     if (this.tick % 20 === 0) this.checkElimination();
+    if (this.setup.objective && this.setup.objective !== 'off' && this.tick % TICK_HZ === 0 && this.winnerTeam === -1) this.checkObjective();
     if (this.setup.timeLimit && this.tick === this.setup.timeLimit * 60 * TICK_HZ && this.winnerTeam === -1) this.endOnScore();
     for (const b of this.brains) b.tick(this.tick, (cmd) => this.aiPending.push({ tick: this.tick + 1, player: b.player, cmd }));
   }
@@ -974,6 +984,22 @@ export class World {
         if (!(b >= 0 && b < e.count && e.alive[b] && e.owner[b] === c.player && e.kind[b] === EntityKind.MissileSilo && e.built[b])) return;
         this.launch(b, cmd.x, cmd.y, cmd.missile ?? 'nuke');
         break;
+      }
+      case 'pact':
+      case 'gift': {
+        const a = this.players[c.player], b = this.players[cmd.target];
+        if (!Number.isInteger(cmd.target) || !b || a === b || a.defeated || b.defeated) return;
+        if (cmd.type === 'pact') {
+          if (cmd.offer === true) a.offers |= 1 << b.id;
+          else if (cmd.offer === false) a.offers &= ~(1 << b.id);
+          return;
+        }
+        const r = cmd.resource;
+        if (a.setup.team !== b.setup.team || !TRADE_RESOURCES.includes(r) || a.res[r] < TRADE_LOT) return;
+        if (this.embargoed(a.id) || this.embargoed(b.id) || (r === 'oil' && Math.min(a.age, b.age) < 5)) return;
+        a.res[r] -= TRADE_LOT;
+        b.res[r] += TRADE_LOT;
+        return;
       }
       case 'trade': {
         const r = TRADE_RESOURCES.indexOf(cmd.resource);
@@ -1659,6 +1685,7 @@ export class World {
       const pl = this.players[p];
       for (const r of RESOURCES) pl.rawRates[r] = 0;
     }
+    let markets = 0;
     for (let b = 0; b < e.count; b++) {
       if (!e.alive[b] || !e.built[b]) continue;
       const g = ENTITY_DEFS[e.kind[b]].gather;
@@ -1666,7 +1693,14 @@ export class World {
       const crew = g.auto ? g.slots : Math.min(e.workers[b], g.slots);
       // Under nuclear embargo nobody trades with you: markets earn nothing.
       if (e.kind[b] === EntityKind.Market && this.embargoed(e.owner[b])) continue;
+      if (e.kind[b] === EntityKind.Market) markets |= 1 << e.owner[b];
       if (crew) this.players[e.owner[b]].rawRates[g.resource] += crew * g.rate;
+    }
+    for (const a of this.players) {
+      if (!a.offers || a.defeated || !(markets & (1 << a.id))) continue;
+      for (const b of this.players) {
+        if (!b.defeated && (a.offers & markets & (1 << b.id)) && (b.offers & (1 << a.id))) a.rawRates.wealth += PACT_RATE;
+      }
     }
     this.huntingSystem();
     this.fishingSystem();
@@ -1783,6 +1817,38 @@ export class World {
       this.events.push({ t: 'assimilated', id, owner: e.owner[id], x: e.x[id], y: e.y[id] });
     }
     if (joined) this.recomputeTerritory();
+  }
+
+  /** Count sites by team. A tie at the deadline is settled by the lowest team number. */
+  private checkObjective(): void {
+    const mode = this.setup.objective;
+    if (mode !== 'dominion' && mode !== 'wonders') return;
+    const totals = new Map<number, number>();
+    const add = (owner: number) => {
+      const p = this.players[owner];
+      if (!p || p.defeated) return;
+      const team = p.setup.team;
+      totals.set(team, (totals.get(team) ?? 0) + 1);
+    };
+    let goal = 2;
+    if (mode === 'dominion') {
+      let total = 0;
+      for (const d of this.map.deposits) if (RARE_INCOME[d.kind]) {
+        total++;
+        add(this.territory.ownerAt(d.x, d.y));
+      }
+      goal = (total >> 1) + 1;
+    } else {
+      const e = this.ents;
+      for (let i = 0; i < e.count; i++) if (e.alive[i] && e.built[i] && ENTITY_DEFS[e.kind[i]].wonder) add(e.owner[i]);
+    }
+    for (const p of this.players) {
+      const team = p.setup.team;
+      p.sites = totals.get(team) ?? 0;
+      p.held = p.sites >= goal ? p.held + 1 : 0;
+      if (p.held >= HOLD_SECONDS && (this.winnerTeam < 0 || team < this.winnerTeam)) this.winnerTeam = team;
+    }
+    if (this.winnerTeam >= 0) this.events.push({ t: 'victory', team: this.winnerTeam, reason: mode });
   }
 
   /** Rare resources pay whoever holds the land they lie on. */
@@ -2875,6 +2941,9 @@ export class World {
     };
     mix(this.tick);
     mix(this.doomsday);
+    for (const p of this.players) if (p.offers || p.sites || p.held || (this.setup.objective && this.setup.objective !== 'off')) {
+      mix(p.id); mix(p.offers); mix(p.sites); mix(p.held); mix(this.setup.objective === 'wonders' ? 2 : this.setup.objective === 'dominion' ? 1 : 0);
+    }
     for (const st of this.strikes) { mix(st.x); mix(st.y); mix(st.ticks); mix(st.spec.kind); }
     for (const [b, n] of this.nukes) { mix(b); mix(n); }
     for (const [b, n] of this.rockets) { mix(b); mix(n); }

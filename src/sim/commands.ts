@@ -1,10 +1,12 @@
 import type { TradeResource } from '../data/market';
 /** Army formations, as in RoN: the shape a group takes and holds while it marches. */
-export type Formation = 'line' | 'box' | 'column';
+export type Formation = 'line' | 'box' | 'column' | 'wedge';
 
 // Every player and AI action enters the sim as a command. In solo play the
 // queue is local; in multiplayer the same commands travel over lockstep.
 export type Command =
+  | { type: 'pact'; target: number; offer: boolean }
+  | { type: 'gift'; target: number; resource: TradeResource }
   | { type: 'move'; ids: number[]; x: number; y: number; queue?: boolean; formation?: Formation }
   | { type: 'stop'; ids: number[] }
   /** Place a building and send citizens to construct it. */

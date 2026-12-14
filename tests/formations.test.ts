@@ -68,3 +68,16 @@ describe('formations', () => {
     for (const id of ids) expect(e.speed[id]).toBe(own.get(id));
   });
 });
+
+it('advances the centre of a wedge ahead of both wings', () => {
+  const w = new World(setup());
+  const s = w.map.starts[0];
+  const ids = [-1, 0, 1].map(k => w.spawnAt(EntityKind.Hoplite, 0, (s.x + k) * FP, (s.y - 6) * FP));
+  const [left, centre, right] = ids;
+  let row = s.y - 10;
+  while (row > 2 && (w.grid.blocked(s.x, row - 1) || w.grid.blocked(s.x - 1, row) || w.grid.blocked(s.x + 1, row))) row--;
+  const x = s.x * FP, y = row * FP;
+  w.step([{ tick: 1, player: 0, cmd: { type: 'move', ids, x, y, formation: 'wedge' } }]);
+  expect(w.ents.ty[centre]).toBeLessThan(w.ents.ty[left]);
+  expect(w.ents.ty[right]).toBe(w.ents.ty[left]);
+});

@@ -295,7 +295,10 @@ html, body {
 @keyframes slide-in { from { opacity: 0; transform: translateX(-8px); } to { opacity: 1; transform: none; } }
 
 /* ---------- teams panel ---------- */
+.team-actions:not([hidden]) { display: flex; gap: 5px; margin: 2px 0 6px; }
+.team-actions .btn, .team-actions .input { padding: 3px 7px; font-size: 13px; min-width: 0; width: auto; }
 .teams-panel {
+  max-height: 78vh; overflow: auto;
   position: fixed; top: calc(var(--topbar-h) + 10px); right: 10px; z-index: 12;
   width: 280px; padding: 10px 12px 12px;
   background: var(--panel); border: 1px solid var(--line-strong); border-radius: var(--radius);

@@ -1,5 +1,6 @@
 import { NATIONS, nationId, nationOf } from '../data/nations';
 import { flagSvg } from './flags';
+import { OBJECTIVES, Objective } from '../data/treaties';
 import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
 import { openSettings } from './settings';
@@ -38,6 +39,7 @@ export class MainMenu {
     mapType: 'anatolian-plateau' as MapType,
     mapSize: 'medium' as MapSize,
     startResources: 'deathmatch' as StartResources,
+    objective: 'off' as Objective,
     timeLimit: 0,
     startAge: 0,
     /** Nuclear weapons allowed from this minute (-1 never, 0 from the start). */
@@ -227,6 +229,7 @@ export class MainMenu {
     row('No attacks', segmented(PEACE_OPTIONS, String(this.settings.peaceMinutes), (v) => { this.settings.peaceMinutes = Number(v); }));
     row('Elimination', eliminationPick(this.settings.elimination, (v) => { this.settings.elimination = v as 'standard' | 'sudden' | 'cities'; }));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(this.settings.nukesAfter), (v) => { this.settings.nukesAfter = Number(v); }));
+    row('Extra victory', segmented(OBJECTIVES, this.settings.objective, (v) => { this.settings.objective = v as Objective; }));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(this.settings.timeLimit), (v) => { this.settings.timeLimit = Number(v); }));
     set.appendChild(grid);
     const preview = el('section', 'lobby-sec terrain-preview');
@@ -254,6 +257,7 @@ export class MainMenu {
         mapType: this.settings.mapType,
         mapSize: this.settings.mapSize,
         startResources: this.settings.startResources,
+        objective: this.settings.objective,
         timeLimit: this.settings.timeLimit || undefined,
         nukesAfter: this.settings.nukesAfter,
         elimination: this.settings.elimination,

@@ -253,7 +253,7 @@ export class Hud {
     score.innerHTML = ICONS.trophy;
     this.scoreEl = el('span', 'num', '0');
     score.appendChild(this.scoreEl);
-    this.attachTooltip(score, () => ({ title: 'Score', key: '', desc: 'Units, buildings, cities, wonders, ages, research and victories in battle. Decides the game when a time limit runs out. Click to see the teams and every player\'s score.' }));
+    this.attachTooltip(score, () => ({ title: 'Score', key: '', desc: 'Units, buildings, cities, wonders, ages, research and victories in battle. Decides the game when a time limit runs out. Click for teams, scores, trade pacts and supplies.' }));
     this.doomEl = el('div', 'stat doom');
     this.doomEl.innerHTML = `${ICONS.nuke}<span class="num"></span>`;
     this.doomEl.style.display = 'none';

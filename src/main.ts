@@ -207,6 +207,15 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     me = m.players[LOCAL];
     scene.entities.playerAges = m.players.map((p) => p.age);
     hud.playerAges = scene.entities.playerAges;
+    for (let i = 0; i < m.players.length; i++) {
+      const p = m.players[i], prev = lastPlayers[i];
+      if (prev && ((p.offers & ~prev.offers) & (1 << LOCAL))) {
+        hud.feed(`${nationOf(setup.players[i].nation).name} ${me.offers & (1 << i) ? 'accepted your trade pact' : 'offers a trade pact'}`, 'info', () => teamsPanel?.show());
+      }
+      if (p.held && !prev?.held && setup.players.findIndex(x => x.team === setup.players[i].team) === i) {
+        hud.feed(`Team ${setup.players[i].team} holds the objective. Two minutes to victory.`, 'warn', () => teamsPanel?.show());
+      }
+    }
     lastPlayers = m.players;
     queues = m.queues;
     for (const q of queues) {
@@ -396,7 +405,7 @@ function handleEvent(ev: SimEvent) {
       void markGameEnded();
       spectate();
       clearSeat();
-      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL);
+      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL, ev.reason);
       break;
     }
     case 'launch': {
@@ -484,7 +493,7 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   });
   hud.onMenu = () => pauseMenu!.toggle();
   // Who is with whom: opened by clicking the score in the top bar.
-  teamsPanel = new TeamsPanel(uiRoot, setup, LOCAL);
+  teamsPanel = new TeamsPanel(uiRoot, setup, LOCAL, cmd => send({ t: 'cmd', cmd }));
   hud.onTeams = () => teamsPanel!.toggle();
   setupInput();
   refreshCommands();
@@ -569,6 +578,7 @@ function refreshCommands() {
         ['line', 'Z', 'formLine', 'Line formation', 'Melee in front, ranged behind, siege at the back, cavalry on the wings. The army marches at the pace of its slowest unit.'],
         ['box', 'X', 'formBox', 'Box formation', 'Melee and cavalry on the outside guard ranged units and siege inside. Marches together.'],
         ['column', 'C', 'formColumn', 'Column formation', 'A narrow column for passes, fords and roads. Marches together.'],
+        ['wedge', 'B', 'formWedge', 'Wedge formation', 'Advance with a pointed front. Infantry leads, with ranged units and siege behind.'],
         [null, 'V', 'formLoose', 'Loose', 'No formation: every unit moves at its own speed.'],
       ];
       for (const [f, key, icon, title, desc] of forms) buttons.push({ id: `form:${f ?? 'loose'}`, key, icon, title, desc, enabled: true, on: formation === f });

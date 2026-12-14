@@ -287,6 +287,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - National roof materials, proportions, gate monuments, woven standards and uniform trim vary by nation. The development architecture gallery has a Nation selector. Regional geometry is batched by tradition for the city, market, barracks, library and wonders. Other structures keep their shared meshes.
 
+- **Trade and objectives.** The score opens bilateral market offers and allied gifts. A mutual pact between operating markets adds 15 wealth/min per side before caps, suspends during an embargo and leaves teams and combat unchanged. Computer players accept allies or agree while building up. Optional victory by majority of rare deposits or two finished wonders requires 120 consecutive one-second samples per team. Conquest and time limits still apply. Wedge (B) leads with the centre. Use matching client builds online.
+
 ## Where things stand
 
 - **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.

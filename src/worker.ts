@@ -112,6 +112,7 @@ function snapshot() {
         researching: [...w.researching(p.id)],
         pop: w.population(p.id),
         defeated: p.defeated,
+        offers: p.offers, sites: p.sites, held: p.held,
         stats: { ...p.stats },
         score: w.score(p.id),
         popCap: w.popCap(p.id),

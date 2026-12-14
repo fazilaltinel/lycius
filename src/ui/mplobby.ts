@@ -1,3 +1,4 @@
+import { OBJECTIVES, Objective } from '../data/treaties';
 import { AGES } from '../data/ages';
 import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { NATIONS, nationId, nationOf } from '../data/nations';
@@ -24,6 +25,7 @@ interface RoomSettings {
   startResources: StartResources;
   startAge: number;
   mapVisibility: 'normal' | 'explored' | 'revealed';
+  objective: Objective;
   timeLimit: number;
   nukesAfter: number;
   peaceMinutes: number;
@@ -53,7 +55,7 @@ export const PEACE_OPTIONS: [string, string][] = [['0', 'Off'], ['5', 'First 5 m
 
 const DEFAULTS: RoomSettings = {
   mapType: 'anatolian-plateau', mapSize: 'medium', startResources: 'deathmatch', startAge: 0,
-  mapVisibility: 'normal', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, elimination: 'standard', seed: 1,
+  mapVisibility: 'normal', objective: 'off', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, elimination: 'standard', seed: 1,
 };
 
 const pick = <T extends string | number>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
@@ -69,6 +71,7 @@ export function roomSettings(raw: Record<string, unknown>): RoomSettings {
     startResources: pick(raw.startResources, ['normal', 'high', 'deathmatch'] as const, DEFAULTS.startResources),
     startAge: pick(raw.startAge, [0, 1, 2, 3, 4, 5, 6, 7], 0),
     mapVisibility: pick(raw.mapVisibility, ['normal', 'explored', 'revealed'] as const, 'normal'),
+    objective: pick(raw.objective, ['off', 'dominion', 'wonders'] as const, 'off'),
     timeLimit: pick(raw.timeLimit, [0, 30, 45, 60, 90], 0),
     nukesAfter: pick(raw.nukesAfter, [20, 40, 0, -1], 20),
     elimination: pick(raw.elimination, ['standard', 'sudden', 'cities'] as const, 'standard'),
@@ -85,6 +88,7 @@ export function setupFromRoom(slots: SlotInfo[], raw: Record<string, unknown>): 
     mapType: st.mapType,
     mapSize: st.mapSize,
     startResources: st.startResources,
+    objective: st.objective,
     timeLimit: st.timeLimit || undefined,
     startAge: st.startAge || undefined,
     mapVisibility: st.mapVisibility,
@@ -502,6 +506,7 @@ export class MultiplayerScreen {
     row('No attacks', segmented(PEACE_OPTIONS, String(st.peaceMinutes), (v) => change({ peaceMinutes: Number(v) })));
     row('Elimination', eliminationPick(st.elimination, (v) => change({ elimination: v as RoomSettings['elimination'] })));
     row('Nuclear weapons', segmented([['20', 'After 20 min'], ['40', 'After 40 min'], ['0', 'Anytime'], ['-1', 'Off']], String(st.nukesAfter), (v) => change({ nukesAfter: Number(v) })));
+    row('Extra victory', segmented(OBJECTIVES, st.objective, (v) => change({ objective: v as Objective })));
     row('Time limit', segmented([['0', 'None'], ['30', '30 min'], ['45', '45 min'], ['60', '60 min'], ['90', '90 min']], String(st.timeLimit), (v) => change({ timeLimit: Number(v) })));
     if (!isHost) grid.querySelectorAll('select, button').forEach((b) => ((b as HTMLButtonElement).disabled = true));
     set.appendChild(grid);

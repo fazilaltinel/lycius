@@ -51,6 +51,9 @@ export interface PlayerSnap {
   pop: number;
   popCap: number;
   defeated: boolean;
+  offers: number;
+  sites: number;
+  held: number;
   stats: PlayerStats;
   score: number;
   /** What the next rocket and nuke cost (costs rise with each one held or fired). */

@@ -111,13 +111,15 @@ export function showEndScreen(
   winnerName?: string,
   /** This machine's player number (not 0 in online games). */
   local = 0,
+  reason?: string,
 ): HTMLElement {
   document.querySelectorAll('.overlay.end').forEach((o) => o.remove());
   const root = el('div', 'overlay show end');
   const card = el('div', 'dialog wide');
   const won = result === 'win' || result === 'score-win';
   const title = result === 'armageddon' ? 'Armageddon' : won ? 'Victory' : 'Defeat';
-  const sub = {
+  const sub = reason === 'wonders' ? 'The winning team held two wonders for two minutes.'
+    : reason === 'dominion' ? 'The winning team held a majority of rare sites for two minutes.' : {
     win: 'Every rival city has fallen.',
     loss: winnerName ? `Your last city fell. ${winnerName} won the game.` : 'Your last city has fallen.',
     'score-win': 'Time is up, and your score leads.',

@@ -115,6 +115,11 @@ export class AiPlayer {
     if ((tick + this.offset) % this.profile.think !== 0) return;
     const v = this.view();
     if (!v.cities.length) return;
+    const self = this.w.players[this.player];
+    for (const other of this.w.players) {
+      if (other.defeated || !(other.offers & (1 << self.id)) || (self.offers & (1 << other.id))) continue;
+      if (other.setup.team === self.setup.team || this.mode === 'build-up') issue({ type: 'pact', target: other.id, offer: true });
+    }
     this.scout(v, issue);
     this.economy(v, issue);
     this.construct(v, issue);
@@ -466,7 +471,7 @@ export class AiPlayer {
     const needArmy = this.profile.counters && me.age >= 5 && (v.army.length < this.waveSize() || me.res.metal < 1500);
     if (!needArmy && !building.some((b) => ENTITY_DEFS[e.kind[b]].wonder)) {
       const owned = v.buildings.filter((b) => ENTITY_DEFS[e.kind[b]].wonder).length;
-      if (owned < 1 + Math.floor(me.age / 2)) {
+      if (owned < (w.setup.objective === 'wonders' ? 2 : 1) + Math.floor(me.age / 2)) {
         for (const k of WONDERS) {
           const d = ENTITY_DEFS[k];
           if ((d.minAge ?? 0) > me.age || w.wonderTaken(k)) continue;
