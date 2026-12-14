@@ -60,6 +60,8 @@ export interface GameSetup {
   /** Minutes; 0 or missing = no limit. At the limit the highest-scoring team wins. */
   timeLimit?: number;
   objective?: Objective;
+  /** Single-player coaching, ignored by the simulation. */
+  guided?: boolean;
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;

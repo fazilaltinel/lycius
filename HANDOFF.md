@@ -289,6 +289,8 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - **Trade and objectives.** The score opens bilateral market offers and allied gifts. A mutual pact between operating markets adds 15 wealth/min per side before caps, suspends during an embargo and leaves teams and combat unchanged. Computer players accept allies or agree while building up. Optional victory by majority of rare deposits or two finished wonders requires 120 consecutive one-second samples per team. Conquest and time limits still apply. Wedge (B) leads with the centre. Use matching client builds online.
 
+- **Guided match and reports.** A solo Ancient start against an easy rival has ten minutes of peace and eight dismissible lessons. Unit tips use damage overrides and the counter table. Reports show score, population and kills from the first available snapshot (after loading a save, from that point onward), starting at 15-second intervals and thinning after 480 samples.
+
 ## Where things stand
 
 - **Checks:** GitHub Actions typechecks, tests and builds every push and pull request (`.github/workflows/checks.yml`), in both public repositories.

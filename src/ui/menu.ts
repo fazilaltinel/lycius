@@ -100,6 +100,13 @@ export class MainMenu {
       cont.addEventListener('click', () => this.onLoad(latest.id));
     });
     item('sword', 'Skirmish', 'Play against the computer', () => this.showSkirmish()).classList.add('featured');
+    item('knowledge', 'Guided match', 'Learn by playing against an easy rival', () => this.onStart({
+      seed: 42, mapType: 'anatolian-plateau', mapSize: 'small', startResources: 'high', guided: true,
+      peaceMinutes: 10, elimination: 'standard', players: [
+        { nation: 'tauria', color: 0, team: 1, ai: false },
+        { nation: 'kutaria', color: 2, team: 2, ai: true, difficulty: 'easy' },
+      ],
+    }));
     item('archive', 'Load game', 'Saved and autosaved games', () => this.showLoad());
     const seat = loadSeat();
     item('pop', 'Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));

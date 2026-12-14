@@ -1,3 +1,4 @@
+import type { BattleReport } from './report';
 import { nationOf } from '../data/nations';
 import { flagSvg } from './flags';
 import { PLAYER_COLORS } from '../data/players';
@@ -112,6 +113,7 @@ export function showEndScreen(
   /** This machine's player number (not 0 in online games). */
   local = 0,
   reason?: string,
+  report?: BattleReport,
 ): HTMLElement {
   document.querySelectorAll('.overlay.end').forEach((o) => o.remove());
   const root = el('div', 'overlay show end');
@@ -120,8 +122,8 @@ export function showEndScreen(
   const title = result === 'armageddon' ? 'Armageddon' : won ? 'Victory' : 'Defeat';
   const sub = reason === 'wonders' ? 'The winning team held two wonders for two minutes.'
     : reason === 'dominion' ? 'The winning team held a majority of rare sites for two minutes.' : {
-    win: 'Every rival city has fallen.',
-    loss: winnerName ? `Your last city fell. ${winnerName} won the game.` : 'Your last city has fallen.',
+    win: 'Your team defeated every rival nation.',
+    loss: winnerName ? `${winnerName} won the game.` : 'Your nation has fallen.',
     'score-win': 'Time is up, and your score leads.',
     'score-loss': 'Time is up, and a rival leads on score.',
     armageddon: 'The doomsday clock struck midnight. Nobody wins.',
@@ -137,12 +139,17 @@ export function showEndScreen(
     const name = i === local ? 'You' : setup.players[i].name ?? `Computer ${i}`;
     const nation = nationOf(ps.nation).name;
     const tr = el('tr', p.defeated ? 'out' : '');
-    tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].tint}"></span><span class="flag-sm">${flagSvg(ps.nation)}</span>${name}<span class="muted"> · ${nation}</span></td>` +
+    tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].tint}"></span><span class="flag-sm">${flagSvg(ps.nation)}</span><span class="player-name"></span><span class="muted"> · ${nation}</span></td>` +
       `<td>${p.score.toLocaleString('en-US')}</td><td>${p.stats.unitsTrained}</td><td>${p.stats.kills}</td><td>${p.stats.unitsLost}</td><td>${p.stats.buildingsRazed}</td><td>${p.stats.citiesCaptured}</td>`;
+    tr.querySelector('.player-name')!.textContent = name;
     body.appendChild(tr);
   });
   t.appendChild(body);
   card.appendChild(t);
+  if (report) {
+    report.sample(seconds, players, true);
+    card.append(report.chart());
+  }
   const row = el('div', 'dialog-actions');
   if (onWatch) {
     const w = el('button', 'btn ghost', '<span>Keep watching</span>');

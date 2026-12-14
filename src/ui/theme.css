@@ -297,6 +297,17 @@ html, body {
 /* ---------- teams panel ---------- */
 .team-actions:not([hidden]) { display: flex; gap: 5px; margin: 2px 0 6px; }
 .team-actions .btn, .team-actions .input { padding: 3px 7px; font-size: 13px; min-width: 0; width: auto; }
+.lesson {
+  position: fixed; top: calc(var(--topbar-h) + 12px); right: 12px; z-index: 9;
+  width: min(310px, 45vw); padding: 12px; background: var(--panel);
+  border: 1px solid var(--line-strong); border-radius: var(--radius);
+  font-size: var(--fs-sm); line-height: 1.5; color: var(--text-2);
+}
+.lesson strong { display: block; font: 600 var(--fs-lg) var(--font-ui); color: var(--bronze); margin-bottom: 5px; }
+.lesson-actions { display: flex; gap: 4px; margin-top: 10px; }
+.lesson-actions .btn { padding: 0 8px; }
+.lesson-actions .btn[hidden] { display: none; }
+.match-chart canvas { display: block; width: 100%; margin-top: 8px; }
 .teams-panel {
   max-height: 78vh; overflow: auto;
   position: fixed; top: calc(var(--topbar-h) + 10px); right: 10px; z-index: 12;

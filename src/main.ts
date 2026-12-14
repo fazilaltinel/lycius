@@ -13,7 +13,7 @@ import { AIR_DEFENSES, airDefenseFor, canAfford, CITIZEN_BUILDS, ENTITY_DEFS, En
 import { isMissile, missileBlock, MISSILE_SHIELD, missileSpec } from './data/missiles';
 import { LIBRARY_LINES, lineTechId, MAX_LINE_LEVEL, TECH_BASE, techCost, TECHS } from './data/tech';
 import { AGES } from './data/ages';
-import { RESOURCE_LABEL, ResourceId } from './data/resources';
+import { RESOURCES, RESOURCE_LABEL, ResourceId } from './data/resources';
 import { FromWorker, PlayerSnap, QueueSnap, ToWorker } from './protocol';
 import { checkPlacement, footprintRect, PlacementContext, snapBuilding } from './sim/placement';
 import { colorOf, setOwnerColors } from './data/players';
@@ -37,6 +37,8 @@ import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
+import { BattleReport } from './ui/report';
+import { Guide, counterTip } from './ui/guide';
 import { TeamsPanel } from './ui/teams';
 import { CITY_NAMES } from './data/cities';
 import { mapStyle, RANDOM_MAP } from './data/maps';
@@ -156,6 +158,8 @@ let gameOver = false;
 let teamsPanel: TeamsPanel | null = null;
 /** The no-attack period was running at the last snapshot (to announce its end once). */
 let peaceWas = false;
+let guide: Guide | null = null;
+const report = new BattleReport();
 let lastPlayers: PlayerSnap[] = [];
 
 let saveIsAuto = false;
@@ -217,6 +221,8 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
       }
     }
     lastPlayers = m.players;
+    report.sample(m.tick / TICK_HZ, m.players);
+    guide?.update(me, LOCAL, scene.entities.ents, scene.entities.selected);
     queues = m.queues;
     for (const q of queues) {
       const factory = scene.entities.ents.get(q.building);
@@ -388,7 +394,7 @@ function handleEvent(ev: SimEvent) {
         void markGameEnded();
         // Out of the game: the whole map opens up so you can watch the rest.
         spectate();
-        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {}, undefined, LOCAL);
+        showEndScreen(uiRoot, 'loss', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, () => {}, undefined, LOCAL, undefined, report);
       } else if (ev.owner !== LOCAL) {
         hud!.feed(`${setup.players[ev.owner]?.name ?? `Computer ${ev.owner}`} has been defeated`, 'info');
       }
@@ -405,7 +411,7 @@ function handleEvent(ev: SimEvent) {
       void markGameEnded();
       spectate();
       clearSeat();
-      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL, ev.reason);
+      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL, ev.reason, report);
       break;
     }
     case 'launch': {
@@ -443,7 +449,7 @@ function handleEvent(ev: SimEvent) {
         gameOver = true;
         clearSeat();
         void markGameEnded();
-        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL);
+        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL, undefined, report);
       }
       break;
     case 'attrition':
@@ -490,6 +496,13 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
     quit: () => quitToMenu(),
     settings: () => openSettings(uiRoot),
     save: () => send({ t: 'save' }),
+  });
+  if (setup.guided) guide = new Guide(uiRoot, e => {
+    scene!.entities.selected.clear();
+    scene!.entities.selected.add(e.id);
+    scene!.camera.lookAt(e.rx, e.rz + 4);
+    menu = 'root';
+    disarm();
   });
   hud.onMenu = () => pauseMenu!.toggle();
   // Who is with whom: opened by clicking the score in the top bar.
@@ -637,7 +650,7 @@ function refreshCommands() {
         }
         buttons.push({
           id: `train:${base}`, key: keys[i], icon: iconFor(k), title: `Train ${d.name.toLowerCase()}`,
-          desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : `${d.desc} Shift+click queues 5.`,
+          desc: locked ? `Requires the ${AGES[d.minAge!].name}. ${d.desc}` : `${d.desc}${counterTip(d)} Shift+click queues 5.`,
           enabled: !locked, cost: d.cost, time: d.time, badge: n || undefined,
         });
         if (line) {
@@ -775,6 +788,11 @@ function techButton(tech: number, key: string): CommandButton {
   const prereq = t.type === 'line' ? p.levels[t.line!] === t.level! - 1 : t.type === 'upgrade' ? p.tiers[t.unitLine!] === t.from
     : t.type === 'shield' ? p.levels.military >= MAX_LINE_LEVEL : p.age === t.age;
   let desc = t.desc;
+  if (t.type === 'age') {
+    const unlocks = Object.values(ENTITY_DEFS).filter(d => d.minAge === t.age + 1 && d.building && !d.wonder);
+    if (unlocks.length) desc += ` New buildings include ${unlocks.slice(0, 3).map(d => d.name).join(', ')}.`;
+  } else if (t.type === 'upgrade' && t.to !== undefined) desc += counterTip(ENTITY_DEFS[t.to]);
+  else if (t.line === 'commerce' && RESOURCES.some(r => p.rawRates[r] > p.rates[r])) desc += ' Your workers are already hitting a gather cap.';
   if (busy) desc = `In progress. ${desc}`;
   else if (ageLocked) desc = `Requires the ${AGES[t.age].name}. ${desc}`;
   else if (!prereq && t.type === 'shield') desc = `Requires Military ${MAX_LINE_LEVEL}. ${desc}`;
