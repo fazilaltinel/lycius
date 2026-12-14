@@ -20,6 +20,7 @@ export class TeamsPanel {
   private rows = new Map<number, HTMLElement>();
 
   private offers = 0;
+  private players?: PlayerSnap[];
   private controls = new Map<number, HTMLButtonElement>();
   private progress = new Map<number, HTMLElement>();
 
@@ -37,7 +38,7 @@ export class TeamsPanel {
     for (const team of teams) {
       const members = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === team);
       const mine = team === myTeam;
-      const title = mine ? (members.length > 1 ? 'Your team' : 'You') : rivals > 1 ? `Enemy team ${team}` : 'Enemy team';
+      const title = local < 0 ? `Team ${team}` : mine ? (members.length > 1 ? 'Your team' : 'You') : rivals > 1 ? `Enemy team ${team}` : 'Enemy team';
       const group = el('div', `teams-group${mine ? ' mine' : ''}`);
       group.appendChild(el('div', 'teams-title', title));
       for (const { p, i } of members) {
@@ -45,7 +46,7 @@ export class TeamsPanel {
         const sw = el('span', 'teams-swatch');
         sw.style.background = colorOf(i).tint;
         const flag = el('span', 'teams-flag', flagSvg(p.nation));
-        const who = i === local ? (p.name ? `${p.name} (you)` : 'You') : p.name ?? `Computer ${i}`;
+        const who = i === local ? (p.name ? `${p.name} (you)` : 'You') : p.name ?? (p.ai ? `Computer ${i}` : `Player ${i + 1}`);
         const nation = nationOf(p.nation).name;
         const detail = p.ai ? `${nation} · ${DIFFICULTY[p.difficulty ?? 'moderate']}` : nation;
         const text = el('span', 'teams-text');
@@ -61,7 +62,7 @@ export class TeamsPanel {
           group.append(progress);
           this.progress.set(i, progress);
         }
-        if (i !== local) {
+        if (local >= 0 && i !== local) {
           const actions = el('div', 'team-actions');
           const pact = el('button', 'btn', 'Offer trade');
           pact.onclick = () => issue({ type: 'pact', target: i, offer: !(this.offers & (1 << i)) });
@@ -90,6 +91,7 @@ export class TeamsPanel {
 
   show() {
     this.el.classList.add('show');
+    if (this.players) this.update(this.players);
   }
 
   hide() {
@@ -103,7 +105,8 @@ export class TeamsPanel {
 
   /** Scores, and defeated players marked. */
   update(players: PlayerSnap[]) {
-    this.offers = players[this.local].offers;
+    this.players = players;
+    this.offers = players[this.local]?.offers ?? 0;
     if (!this.open) return;
     for (const [i, row] of this.rows) {
       const p = players[i], pact = this.controls.get(i), progress = this.progress.get(i);

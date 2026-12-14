@@ -19,6 +19,7 @@ export interface PauseHandlers {
   quit: () => void;
   settings: () => void;
   save: () => void;
+  watching: () => boolean;
 }
 
 /** In-game menu (F10). In solo play the game pauses while it is open; online it keeps running, and there is no speed or saving. */
@@ -81,7 +82,8 @@ export class PauseMenu {
       this.h.save();
       saveBtn.querySelector('span')!.textContent = 'Saved';
     });
-    if (this.online) saveBtn.style.display = 'none';
+    if (this.online || this.h.watching()) saveBtn.style.display = 'none';
+    if (this.h.watching()) sur.style.display = 'none';
     btn('Settings', 'ghost wide', () => this.h.settings());
     btn('Quit to main menu', 'ghost wide', () => this.h.quit());
     this.root.appendChild(card);
@@ -119,8 +121,8 @@ export function showEndScreen(
   const root = el('div', 'overlay show end');
   const card = el('div', 'dialog wide');
   const won = result === 'win' || result === 'score-win';
-  const title = result === 'armageddon' ? 'Armageddon' : won ? 'Victory' : 'Defeat';
-  const sub = reason === 'wonders' ? 'The winning team held two wonders for two minutes.'
+  const title = result === 'armageddon' ? 'Armageddon' : local < 0 ? 'Match over' : won ? 'Victory' : 'Defeat';
+  const sub = local < 0 && winnerName ? `${winnerName} won the game.` : reason === 'wonders' ? 'The winning team held two wonders for two minutes.'
     : reason === 'dominion' ? 'The winning team held a majority of rare sites for two minutes.' : {
     win: 'Your team defeated every rival nation.',
     loss: winnerName ? `${winnerName} won the game.` : 'Your nation has fallen.',
@@ -136,7 +138,7 @@ export function showEndScreen(
   const body = el('tbody');
   players.forEach((p, i) => {
     const ps = setup.players[i];
-    const name = i === local ? 'You' : setup.players[i].name ?? `Computer ${i}`;
+    const name = i === local ? 'You' : ps.name ?? (ps.ai ? `Computer ${i}` : `Player ${i + 1}`);
     const nation = nationOf(ps.nation).name;
     const tr = el('tr', p.defeated ? 'out' : '');
     tr.innerHTML = `<td><span class="swatch" style="background:${PLAYER_COLORS[ps.color].tint}"></span><span class="flag-sm">${flagSvg(ps.nation)}</span><span class="player-name"></span><span class="muted"> · ${nation}</span></td>` +

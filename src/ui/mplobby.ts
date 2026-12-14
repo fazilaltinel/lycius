@@ -1,4 +1,5 @@
 import { OBJECTIVES, Objective } from '../data/treaties';
+import { Chat } from './chat';
 import { AGES } from '../data/ages';
 import { MAP_STYLES, mapStyle, RANDOM_MAP } from '../data/maps';
 import { NATIONS, nationId, nationOf } from '../data/nations';
@@ -25,6 +26,7 @@ interface RoomSettings {
   startResources: StartResources;
   startAge: number;
   mapVisibility: 'normal' | 'explored' | 'revealed';
+  observer: number;
   objective: Objective;
   timeLimit: number;
   nukesAfter: number;
@@ -55,7 +57,7 @@ export const PEACE_OPTIONS: [string, string][] = [['0', 'Off'], ['5', 'First 5 m
 
 const DEFAULTS: RoomSettings = {
   mapType: 'anatolian-plateau', mapSize: 'medium', startResources: 'deathmatch', startAge: 0,
-  mapVisibility: 'normal', objective: 'off', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, elimination: 'standard', seed: 1,
+  mapVisibility: 'normal', observer: -1, objective: 'off', timeLimit: 0, nukesAfter: 20, peaceMinutes: 0, elimination: 'standard', seed: 1,
 };
 
 const pick = <T extends string | number>(v: unknown, allowed: readonly T[], fallback: T): T => (allowed.includes(v as T) ? (v as T) : fallback);
@@ -71,6 +73,7 @@ export function roomSettings(raw: Record<string, unknown>): RoomSettings {
     startResources: pick(raw.startResources, ['normal', 'high', 'deathmatch'] as const, DEFAULTS.startResources),
     startAge: pick(raw.startAge, [0, 1, 2, 3, 4, 5, 6, 7], 0),
     mapVisibility: pick(raw.mapVisibility, ['normal', 'explored', 'revealed'] as const, 'normal'),
+    observer: pick(raw.observer, [0, 1, 2, 3] as const, -1),
     objective: pick(raw.objective, ['off', 'dominion', 'wonders'] as const, 'off'),
     timeLimit: pick(raw.timeLimit, [0, 30, 45, 60, 90], 0),
     nukesAfter: pick(raw.nukesAfter, [20, 40, 0, -1], 20),
@@ -80,10 +83,25 @@ export function roomSettings(raw: Record<string, unknown>): RoomSettings {
   };
 }
 
+/** Resolve unassigned seats in room order, reserving every explicit choice first. */
+function roomNations(slots: SlotInfo[]) {
+  const used = new Set(slots.map(s => s.nation));
+  return slots.map(s => {
+    if (s.nation) return nationId(s.nation);
+    const id = (NATIONS.find(n => !used.has(n.id)) ?? NATIONS[0]).id;
+    used.add(id);
+    return id;
+  });
+}
+
 /** The game setup for a started online game: the same on every machine. */
 export function setupFromRoom(slots: SlotInfo[], raw: Record<string, unknown>): GameSetup {
   const st = roomSettings(raw);
+  const nations = roomNations(slots);
+  const active = slots.filter((_, i) => i !== st.observer);
+  const watching = slots[st.observer]?.kind === 'human' && new Set(active.map(s => s.team)).size >= 2;
   return {
+    observerSlot: watching ? st.observer : undefined,
     seed: st.seed,
     mapType: st.mapType,
     mapSize: st.mapSize,
@@ -95,9 +113,9 @@ export function setupFromRoom(slots: SlotInfo[], raw: Record<string, unknown>): 
     nukesAfter: st.nukesAfter,
     elimination: st.elimination,
     peaceMinutes: st.peaceMinutes || undefined,
-    players: slots.map((s, i) => ({
+    players: (watching ? active : slots).map((s) => ({
       name: s.name,
-      nation: nationId(s.nation || NATIONS[i % NATIONS.length].id),
+      nation: nations[slots.indexOf(s)],
       color: ((s.color % PLAYER_COLORS.length) + PLAYER_COLORS.length) % PLAYER_COLORS.length,
       team: Math.max(1, Math.min(4, s.team)),
       ai: s.kind === 'ai',
@@ -115,6 +133,7 @@ const AMOUNT = ['scarce', 'uncommon', 'average', 'plenty'];
 export class MultiplayerScreen {
   private client: NetClient | null = null;
   private room: Room | null = null;
+  private chat = new Chat(text => this.client?.send({ t: 'chat', text }));
   private preview = new MapPreview();
   private error = '';
   /** The server can't take players right now (or can't be reached): show the friendly notice. */
@@ -222,8 +241,7 @@ export class MultiplayerScreen {
         this.error = '';
         // Joining: take a nation nobody else has.
         if (first && !m.slots[m.you].nation) {
-          const taken = new Set(m.slots.map((s) => s.nation));
-          const nation = (NATIONS.find((n) => !taken.has(n.id)) ?? NATIONS[0]).id;
+          const nation = roomNations(m.slots)[m.you];
           this.client?.send({ t: 'slot', nation, color: this.freeColor(m, nationOf(nation).colorIndex, m.you) });
         }
         // Creating: share the default settings with a fresh map seed.
@@ -233,6 +251,9 @@ export class MultiplayerScreen {
         this.render();
         break;
       }
+      case 'chat':
+        this.chat.add(m.from, m.text);
+        break;
       case 'seat':
         this.seat = { server: settings.get().server, code: m.code, token: m.token, at: Date.now() };
         break;
@@ -423,9 +444,11 @@ export class MultiplayerScreen {
     sec.appendChild(el('div', 'label', 'Players'));
     const table = el('div', 'slots');
     table.appendChild(el('div', 'slot hdr', '<span></span><span>Player</span><span>Nation</span><span>Team</span><span>Status</span><span></span>'));
+    const nations = roomNations(r.slots);
     r.slots.forEach((s, i) => {
       const mine = i === r.you;
-      const canEdit = mine || (isHost && s.kind === 'ai');
+      const observer = i === st.observer;
+      const canEdit = !observer && (mine || (isHost && s.kind === 'ai'));
       const sendSlot = (patch: { nation?: string; color?: number; team?: number; difficulty?: string }) =>
         s.kind === 'ai' ? c.send({ t: 'aiSlot', index: i, ...patch }) : c.send({ t: 'slot', ...patch });
       const row = el('div', 'slot' + (mine ? ' mine' : ''));
@@ -446,7 +469,7 @@ export class MultiplayerScreen {
       if (i === r.host) name.append(' ', el('em', '', 'host'));
       if (mine) name.append(' ', el('em', '', 'you'));
       const nation = el('span', 'slot-nation');
-      const nat = nationId(s.nation || NATIONS[i % NATIONS.length].id);
+      const nat = nations[i];
       nation.innerHTML = flagSvg(nat);
       const natSel = select(NATIONS.map((n) => [n.id, n.name]), nat, (v) => sendSlot({ nation: v, color: this.freeColor(r, nationOf(v).colorIndex, i) }));
       natSel.disabled = !canEdit;
@@ -465,6 +488,10 @@ export class MultiplayerScreen {
       rm.title = 'Remove';
       if (!(isHost && s.kind === 'ai')) rm.style.visibility = 'hidden';
       rm.addEventListener('click', () => c.send({ t: 'removeSlot', index: i }));
+      if (observer) {
+        nation.textContent = 'Spectator';
+        team.style.visibility = 'hidden';
+      }
       row.append(sw, name, nation, team, status, rm);
       table.appendChild(row);
     });
@@ -481,7 +508,7 @@ export class MultiplayerScreen {
     } else {
       tools.appendChild(el('span', 'muted', r.listed ? 'Listed in open games' : 'Invite only'));
     }
-    sec.appendChild(tools);
+    sec.append(tools, this.chat.root);
     p.appendChild(sec);
 
     // Settings: the host chooses; everyone sees them.
@@ -490,6 +517,8 @@ export class MultiplayerScreen {
     const grid = el('div', 'settings' + (isHost ? '' : ' readonly'));
     const row = (label: string, ctrl: HTMLElement) => grid.append(el('span', 'set-label', label), ctrl);
     const change = (patch: Partial<RoomSettings>) => c.send({ t: 'settings', settings: { ...st, ...patch } as unknown as Record<string, unknown> });
+    row('Host role', segmented([['play', 'Play'], ['watch', 'Spectate']], st.observer < 0 ? 'play' : 'watch',
+      v => change({ observer: v === 'watch' ? r.host : -1 })));
     const style = st.mapType === RANDOM_MAP ? null : mapStyle(st.mapType);
     const mapCell = el('div', 'map-pick');
     mapCell.append(
@@ -513,17 +542,22 @@ export class MultiplayerScreen {
     const preview = el('section', 'lobby-sec terrain-preview');
     preview.append(el('div', 'label', 'Map preview'), this.preview.el);
     p.append(set, preview);
-    this.preview.show(st.mapType === RANDOM_MAP ? null : { seed: st.seed, size: st.mapSize, type: st.mapType, players: r.slots.length, teams: r.slots.map((s) => s.team) });
+    const active = r.slots.filter((_, i) => i !== st.observer);
+    this.preview.show(st.mapType === RANDOM_MAP || active.length < 2 ? null : { seed: st.seed, size: st.mapSize, type: st.mapType, players: active.length, teams: active.map(s => s.team) });
 
     // Ready and start
     const humans = r.slots.filter((s) => s.kind === 'human');
-    const teams = new Set(r.slots.map((s) => s.team));
+    const teams = new Set(active.map((s) => s.team));
     const waiting = humans.filter((s, k) => !s.ready && r.slots.indexOf(s) !== r.host && k >= 0);
     const reason = humans.length < 2 ? 'Waiting for another player to join. Share the code.'
+      : st.observer >= 0 && st.observer !== r.host ? 'Choose the host role again.'
+      : active.length < 2 ? 'Spectating requires two active nations. Add a computer or invite another player.'
       : teams.size < 2 ? 'Put at least one player on another team.'
       : waiting.length ? `Waiting for ${waiting.map((s) => s.name).join(', ')} to be ready.` : '';
     const foot = el('div', 'lobby-foot');
-    foot.append(el('span', this.error ? 'mp-error' : 'muted', this.error || reason));
+    const notice = el('span', this.error ? 'mp-error' : 'muted');
+    notice.textContent = this.error || reason || (st.observer >= 0 ? 'The host watches the full map.' : 'All players ready.');
+    foot.append(notice);
     if (isHost) {
       const start = el('button', 'btn primary', '<span>Start game</span>') as HTMLButtonElement;
       start.disabled = !!reason;

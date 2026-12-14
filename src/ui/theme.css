@@ -282,6 +282,7 @@ html, body {
   display: flex; flex-direction: column; gap: 4px; pointer-events: none;
 }
 .feed-item {
+  max-width: min(480px, 50vw); overflow-wrap: anywhere;
   display: flex; align-items: center; gap: 8px; pointer-events: auto; cursor: pointer;
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: var(--hair); border-radius: var(--radius);
@@ -297,6 +298,15 @@ html, body {
 /* ---------- teams panel ---------- */
 .team-actions:not([hidden]) { display: flex; gap: 5px; margin: 2px 0 6px; }
 .team-actions .btn, .team-actions .input { padding: 3px 7px; font-size: 13px; min-width: 0; width: auto; }
+.observer.btn, .match-chat { position: fixed; top: calc(var(--topbar-h) + 10px); right: 10px; z-index: 10; }
+.match-chat { display: flex; flex-direction: column; align-items: end; gap: 5px; }
+.room-chat form { display: flex; gap: 6px; }
+.room-chat input { min-width: 0; flex: 1; }
+.chat-lines { font-size: 13px; max-height: 84px; line-height: 1.6; overflow-y: auto; overflow-wrap: anywhere; }
+.chat-lines:not(:empty) { margin-bottom: 5px; }
+.chat-lines strong { color: var(--bronze); margin-right: 4px; }
+.match-chat .room-chat { padding: 10px; width: min(360px, 55vw); background: var(--panel); border: var(--hair); }
+.match-chat .chat-lines { max-height: 26vh; }
 .lesson {
   position: fixed; top: calc(var(--topbar-h) + 12px); right: 12px; z-index: 9;
   width: min(310px, 45vw); padding: 12px; background: var(--panel);
@@ -478,7 +488,7 @@ button:focus-visible, a:focus-visible { outline: 1px solid var(--focus); outline
 .menu-panel.lobby { width: 760px; max-width: 100vw; background: var(--panel); border-right: 1px solid var(--line); overflow: auto; }
 .menu-logo { width: 88%; height: auto; align-self: center; }
 .menu-tag { margin: 10px 0 0; text-align: center; font-size: var(--fs-xs); letter-spacing: 0.31em; color: var(--bronze); text-transform: uppercase; }
-.menu-nav { margin: clamp(20px, 5vh, 64px) 0 20px; display: flex; flex-direction: column; }
+.menu-nav { margin: clamp(12px, 3vh, 40px) 0 12px; display: flex; flex-direction: column; }
 .menu-item {
   text-align: left; background: transparent; border: 0; border-bottom: var(--hair);
   padding: clamp(8px, 1.75vh, 20px) 12px; cursor: pointer; color: var(--text);
@@ -494,7 +504,7 @@ button:focus-visible, a:focus-visible { outline: 1px solid var(--focus); outline
 @media (max-height: 760px) {
   .menu-item:nth-last-child(-n+3) .mi-sub { display: none; }
   .menu-item:nth-last-child(-n+3) svg { grid-row: 1; height: 18px; }
-  .menu-item { padding-block: 10px; }
+  .menu-item { padding-block: 7px; }
 }
 
 .lobby-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 28px; }

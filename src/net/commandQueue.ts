@@ -31,6 +31,18 @@ export class LocalCommandQueue implements CommandQueue {
   }
 }
 
+/** Read-only playback of the original commands in their recorded order. */
+export class ReplayQueue implements CommandQueue {
+  private cursor = 0;
+  constructor(private log: StampedCommand[]) {}
+  submit(): void {}
+  take(tick: number): StampedCommand[] {
+    const start = this.cursor;
+    while (this.cursor < this.log.length && this.log[this.cursor].tick === tick) this.cursor++;
+    return this.log.slice(start, this.cursor);
+  }
+}
+
 /**
  * Multiplayer (lockstep): the server sends every player the same numbered turns.
  * A tick can only run once its turn has arrived; until then `take` returns null
@@ -41,7 +53,7 @@ export class LockstepQueue implements CommandQueue {
   /** Highest tick received. */
   latest = 0;
 
-  constructor(private players: number) {}
+  constructor(private players: number, private observer = -1) {}
 
   /** Local commands go to the server, not here. */
   submit(): void {}
@@ -49,7 +61,10 @@ export class LockstepQueue implements CommandQueue {
   /** A turn from the server. Commands from unknown players or without a type are dropped (the same way on every machine). */
   receive(tick: number, cmds: [number, Command][]) {
     const list: StampedCommand[] = [];
-    for (const [player, cmd] of cmds) {
+    for (const [seat, cmd] of cmds) {
+      // The observing host has a relay seat but no nation. Apply the same mapping on rejoin.
+      if (!Number.isInteger(seat) || seat === this.observer) continue;
+      const player = this.observer >= 0 && seat > this.observer ? seat - 1 : seat;
       if (!Number.isInteger(player) || player < 0 || player >= this.players) continue;
       if (!cmd || typeof cmd !== 'object' || typeof (cmd as { type?: unknown }).type !== 'string') continue;
       list.push({ tick, player, cmd });

@@ -1,5 +1,5 @@
 /// <reference lib="webworker" />
-import { CommandQueue, LocalCommandQueue, LockstepQueue } from './net/commandQueue';
+import { CommandQueue, LocalCommandQueue, LockstepQueue, ReplayQueue } from './net/commandQueue';
 import { ENTITY_DEFS, EntityKind } from './data/entities';
 import { FromWorker, QueueSnap, SNAP_STRIDE, ToWorker } from './protocol';
 import { GameSetup, SimEvent, TICK_HZ, World } from './sim/world';
@@ -23,6 +23,7 @@ let territoryVersion = -1;
 let pendingEvents: SimEvent[] = [];
 /** Every command applied, for saving (replayed on load). */
 let log: StampedCommand[] = [];
+let replay: { tick: number; hash: number } | null = null;
 let setupUsed: GameSetup | null = null;
 let last = 0;
 
@@ -142,19 +143,21 @@ function onlineLoop() {
   const fast = behind > 30;
   const until = performance.now() + 35;
   let steps = 0;
-  while (fast ? performance.now() < until : steps < 3) {
+  while (world!.winnerTeam === -1 && (fast ? performance.now() < until : steps < 3)) {
     const cmds = q.take(world!.tick + 1);
     if (!cmds) break;
+    for (const cmd of cmds) log.push(cmd);
     const t0 = performance.now();
     world!.step(cmds);
     stepMs = stepMs * 0.9 + (performance.now() - t0) * 0.1;
-    if (fast) world!.events = []; // no sounds or effects for the past
+    // Skip past effects during catch-up, but keep a defeat or the final result.
+    if (fast) world!.events = world!.events.filter(e => e.t === 'victory' || e.t === 'armageddon' || e.t === 'defeat');
     for (const ev of world!.events) pendingEvents.push(ev);
     world!.events = [];
     if (world!.tick % HASH_EVERY === 0) post({ t: 'hash', tick: world!.tick, hash: world!.hash() });
     steps++;
   }
-  const left = q.latest - world!.tick;
+  const left = world!.winnerTeam === -1 ? q.latest - world!.tick : 0;
   const now = performance.now();
   if (left > 30) {
     catchingUp = true;
@@ -167,15 +170,22 @@ function onlineLoop() {
 
 function loop() {
   if (online) { onlineLoop(); return; }
+  if (paused && replay) { last = performance.now(); return; }
+  if (replay && (world!.tick >= replay.tick || world!.winnerTeam !== -1)) {
+    if (timer) clearInterval(timer);
+    post({ t: 'replayEnd', matched: world!.tick === replay.tick && world!.hash() === replay.hash });
+    return;
+  }
+  if (world!.winnerTeam !== -1) return;
   const now = performance.now();
   acc += (now - last) * speed;
   last = now;
   if (paused) { acc = 0; return; }
   const dt = 1000 / TICK_HZ;
   let steps = 0;
-  while (acc >= dt && steps < 5) {
+  while (acc >= dt && steps < 5 && world!.winnerTeam === -1 && (!replay || world!.tick < replay.tick)) {
     const cmds = queue.take(world!.tick + 1) ?? [];
-    for (const c of cmds) log.push({ tick: world!.tick + 1, player: c.player, cmd: c.cmd });
+    if (!replay) for (const c of cmds) log.push({ tick: world!.tick + 1, player: c.player, cmd: c.cmd });
     const t0 = performance.now();
     world!.step(cmds);
     // Smoothed cost of one simulation tick (shown with the FPS counter).
@@ -193,26 +203,31 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
   const msg = ev.data;
   switch (msg.t) {
     case 'save': {
-      if (!world || !setupUsed) break;
-      post({ t: 'saved', data: { version: 1, setup: setupUsed, localPlayer, tick: world.tick, hash: world.hash(), log: [...log] } });
+      if (!world || !setupUsed || replay || (online && world.winnerTeam === -1)) break;
+      // Replays need the seats and commands, never the players' display names.
+      const setup = online ? { ...setupUsed, players: setupUsed.players.map((p, i) => ({
+        ...p, name: (p.ai ? 'Computer ' : 'Player ') + (i + 1),
+      })) } : setupUsed;
+      post({ t: 'saved', mode: msg.mode, data: { version: 1, setup, localPlayer, tick: world.tick, hash: world.hash(), log: [...log] } });
       break;
     }
     case 'load': {
-      // Replay the recorded commands as fast as possible, then carry on live.
+      // A playable save catches up immediately. A viewer consumes the same log at game speed.
       const d = msg.data;
       world = new World(d.setup);
       setupUsed = d.setup;
       localPlayer = d.localPlayer;
-      log = [...d.log];
-      let k = 0;
-      while (world.tick < d.tick) {
-        const now: StampedCommand[] = [];
-        while (k < d.log.length && d.log[k].tick === world.tick + 1) now.push(d.log[k++]);
-        world.step(now);
+      paused = !!msg.watch;
+      replay = msg.watch ? { tick: d.tick, hash: d.hash } : null;
+      log = replay ? [] : [...d.log];
+      const playback = new ReplayQueue(d.log);
+      queue = replay ? playback : new LocalCommandQueue();
+      while (!replay && world.tick < d.tick && world.winnerTeam === -1) {
+        world.step(playback.take(world.tick + 1));
         world.events = [];
         if (world.tick % 1500 === 0) post({ t: 'loading', done: world.tick, total: d.tick });
       }
-      if (world.hash() !== d.hash) post({ t: 'replayMismatch' });
+      if (!replay && world.hash() !== d.hash) post({ t: 'replayMismatch' });
       territoryVersion = -1;
       pendingEvents = [];
       post({ t: 'ready', map: world.map, players: d.setup.players });
@@ -225,7 +240,7 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
     case 'init': {
       world = new World(msg.setup);
       online = !!msg.online;
-      queue = online ? new LockstepQueue(msg.setup.players.length) : new LocalCommandQueue();
+      queue = online ? new LockstepQueue(msg.setup.players.length, msg.setup.observerSlot) : new LocalCommandQueue();
       setupUsed = msg.setup;
       log = [];
       territoryVersion = -1;
@@ -239,17 +254,18 @@ self.onmessage = (ev: MessageEvent<ToWorker>) => {
       break;
     }
     case 'cmd':
-      if (world && !online) queue.submit(localPlayer, msg.cmd, world.tick);
+      if (world && !online && !replay) queue.submit(localPlayer, msg.cmd, world.tick);
       break;
     case 'turn':
-      if (online) (queue as LockstepQueue).receive(msg.tick, msg.cmds);
+      if (online && world?.winnerTeam === -1) (queue as LockstepQueue).receive(msg.tick, msg.cmds);
       break;
     case 'resume': {
       if (!online || !setupUsed) break;
       if (msg.rebuild) {
         // Start again from the first tick; the map and the scene stay as they are.
         world = new World(setupUsed);
-        queue = new LockstepQueue(setupUsed.players.length);
+        queue = new LockstepQueue(setupUsed.players.length, setupUsed.observerSlot);
+        log = [];
         territoryVersion = -1;
         fogDirty = true;
         pendingEvents = [];

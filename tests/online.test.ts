@@ -62,3 +62,23 @@ describe('online play', () => {
     expect(q.latest).toBe(4);
   });
 });
+
+it('excludes a spectator from the map and maps live and rejoined seats identically', () => {
+  const slots = [1, 2, 3].map(team => ({ kind: 'human' as const, name: 'Seat ' + team, nation: 'tauria', color: team, team, ready: true }));
+  const settings = { observer: 1, objective: 'dominion', seed: 10 };
+  const game = setupFromRoom(slots, settings);
+  expect(game.players.map(p => p.name)).toEqual(['Seat 1', 'Seat 3']);
+  expect(game.objective).toBe('dominion');
+  const noDuplicates = setupFromRoom([
+    slots[0], { ...slots[1], kind: 'ai', nation: '' }, { ...slots[2], nation: 'ankyria' },
+  ], { observer: 0 });
+  expect(new Set(noDuplicates.players.map(p => p.nation)).size).toBe(2);
+  expect(setupFromRoom(slots.slice(0,2), settings).observerSlot).toBeUndefined();
+  const live = new LockstepQueue(2, game.observerSlot), rejoin = new LockstepQueue(2, game.observerSlot);
+  const cmds: [number, Command][] = [[1, { type: 'surrender' }], [2, { type: 'pact', target: 0, offer: true }]];
+  live.receive(1, cmds);
+  rejoin.receiveRange(0, 1, [[1, cmds]]);
+  const turn = live.take(1);
+  expect(turn).toEqual([{ player: 1, tick: 1, cmd: cmds[1][1] }]);
+  expect(rejoin.take(1)).toEqual(turn);
+});

@@ -34,8 +34,8 @@ export type ToWorker =
   | { t: 'cmd'; cmd: Command }
   | { t: 'speed'; mult: number }
   | { t: 'pause'; paused: boolean }
-  | { t: 'save' }
-  | { t: 'load'; data: SaveData };
+  | { t: 'save'; mode?: 'auto' | 'replay' }
+  | { t: 'load'; data: SaveData; watch?: boolean };
 
 export interface PlayerSnap {
   res: ResourceBag;
@@ -70,8 +70,9 @@ export type FromWorker =
   /** Multiplayer: ticks still to run to catch up with the game (0: caught up). */
   | { t: 'catchup'; behind: number }
   | { t: 'ready'; map: MapData; players: GameSetup['players'] }
-  | { t: 'saved'; data: SaveData }
+  | { t: 'saved'; data: SaveData; mode?: 'auto' | 'replay' }
   | { t: 'loading'; done: number; total: number }
+  | { t: 'replayEnd'; matched: boolean }
   | { t: 'replayMismatch' }
   | {
       t: 'snap';
