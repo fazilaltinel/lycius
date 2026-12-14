@@ -4,7 +4,7 @@ A free, open-source real-time strategy game for the browser. Build cities, claim
 
 **Play it at [lycius.io](https://lycius.io).** No download or account needed.
 
-![The Lycius logo over the game in four ages: a Classical town on the coast, a Gunpowder battle in the snow, an Industrial town in the desert and an Information age city by the sea](docs/ages.jpg)
+![Four scenes rendered in Lycius show a Classical coastal town, a Gunpowder battle in the snow, an Industrial city in the desert and Information Age aircraft above a fleet](docs/ages.jpg)
 
 ## What's in the game
 
@@ -34,7 +34,7 @@ Then open http://localhost:5174.
 npm run build
 ```
 
-This creates a `dist/` folder of plain files, so no game server is needed. Upload it to any static host, such as Cloudflare Pages, GitHub Pages or Netlify. If you publish a changed version, use your own name and logo (see [TRADEMARKS.md](TRADEMARKS.md)).
+Publish only the generated `dist/` folder. It contains the game and its assets. The developer previews and README artwork stay in the source tree. You can use any static host, such as Cloudflare Pages, GitHub Pages or Netlify. If you publish a changed version, use your own name and logo (see [TRADEMARKS.md](TRADEMARKS.md)).
 
 ## Help make it better
 

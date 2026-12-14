@@ -1,7 +1,7 @@
 // Vite fills in the revision and the actual production asset names.
 const CACHE = 'lycius-v3-__REVISION__';
 const BUILD_FILES = /* BUILD_FILES */ [];
-const SHELL = ['/index.html', '/manifest.webmanifest', '/brand/lycius-favicon.svg', '/brand/apple-touch-icon.png', '/brand/lycius-mark.svg',
+const SHELL = ['/index.html', '/manifest.webmanifest', '/brand/lycius-favicon.svg', '/brand/apple-touch-icon.png', '/brand/lycius-app-icon.svg',
   '/brand/lycius-horizontal.svg', '/brand/icon-192.png', '/brand/icon-512.png'];
 const PAGE_TIMEOUT_MS = 4000;
 

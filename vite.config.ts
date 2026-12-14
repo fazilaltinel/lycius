@@ -1,18 +1,24 @@
 /// <reference types="vitest/config" />
 import { createHash } from 'node:crypto';
-import { readFileSync, readdirSync } from 'node:fs';
-import { join, relative, sep } from 'node:path';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { MODELS, SKINNED } from './src/render/modelFiles.ts';
 import { ANIMALS } from './src/data/animals.ts';
 import { defineConfig } from 'vite';
 import { configDefaults } from 'vitest/config';
 
-// brand.html (the logo sheet) is a development page only: `npm run dev` serves it
-// at /brand.html, but it is not part of the production build.
+// The development server also hosts model packs, logo variants and preview pages.
+// Only the game entry point, its dependencies and these public assets ship.
+const publicFiles = [
+  'intro-poster.webp', 'audio/song-of-the-forge.mp3', 'manifest.webmanifest', 'robots.txt', 'sitemap.xml',
+  'brand/lycius-horizontal.svg', 'brand/lycius-social.jpg', 'brand/lycius-favicon.svg',
+  'brand/apple-touch-icon.png', 'brand/icon-192.png', 'brand/icon-512.png', 'brand/lycius-app-icon.svg',
+  ...['castle-kit', 'city-kit-commercial', 'city-kit-industrial', 'city-kit-suburban', 'fantasy-town-kit',
+    'nature-kit', 'pirate-kit', 'pp', 'zsky'].map(pack => `models/${pack}/License.txt`),
+];
+
 export default defineConfig({
   worker: { format: 'es' },
-  // Keep the source packs available to artists in development. Ship only the
-  // models the game uses, along with licences, palettes and other public files.
   build: {
     copyPublicDir: false,
     // A gameplay update can reuse the cached engine. Keep optional loaders
@@ -49,6 +55,7 @@ export default defineConfig({
       const offline: string[] = [];
       for (const fileName of Object.keys(bundle).sort()) {
         if (/\.(js|css|woff2)$/.test(fileName)) offline.push('/' + fileName);
+        if (fileName.endsWith('.html') && fileName !== 'index.html') this.error(`Unexpected production page: ${fileName}`);
         if (fileName === 'index.html') {
           const page = bundle[fileName];
           if (page.type === 'asset') revision.update(page.source);
@@ -60,12 +67,8 @@ export default defineConfig({
           for (const name of names) models.add(`models/${folder}/${name}.glb`);
         }
       }
-      for (const path of readdirSync('public', { recursive: true, withFileTypes: true })) {
-        if (!path.isFile() || path.name.startsWith('.')) continue;
-        const fileName = relative('public', join(path.parentPath, path.name)).split(sep).join('/');
-        if (fileName.startsWith('models/') && /\.(glb|fbx)$/i.test(fileName) && !models.delete(fileName)) continue;
-        if (fileName === 'sw.js') continue;
-        const source = readFileSync(join(path.parentPath, path.name));
+      for (const fileName of [...publicFiles, ...models]) {
+        const source = readFileSync(join('public', fileName));
         this.emitFile({ type: 'asset', fileName, source });
         if (fileName.startsWith('audio/') || fileName.endsWith('.txt')) continue;
         if (fileName.startsWith('models/') || fileName === 'intro-poster.webp') offline.push('/' + fileName);
@@ -76,7 +79,6 @@ export default defineConfig({
       const version = revision.update(template).update(files).digest('hex').slice(0, 16);
       const source = template.replace('__REVISION__', version).replace('/* BUILD_FILES */ []', files);
       this.emitFile({ type: 'asset', fileName: 'sw.js', source });
-      if (models.size) this.error(`Missing game models: ${[...models].join(', ')}`);
     },
   }],
   server: { port: 5174 },
