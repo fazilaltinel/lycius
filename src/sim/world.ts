@@ -62,8 +62,6 @@ export interface GameSetup {
   objective?: Objective;
   /** Single-player coaching, ignored by the simulation. */
   guided?: boolean;
-  /** Relay-only seat excluded from the simulated player list. */
-  observerSlot?: number;
   players: PlayerSetup[];
   /** Dev/testing: extra citizens per player. */
   devUnits?: number;

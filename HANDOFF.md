@@ -279,7 +279,7 @@ Keep this sequence across sessions. The completed local work covers environment 
 ### Further local work
 
 - Production HTML preloads three character assets during engine startup. Ground picking reuses its raycaster. A stationary camera reuses the minimap outline while dots continue updating. The local standard battle ran at 60 fps. A shadow reuse experiment gave the same 52–60 fps range in the heavy battle and was discarded. Sustained 60 fps on large battles and faster startup are still unproven.
-- These changes are for local review. Publishing and merging still require maintainer action. Use matching builds for live games. The existing relay passes room settings and orders through, so it cannot enforce client build compatibility.
+- The maintainer authorized local implementation only. Keep multiplayer focused on playing and rejoining matches. Room chat, spectator seats, replay viewers and persistent player history are out of scope. Every relay seat maps directly to its nation. The existing command logs still reconstruct solo saves and synchronize reconnects. The end screen retains its in-memory charts.
 
 - Computer strategies now use national preferences on Moderate and above. Hard and Tough prioritize recovery from food or timber shortages, spread aircraft across visible targets and let a convoy sail after 25 seconds if at least four fifths of surviving passengers are aboard. These decisions change replays, with no new commands or persistent state.
 
@@ -291,10 +291,7 @@ Keep this sequence across sessions. The completed local work covers environment 
 
 - **Guided match and reports.** A solo Ancient start against an easy rival has ten minutes of peace and eight dismissible lessons. Unit tips use damage overrides and the counter table. Reports show score, population and kills from the first available snapshot (after loading a save, from that point onward), starting at 15-second intervals and thinning after 480 samples.
 
-- **Rooms and spectators.** Choose the host role before starting. An observer occupies one of four relay seats and needs two active nations on opposing teams. The relay still needs two human connections. The observer has a full map and no nation. Live turns and reconnection history both exclude orders from this seat. The host can cycle the camera through starting cities. Room chat uses the existing relay, with a 40-message local buffer. During play, active players can open chat with Enter.
-- **History and playback.** Player profile keeps 30 local results. Load game offers read-only playback of any save and a separate latest completed match. Only active participants save completed games. Online recordings omit chat and replace player names with numbered labels. Playback consumes commands at their original ticks, checks the final hash and allows F10 speed control. AI and rules changes can alter older games. A replay is never the target of Continue.
-- **Local verification.** Type checking, 192 tests and production build passed. Two production clients on a local relay exercised room and match chat, the host spectator, a player reload and rejoin, agreements, surrender and playback. Replays of the 24-second reconnect match and the 12-second pact match matched their final hashes. No external server or deployment was used.
-- **Load checks.** At 1600×900, seed 42, auto resolution off, the standard four-player battle gave five samples at 60 fps. Adding Hard opponents, 200 extra citizens per player, towns and full visibility started at 992 units and gave 16 of 24 samples at 60 fps, 58.8 fps mean, 52 minimum. Simulation cost ranged from 2.8 to 5.1 ms per tick. Renderer counts settled at 81–82 geometries and 21–22 textures. This short run does not establish long-term heap behaviour. A MutationObserver error appeared in the temporary iframe harness. It did not reproduce on either standalone production battle.
+- **Simplified multiplayer checks.** Type checking, 191 tests and the production build passed. Two local players using the unchanged relay entered a match, rejoined after a reload at the same clock time, and saw matching end times. An existing solo save still loaded and remained available after the online match. Recordings from the previous development build stay hidden from Load and Continue and are excluded from save pruning.
 
 ## Where things stand
 
@@ -318,14 +315,13 @@ Keep this sequence across sessions. The completed local work covers environment 
     - `NetClient` (`src/net/client.ts`) holds the connection.
     - The worker's `LockstepQueue` steps only on turns from the server and reports a hash every second.
     - `World.safeApply` ignores malformed commands identically on every machine.
-    - Online, `LOCAL` indexes the participating nations after skipping the observing host, if present. A viewer can change which nation is in focus. Online play has no pause, speed controls or mid-game saves.
+    - Online, `LOCAL` is the player's slot number, and there is no pause, speed or saving.
   - **The official server** runs at `wss://play.lycius.io/ws` (health check: `https://play.lycius.io/health`). It's deployed by the maintainer; the public server repository documents how anyone can host their own.
   - When the server can't take players or can't be reached, the Multiplayer screen says online play is not available at the moment. A support link appears there once `SUPPORT_URL` is set in `src/data/project.ts`.
   - **Checked on lycius.io:** two browsers played the same game, with identical hashes at the same ticks and a clean win when one player left.
   - **Rejoining:** a player whose connection drops has a minute to come back. The game reconnects by itself, or offers "Rejoin the game" on the Multiplayer screen after a reload (seat token in `src/net/seat.ts`). The worker catches up from the server's turns.
   - **Open games:** a list on the Multiplayer screen; hosts can switch theirs to invite only.
   - **Desyncs:** the first one is repaired by everyone rebuilding from the turn history; a second one shows a warning.
-  - **Not done yet:** chat in the interface (the server supports it).
 - **Deploying:** the local production build is a static site of 128 files totalling 9.89 MB. The largest file is the 3.29 MB music track.
   - The code is public at `github.com/fazilaltinel/lycius` (the address the in-game Credits link to, set in `src/data/project.ts`).
   - It's connected to Cloudflare as a Worker that only serves static files (`wrangler.jsonc`): Cloudflare runs `npm run build`, then `npx wrangler deploy` uploads `dist/`. Every push to `main` deploys. The first deploy went live on 2026-12-06. The site is served only at **https://lycius.io** and `www.lycius.io`; the workers.dev and preview addresses are turned off in `wrangler.jsonc`.

@@ -3,7 +3,6 @@ import { flagSvg } from './flags';
 import { OBJECTIVES, Objective } from '../data/treaties';
 import { AGES } from '../data/ages';
 import { NATION_BONUS } from '../data/bonuses';
-import { showProfile } from './profile';
 import { openSettings } from './settings';
 import { openCredits } from './credits';
 import { continueSave, deleteSave, SaveMeta } from '../net/saves';
@@ -56,7 +55,7 @@ export class MainMenu {
   constructor(
     parent: HTMLElement,
     private onStart: (setup: GameSetup) => void,
-    private onLoad: (id: string, watch?: boolean) => void = () => {},
+    private onLoad: (id: string) => void = () => {},
     private saves: () => Promise<SaveMeta[]> = async () => [],
     private onOnline: (setup: GameSetup, net: OnlineStart) => void = () => {},
   ) {
@@ -111,7 +110,6 @@ export class MainMenu {
     item('archive', 'Load game', 'Saved and autosaved games', () => this.showLoad());
     const seat = loadSeat();
     item('pop', 'Multiplayer', seat ? `Your game ${seat.code} may still be running` : 'Play online with friends', () => new MultiplayerScreen(this.panel, () => this.showHome(), this.onOnline));
-    item('trophy', 'Player profile', 'Name and recent matches', () => showProfile(this.panel, () => this.showHome()));
     item('knowledge', 'How to play', 'Controls and the basics', () => this.showHelp());
     item('settings', 'Settings', 'Audio, camera and graphics', () => openSettings(document.getElementById('ui')!));
     item('trophy', 'Credits', 'Art, licences and privacy', () => openCredits(document.getElementById('ui')!));
@@ -307,7 +305,7 @@ export class MainMenu {
         const row = el('div', 'save-row');
         const when = new Date(m.savedAt).toLocaleString();
         row.innerHTML = `<div><div class="save-name"></div><div class="save-sub"></div></div>`;
-        row.querySelector('.save-name')!.textContent = m.replay ? 'Last match' : m.auto ? 'Autosave' : 'Saved game';
+        row.querySelector('.save-name')!.textContent = m.auto ? 'Autosave' : 'Saved game';
         row.querySelector('.save-sub')!.textContent = `${m.summary} · ${when}`;
         const load = el('button', 'btn primary small', '<span>Load</span>');
         load.addEventListener('click', () => this.onLoad(m.id));
@@ -315,11 +313,7 @@ export class MainMenu {
         del.title = 'Delete';
         del.addEventListener('click', async () => { await deleteSave(m.id); this.showLoad(); });
         const actions = el('div', 'save-actions');
-        const watch = el('button', 'btn small', 'Watch replay');
-        watch.onclick = () => this.onLoad(m.id, true);
-        actions.append(watch);
-        if (!m.replay) actions.append(load);
-        actions.append(del);
+        actions.append(load, del);
         row.appendChild(actions);
         list.appendChild(row);
       }
@@ -344,17 +338,15 @@ export class MainMenu {
       ['Borders', 'Cities claim land. You can only build inside your borders. Enemy land wears down units that move or fight in it (attrition); a supply wagon from the Siege works keeps your units near it safe.'],
       ['Ages', 'Advance at the Library. Each age unlocks upgrades, buildings and research.'],
       ['Teams', 'Click your score at the top to see who is on your team, who you are fighting, and everyone\'s score.'],
-      ['Trade pacts', 'Click your score to offer a pact. Both nations earn wealth when both have a market. Rival armies can still attack. You can also send supplies to teammates.'],
-      ['Extra victory', 'Choose an optional goal before starting. Hold two wonders or a majority of rare sites with your team for two minutes. Check progress under your score.'],
       ['Cities', 'Cities grow tougher with each age, and your capital has two and a half times a city\'s health and double the firepower. A captured city takes 2:13 to join its new nation: until then it has no borders, guns or training, but it cannot be taken back.'],
       ['Market', 'Buy and sell food, timber, metal and oil for wealth, 100 at a time. Prices are shared: buying raises them for everyone, selling lowers them, and they drift back over time. No trading under a nuclear embargo.'],
       ['Win', 'Take enemy capitals. With the Capital rule (the default), a nation whose capital is captured has 3:00 to retake it or it falls, and its cities pass to the captor; with Sudden death it falls at once; with All cities, every city must be taken or razed. Infantry and cavalry capture cities; siege razes them, but never a capital. With a time limit, the highest score wins.'],
       ['Upgrades', 'Below a unit, double chevrons show the next upgrade. Research it to improve every unit of that kind.'],
       ['Wonders', 'Press X with a citizen selected. Each wonder gives a lasting bonus and 500 score. Air defence (C) and the missile silo (V) are on the main build panel.'],
       ['Nukes', 'From the Modern Age a missile silo builds rockets and nuclear missiles. Too many nuclear launches and the world ends: everyone loses.'],
+      ['Trade pacts', 'Click your score to offer a pact. Both nations earn wealth when both have a market. Rival armies can still attack. You can also send supplies to teammates.'],
+      ['Extra victory', 'Choose an optional goal before starting. Hold two wonders or a majority of rare sites with your team for two minutes. Check progress under your score.'],
       ['Online', 'Multiplayer: create a game and share its code, or join a friend\'s. The host picks the settings; the game starts when everyone is ready.'],
-      ['Chat', 'Send messages in the lobby or press Enter during play. Everyone in the room can read them. A spectating host watches the full map and cannot issue orders.'],
-      ['Replays', 'Open Load game to watch a save or the latest completed match. F10 pauses playback and changes speed. The top right button cycles through nations.'],
       ['Formations', 'Select two or more land soldiers. Choose line (Z), box (X), column (C), wedge (B) or loose (V). Formations move at the slowest member’s pace.'],
       ['Camera', 'Arrow keys or screen edges to pan, wheel to zoom, Home for your capital, Space for the selection.'],
       ['Groups', 'Ctrl+1–9 sets a group. Shift+1–9 adds the selection. Press its number or click the group to recall it, twice to centre.'],

@@ -21,12 +21,13 @@ export interface SaveMeta {
   savedAt: number;
   tick: number;
   auto: boolean;
-  replay?: boolean;
   summary: string;
 }
 
 const DB = 'lycius';
 const STORE = 'saves';
+// A previous development build stored a completed match alongside playable saves.
+const FINISHED_MATCH = 'last-replay';
 
 function open(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -51,13 +52,14 @@ export async function writeSave(meta: SaveMeta, data: SaveData): Promise<void> {
 }
 
 export async function readSave(id: string): Promise<SaveData | null> {
+  if (id === FINISHED_MATCH) return null;
   const row = await tx<{ meta: SaveMeta; data: SaveData } | undefined>('readonly', (s) => s.get(id));
   return row?.data ?? null;
 }
 
 export async function listSaves(): Promise<SaveMeta[]> {
   const rows = await tx<{ meta: SaveMeta }[]>('readonly', (s) => s.getAll());
-  return rows.map((r) => r.meta).sort((a, b) => b.savedAt - a.savedAt);
+  return rows.map((r) => r.meta).filter(m => m.id !== FINISHED_MATCH).sort((a, b) => b.savedAt - a.savedAt);
 }
 
 export async function deleteSave(id: string): Promise<void> {
@@ -66,7 +68,7 @@ export async function deleteSave(id: string): Promise<void> {
 
 /** Keep the newest `keep` manual saves. */
 export async function pruneSaves(keep = 8): Promise<void> {
-  const manual = (await listSaves()).filter((m) => !m.auto && !m.replay);
+  const manual = (await listSaves()).filter((m) => !m.auto);
   for (const m of manual.slice(keep)) await deleteSave(m.id);
 }
 
@@ -84,7 +86,7 @@ export async function markGameEnded(): Promise<void> {
 
 /** The save "Continue" should resume: the newest one, unless its game has ended since. */
 export function continueSave(list: SaveMeta[]): SaveMeta | null {
-  const latest = list.find(m => !m.replay);
+  const latest = list.find(m => m.id !== FINISHED_MATCH);
   if (!latest) return null;
   let ended = 0;
   try { ended = Number(localStorage.getItem(ENDED_KEY)) || 0; } catch { /* no storage: nothing has ended */ }

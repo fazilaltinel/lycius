@@ -1,10 +1,19 @@
 import { describe, expect, it } from 'vitest';
+import { continueSave, readSave } from '../src/net/saves';
 import { EntityKind } from '../src/data/entities';
 import { StampedCommand } from '../src/sim/commands';
 import { FP } from '../src/sim/fixed';
 import { World } from '../src/sim/world';
 
 describe('save and load by replay', () => {
+  it('does not open a completed recording left by the development build', async () => {
+    const manual = { name: 'Saved', savedAt: 12, id: 'a', auto: false, summary: '', tick: 10 };
+    const finished = { ...manual, id: 'last-replay', savedAt: 14 };
+    expect(continueSave([finished, manual])).toEqual(manual);
+    expect(continueSave([finished])).toBeNull();
+    expect(await readSave(finished.id)).toBeNull();
+  });
+
   it('replaying the command log rebuilds the same world, AI included', () => {
     const setup = {
       seed: 21, mapSize: 'medium' as const, mapType: 'continental' as const, startResources: 'deathmatch' as const,

@@ -37,8 +37,6 @@ import { PauseMenu, showEndScreen } from './ui/overlay';
 import { Backdrop } from './render/backdrop';
 import { weaponOf } from './render/weapons';
 import { CityLabels } from './ui/citylabels';
-import { rememberMatch } from './ui/profile';
-import { Chat } from './ui/chat';
 import { BattleReport } from './ui/report';
 import { Guide, counterTip } from './ui/guide';
 import { TeamsPanel } from './ui/teams';
@@ -77,7 +75,7 @@ function menuLoadBar() {
   update();
 }
 
-/** Simulated nation index, or the nation in focus while observing. */
+/** This machine's player number: 0 in solo play, the server's slot number in multiplayer. */
 let LOCAL = 0;
 /** Multiplayer connection, while playing online. */
 let online: NetClient | null = null;
@@ -165,9 +163,7 @@ let guide: Guide | null = null;
 const report = new BattleReport();
 let lastPlayers: PlayerSnap[] = [];
 
-let replaying = false;
-let observing = false;
-let matchChat: Chat | null = null;
+let saveIsAuto = false;
 let loadingEl: HTMLElement | null = null;
 function showLoading(title: string) {
   if (loadingEl) return;
@@ -183,15 +179,8 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     if (loadingEl) loadingEl.querySelector('i')!.style.width = `${Math.floor((m.done / m.total) * 100)}%`;
     return;
   }
-  if (m.t === 'replayMismatch') { setBanner('This save plays differently with the current rules.'); return; }
-  if (m.t === 'saved') { void storeSave(m.data, m.mode); return; }
-  if (m.t === 'replayEnd') {
-    const text = m.matched ? 'Replay finished' : 'Replay differs from the saved game';
-    const result = document.querySelector('.overlay.end .end-sub');
-    if (result) result.append(' · ', text);
-    else setBanner(text + ' · F10 for menu');
-    return;
-  }
+  if (m.t === 'replayMismatch') { console.warn('Save replay did not match the saved state exactly.'); return; }
+  if (m.t === 'saved') { void storeSave(m.data); return; }
   if (m.t === 'hash') { online?.send({ t: 'hash', tick: m.tick, hash: m.hash }); return; }
   if (m.t === 'catchup') { setBanner(m.behind > 0 ? `Catching up with the game: ${Math.ceil(m.behind / TICK_HZ)} s of play to go…` : null); return; }
   if (m.t === 'ready') {
@@ -218,7 +207,7 @@ function onWorkerMessage(ev: MessageEvent<FromWorker>) {
     lastTick = m.tick;
     simMs = m.stepMs;
     // Autosave every five minutes of game time.
-    if (!online && m.tick > 0 && m.tick % 3000 === 0 && !gameOver && !spectating) send({ t: 'save', mode: 'auto' });
+    if (!online && m.tick > 0 && m.tick % 3000 === 0 && !gameOver && !spectating) { saveIsAuto = true; send({ t: 'save' }); }
     if (m.hash) lastHash = m.hash;
     me = m.players[LOCAL];
     scene.entities.playerAges = m.players.map((p) => p.age);
@@ -405,7 +394,7 @@ function handleEvent(ev: SimEvent) {
       break;
     }
     case 'defeat': {
-      if (ev.owner === LOCAL && !gameOver && !observing) {
+      if (ev.owner === LOCAL && !gameOver) {
         sound.play('defeat');
         if (!online) void markGameEnded();
         // Out of the game: the whole map opens up so you can watch the rest.
@@ -422,11 +411,12 @@ function handleEvent(ev: SimEvent) {
       const won = ev.team === setup.players[LOCAL].team;
       const result = won ? (ev.reason === 'score' ? 'score-win' : 'win') : (ev.reason === 'score' ? 'score-loss' : 'loss');
       // Final summary for everyone, even a player knocked out earlier.
-      const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL && !observing ? 'You' : setup.players[i].name ?? (setup.players[i].ai ? `Computer ${i}` : `Player ${i + 1}`)));
-      sound.play(observing || won ? 'victory' : 'defeat');
-      finishMatch(won ? 'Win' : 'Loss');
+      const winners = setup.players.map((p, i) => ({ p, i })).filter(({ p }) => p.team === ev.team).map(({ i }) => (i === LOCAL ? 'You' : setup.players[i].name ?? `Computer ${i}`));
+      sound.play(won ? 'victory' : 'defeat');
+      if (online) clearSeat();
+      else void markGameEnded();
       spectate();
-      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), observing ? -1 : LOCAL, ev.reason, report);
+      showEndScreen(uiRoot, result, setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, winners.join(' and '), LOCAL, ev.reason, report);
       break;
     }
     case 'launch': {
@@ -462,8 +452,9 @@ function handleEvent(ev: SimEvent) {
     case 'armageddon':
       if (!gameOver) {
         gameOver = true;
-        finishMatch('Draw');
-        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, observing ? -1 : LOCAL, undefined, report);
+        if (online) clearSeat();
+        else void markGameEnded();
+        showEndScreen(uiRoot, 'armageddon', setup, lastPlayers, lastTick / TICK_HZ, quitToMenu, null, undefined, LOCAL, undefined, report);
       }
       break;
     case 'attrition':
@@ -512,33 +503,7 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
     watching: () => spectating,
     save: () => send({ t: 'save' }),
   });
-  if (observing) {
-    spectate();
-    const cycle = document.createElement('button');
-    cycle.className = 'btn small observer';
-    cycle.title = 'Jump to the next starting city';
-    let focus = LOCAL;
-    const label = () => {
-      const p = setup.players[focus];
-      cycle.textContent = `${replaying ? 'Replay' : 'Spectating'} · ${p.name ?? 'Player ' + (focus + 1)} · ${nationOf(p.nation).name} ›`;
-    };
-    cycle.onclick = () => {
-      focus = (focus + 1) % setup.players.length;
-      LOCAL = focus;
-      scene!.entities.localPlayer = focus;
-      const site = m.map.starts[focus];
-      scene!.camera.lookAt(site.x + 0.5, site.y + 6);
-      label();
-    };
-    label();
-    uiRoot.append(cycle);
-    if (replaying) send({ t: 'pause', paused: false });
-  }
-  if (online && !observing) {
-    matchChat = new Chat(text => { if (!spectating) online?.send({ t: 'chat', text }); });
-    matchChat.mount(uiRoot);
-  }
-  if (setup.guided && !observing) guide = new Guide(uiRoot, e => {
+  if (setup.guided) guide = new Guide(uiRoot, e => {
     scene!.entities.selected.clear();
     scene!.entities.selected.add(e.id);
     scene!.camera.lookAt(e.rx, e.rz + 4);
@@ -547,12 +512,12 @@ function start(m: Extract<FromWorker, { t: 'ready' }>) {
   });
   hud.onMenu = () => pauseMenu!.toggle();
   // Who is with whom: opened by clicking the score in the top bar.
-  teamsPanel = new TeamsPanel(uiRoot, setup, observing ? -1 : LOCAL, cmd => send({ t: 'cmd', cmd }));
+  teamsPanel = new TeamsPanel(uiRoot, setup, LOCAL, cmd => send({ t: 'cmd', cmd }));
   hud.onTeams = () => teamsPanel!.toggle();
   setupInput();
   refreshCommands();
   hud.feed(`${mapStyle(m.map.type).name} · ${m.map.climate} · seed ${m.map.seed}`);
-  if (!observing) hud.feed('Race through the ages and defeat every rival nation.', 'warn');
+  hud.feed('Race through the ages and defeat every rival nation.', 'warn');
   const rule = setup.elimination ?? 'cities';
   hud.feed(rule === 'standard' ? 'Capital rule: a nation whose capital is captured has 3:00 to retake it, or it falls'
     : rule === 'sudden' ? 'Sudden death: a nation falls the moment its capital is captured'
@@ -1454,27 +1419,17 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-/** Save the latest completed match separately from manual games and Continue. */
-function finishMatch(outcome: 'Win' | 'Loss' | 'Draw') {
-  if (online) clearSeat();
-  if (observing) return;
-  if (!online) void markGameEnded();
-  if (devStart) return;
-  rememberMatch({ time: Date.now(), outcome, nation: nationOf(setup.players[LOCAL].nation).name,
-    map: mapStyle(mapData!.type).name, seconds: lastTick / TICK_HZ, online: !!online, score: lastPlayers[LOCAL].score });
-  worker?.postMessage({ t: 'save', mode: 'replay' } satisfies ToWorker);
-}
-
-async function storeSave(data: SaveData, mode?: 'auto' | 'replay') {
-  const auto = mode === 'auto', replay = mode === 'replay';
+async function storeSave(data: SaveData) {
+  const auto = saveIsAuto;
+  saveIsAuto = false;
   const seconds = Math.floor(data.tick / TICK_HZ);
   const duration = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
   const nation = nationOf(data.setup.players[LOCAL].nation).name;
   const summary = `${nation} · ${data.setup.players.length} players · ${data.setup.mapType === RANDOM_MAP ? 'random map' : mapStyle(data.setup.mapType).name} · ${duration}`;
-  const id = replay ? 'last-replay' : auto ? 'auto' : `save-${Date.now()}`;
+  const id = auto ? 'auto' : `save-${Date.now()}`;
   try {
-    await writeSave({ id, replay, name: replay ? 'Last match' : auto ? 'Autosave' : `Saved game`, savedAt: Date.now(), tick: data.tick, auto, summary }, data);
-    if (!auto && !replay) { await pruneSaves(); hud?.feed('Game saved'); }
+    await writeSave({ id, name: auto ? 'Autosave' : `Saved game`, savedAt: Date.now(), tick: data.tick, auto, summary }, data);
+    if (!auto) { await pruneSaves(); hud?.feed('Game saved'); }
   } catch (err) {
     hud?.feed('Could not save the game', 'warn');
     console.error(err);
@@ -1482,13 +1437,11 @@ async function storeSave(data: SaveData, mode?: 'auto' | 'replay') {
 }
 
 /** Start from a save: replay it in the worker, with a progress bar. */
-async function loadGame(id: string, watch = false) {
+async function loadGame(id: string) {
   const data = await readSave(id);
   if (!data) return;
   sound.setMusic('game');
   setup = data.setup;
-  LOCAL = data.localPlayer;
-  replaying = observing = watch;
   backdrop?.dispose();
   backdrop = null;
   mainMenu?.destroy();
@@ -1496,7 +1449,7 @@ async function loadGame(id: string, watch = false) {
   showLoading('Loading');
   worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = onWorkerMessage;
-  send({ t: 'load', data, watch });
+  send({ t: 'load', data });
 }
 
 let spectating = false;
@@ -1565,10 +1518,6 @@ function goOnline(client: NetClient) {
       case 'desync':
         hud?.feed('The game has gone out of step between players again and could not be repaired. Results from here on may differ.', 'danger');
         break;
-      case 'chat':
-        matchChat?.add(m.from, m.text);
-        hud?.feed(`${m.from}: ${m.text}`, 'info');
-        break;
     }
   });
   client.onClose(() => void reconnect());
@@ -1633,9 +1582,7 @@ function showNotice(text: string, button: string, onClick: () => void) {
 /** `net`: an online game, with this browser's seat, and the turns so far when rejoining. */
 function startGame(s: GameSetup, net?: { client: NetClient; you: number; seat: Seat; resume?: Extract<ServerMessage, { t: 'resume' }> }) {
   setup = s;
-  const observer = s.observerSlot ?? -1;
-  observing = !!net && net.you === observer;
-  LOCAL = !net || observing ? 0 : net.you - (observer >= 0 && net.you > observer ? 1 : 0);
+  LOCAL = net?.you ?? 0;
   if (net) {
     seat = net.seat;
     saveSeat({ ...net.seat, at: Date.now() });
@@ -1668,7 +1615,7 @@ if (devStart) {
   backdrop = new Backdrop(assetsLoading);
   menuLoadBar();
   sound.setMusic('menu');
-  mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id, watch) => void loadGame(id, watch), listSaves, (s, net) => startGame(s, net));
+  mainMenu = new MainMenu(uiRoot, (s) => startGame(s), (id) => void loadGame(id), listSaves, (s, net) => startGame(s, net));
 }
 
 // Dev-only handle for debugging in the browser console.

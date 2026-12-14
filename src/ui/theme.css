@@ -282,7 +282,6 @@ html, body {
   display: flex; flex-direction: column; gap: 4px; pointer-events: none;
 }
 .feed-item {
-  max-width: min(480px, 50vw); overflow-wrap: anywhere;
   display: flex; align-items: center; gap: 8px; pointer-events: auto; cursor: pointer;
   background: color-mix(in srgb, var(--panel) 92%, transparent);
   border: var(--hair); border-radius: var(--radius);
@@ -298,15 +297,6 @@ html, body {
 /* ---------- teams panel ---------- */
 .team-actions:not([hidden]) { display: flex; gap: 5px; margin: 2px 0 6px; }
 .team-actions .btn, .team-actions .input { padding: 3px 7px; font-size: 13px; min-width: 0; width: auto; }
-.observer.btn, .match-chat { position: fixed; top: calc(var(--topbar-h) + 10px); right: 10px; z-index: 10; }
-.match-chat { display: flex; flex-direction: column; align-items: end; gap: 5px; }
-.room-chat form { display: flex; gap: 6px; }
-.room-chat input { min-width: 0; flex: 1; }
-.chat-lines { font-size: 13px; max-height: 84px; line-height: 1.6; overflow-y: auto; overflow-wrap: anywhere; }
-.chat-lines:not(:empty) { margin-bottom: 5px; }
-.chat-lines strong { color: var(--bronze); margin-right: 4px; }
-.match-chat .room-chat { padding: 10px; width: min(360px, 55vw); background: var(--panel); border: var(--hair); }
-.match-chat .chat-lines { max-height: 26vh; }
 .lesson {
   position: fixed; top: calc(var(--topbar-h) + 12px); right: 12px; z-index: 9;
   width: min(310px, 45vw); padding: 12px; background: var(--panel);

@@ -10,6 +10,18 @@ const setup = (): GameSetup => ({
 });
 
 describe('online play', () => {
+  it('keeps all seats in relay order and reserves explicit nation choices', () => {
+    const slots = [1, 2, 3].map(team => ({
+      kind: 'human' as const, name: 'Seat ' + team, nation: '', color: team, team, ready: true,
+    }));
+    slots[2].nation = 'tauria';
+    const game = setupFromRoom(slots, { observer: 0, objective: 'dominion' });
+    expect(game.players.map(p => p.name)).toEqual(['Seat 1', 'Seat 2', 'Seat 3']);
+    expect(game.players[2].nation).toBe('tauria');
+    expect(new Set(game.players.map(p => p.nation)).size).toBe(3);
+    expect(game.objective).toBe('dominion');
+  });
+
   it('a tick waits for its turn from the server', () => {
     const q = new LockstepQueue(2);
     expect(q.take(1)).toBeNull();
@@ -61,24 +73,4 @@ describe('online play', () => {
     expect(q.take(5)).toBeNull();
     expect(q.latest).toBe(4);
   });
-});
-
-it('excludes a spectator from the map and maps live and rejoined seats identically', () => {
-  const slots = [1, 2, 3].map(team => ({ kind: 'human' as const, name: 'Seat ' + team, nation: 'tauria', color: team, team, ready: true }));
-  const settings = { observer: 1, objective: 'dominion', seed: 10 };
-  const game = setupFromRoom(slots, settings);
-  expect(game.players.map(p => p.name)).toEqual(['Seat 1', 'Seat 3']);
-  expect(game.objective).toBe('dominion');
-  const noDuplicates = setupFromRoom([
-    slots[0], { ...slots[1], kind: 'ai', nation: '' }, { ...slots[2], nation: 'ankyria' },
-  ], { observer: 0 });
-  expect(new Set(noDuplicates.players.map(p => p.nation)).size).toBe(2);
-  expect(setupFromRoom(slots.slice(0,2), settings).observerSlot).toBeUndefined();
-  const live = new LockstepQueue(2, game.observerSlot), rejoin = new LockstepQueue(2, game.observerSlot);
-  const cmds: [number, Command][] = [[1, { type: 'surrender' }], [2, { type: 'pact', target: 0, offer: true }]];
-  live.receive(1, cmds);
-  rejoin.receiveRange(0, 1, [[1, cmds]]);
-  const turn = live.take(1);
-  expect(turn).toEqual([{ player: 1, tick: 1, cmd: cmds[1][1] }]);
-  expect(rejoin.take(1)).toEqual(turn);
 });
